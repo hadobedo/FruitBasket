@@ -133,7 +133,7 @@ def needs_text(reqs):
 class App:
     def __init__(self, name, slug, glyph, card=False, card_art=None, card_controls=False, header_color='COLOR_THEME_ACCENT_PRIMARY',
                  background='COLOR_BACKGROUND_XDARK', icon=None, icon_corner=0.5, title=None, header_style=None, header_bg=None, header_text_color=None, header_items=None, footer_items=None, footer_height=0, about=None, about_label='About',
-                 version='0.1', requires=(), description='', changes='', credits=(), credits_color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', credits_bg=None, tab_hotkey=False, depends=(), bar_items=None, bar_height=0, parents=None, single=True, no_credits=(), header=True):
+                 version='0.1', requires=(), description='', changes='', credits=(), credits_color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', credits_bg=None, tab_hotkey=False, depends=(), bar_items=None, bar_height=0, parents=None, single=True, no_credits=(), header=True, keep_circle=()):
         """name: shown under the grid entry and in the header (up to 47 bytes); slug: short id ([a-z0-9_], up to 23
         chars: payload name, /data/fruitbasket/apps/<slug>); glyph: the icon, one of framework.GLYPHS (texture names);
         card: show the home-screen card for this app (one app at a time has it: the first that asks). It shows the app's
@@ -149,7 +149,9 @@ class App:
         them itself; the space stays); bar_items: a callable giving the current page's items
         pinned above the credits (e.g. a status bar; [] on pages without it), bar_height: their height; parents: {page:
         the page Circle goes back to} for sub-pages (e.g. a details page -> its list; other pages go back to page 0, and
-        page 0 leaves the app, as Android's back from a bottom-nav app); single: all pages in one screen, each a set
+        page 0 leaves the app, as Android's back from a bottom-nav app); keep_circle: pages where Circle stays with
+        the app (no back step: e.g. a game page that reads Circle with phone_pad_state(); the app leaves it itself
+        with phone_page()); single: all pages in one screen, each a set
         of panels shown while ui.PAGE() is its index (a page change is a value write: no screen load, no flash; L1 / R1
         through the screen's tab control: the tab before / after, wrapping). Elements that come out the same on every
         page (e.g. a tab bar whose highlight is bound to ui.PAGE()) are kept once and keep their focus across pages."""
@@ -173,6 +175,7 @@ class App:
         self.tab_hotkey = tab_hotkey
         self.bar_items, self.bar_height = bar_items, bar_height
         self.parents, self.single = dict(parents or {}), single
+        self.keep_circle = set(keep_circle)
         self.header = header   # False: no nav bar, the content takes the whole screen (a game; its own About / Back buttons)
         self.depends = list(depends)   # stores install these packages first (e.g. the payload this app controls)
         assert version and len(version) < 16 and '"' not in version, version
@@ -315,8 +318,9 @@ class App:
             # Circle: one step back: page 0 leaves the app, a sub-page goes to its parent, any other page to page 0. The PAGE_<n>
             # event first (as the card's Triangle): the host arms the page before the load (and knows page 0 is next)
             b = beh(scr, 'back'); up = None if page == 0 else self.parents.get(page, 0)
-            replace_op(b, flowop('exit_app' if up is None else ui.HOME_LINK if up == 0 else '%s%d' % (ui.PAGE_LINK, ui.PAGE_MAP.get(up, up))))
-            if up is not None:
+            if page in self.keep_circle: kid(kid(scr, 'BehaviorSet'), 'Behaviors')[3].remove(b); b = None
+            if b is not None: replace_op(b, flowop('exit_app' if up is None else ui.HOME_LINK if up == 0 else '%s%d' % (ui.PAGE_LINK, ui.PAGE_MAP.get(up, up))))
+            if b is not None and up is not None:
                 i = next(j for j, c in enumerate(b[3]) if c[0] == 'S' and c[1] == 'FlowOp')
                 b[3].insert(i, ui.S('ScriptEventOp', ui.V('EventChannel', 'CELLPHONE'), ui.V('HashParameter', ui.goto(up))))
         if self.tab_hotkey and not self.single:   # L1 / R1 (the phone's tab keys; the message has no direction for us): the next tab,
@@ -492,8 +496,9 @@ class App:
         # Circle: page 0 leaves the app (the screen's own back); page i posts its parent's PAGE_<n> (a sub-page: its
         # list; others: page 0)
         bb = kid(kid(scr, 'BehaviorSet'), 'Behaviors')[3]; b = beh(scr, 'back'); replace_op(b, flowop('exit_app'))
-        if BACK_ENABLED: scr_links().append(ui.bool_link('BehaviorSet.Behaviors.back.Enabled', ui.PAGE(), 0))
+        if BACK_ENABLED: scr_links().append(ui.bool_link('BehaviorSet.Behaviors.back.Enabled', ui.PAGE(), -1 if pl[0][0] in self.keep_circle else 0))
         for i, (n, _) in enumerate(pl[1:] if BACK_ENABLED else [], 1):
+            if n in self.keep_circle: continue   # (no back step on this page: Circle is the app's)
             b2 = copy.deepcopy(b); set_text(kid(b2, 'Name'), 'back%d' % i)
             up = self.parents.get(n, 0)
             replace_op(b2, ui.S('ScriptEventOp', ui.V('EventChannel', 'CELLPHONE'), ui.V('HashParameter', ui.UP if up == ui.UP else ui.goto(up))))
