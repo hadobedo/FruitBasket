@@ -3,5 +3,6 @@
  {"slug": "fruityfish", "github": "hadobedo/FruityMusic", "install": "install-fruitymusic.elf"},
  {"slug": "fruityfish_radio", "github": "hadobedo/FruityMusic", "install": "install-fruitymusic.elf"},
  {"slug": "pedswap", "github": "hadobedo/PedSwitcher", "install": "install-pedswap.elf"},
- {"slug": "gullybird", "github": "hadobedo/GullyBird", "install": "install-gullybird.elf"}
+ {"slug": "gullybird", "github": "hadobedo/GullyBird", "install": "install-gullybird.elf"},
+ {"slug": "digamma", "github": "Bentley734/Digamma", "install": "install-digamma.elf"}
 ]
