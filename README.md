@@ -65,7 +65,7 @@ Payloads without a phone app can ship an installer too, with [`sdk/payload.mk`](
 
 - saurik's [Cydia](https://github.com/autopear/Cydia), the inspiration
 - Sword_PDF for [ps5-mvfg](https://github.com/mastersword64/ps5-mvfg)
-- [Bentley734](https://github.com/Bentley734) for fixes ([#1](https://github.com/hadobedo/FruitBasket/pull/1), [#2](https://github.com/hadobedo/FruitBasket/pull/2), [#4](https://github.com/hadobedo/FruitBasket/pull/4)) and live pages with DualSense input ([#9](https://github.com/hadobedo/FruitBasket/pull/9))
+- [Bentley734](https://github.com/Bentley734) for fixes ([#1](https://github.com/hadobedo/FruitBasket/pull/1), [#2](https://github.com/hadobedo/FruitBasket/pull/2), [#4](https://github.com/hadobedo/FruitBasket/pull/4)) and live pages with DualSense input ([#9](https://github.com/hadobedo/FruitBasket/pull/9)), and Digamma in the store plus the idea for keeping Circle in apps ([#11](https://github.com/hadobedo/FruitBasket/pull/11))
 - [Simple Icons](https://simpleicons.org) (CC0), [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk)
 - Made by [Nick's Works](https://x.com/Nicks_Works) (me!)
 
