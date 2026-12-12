@@ -159,6 +159,7 @@ static int heap(uint64_t p) { return p >= HEAP_LO && p < HEAP_HI; }
 
 int sceKernelGetAppInfo(int pid, void *info);
 static FILE *g_f;
+static int g_no_closed_phone_nc;   // startup setting, held for this host's lifetime
 static double phone_now(void) { struct timeval tv; gettimeofday(&tv, NULL); return tv.tv_sec + tv.tv_usec / 1e6; }
 static void phone_log(const char *fmt, ...) {
     if (!g_f) return; time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
@@ -486,6 +487,11 @@ static unsigned pp_mask(int ps) {   // HCORE, and H_PP when its site is ours wit
     uint8_t c[SB2_N]; if (prw(SPRING2, c, SB2_N, 0) || memcmp(c, g_sb2, SB2_N)) { L("always-on hook: the game's springboard is another build's: left as it is until a game restart"); return HCORE; }
     return HALL;
 }
+static unsigned pp_probe(int *site) {
+    if (g_no_closed_phone_nc) { *site = -1; return HCORE; }
+    *site = pp_site();
+    return pp_mask(*site);
+}
 // The app screen the earlier phoned had in TAB[3] (the app the phone shows, or showed last): matched with phoned/seen to
 // the app's slug (onscr_match), which is made the active app again once it registers with this phoned. An older phoned
 // (0.2.0) hands nothing over: FruitBasket's own update page stayed on screen with no active app here, so its values
@@ -504,7 +510,7 @@ static int adopt(void) {   // every site jumps to our springboards: an earlier p
     if (prw(SPRING, cur, SB_N, 0)) return -1;
     onscr_keep();
     if (memcmp(cur, g_sb, SB_N)) { L("the game's hook springboards are another build's: this phoned's hooks wait for a game restart"); g_legacy = 1; stale_write(); return -2; }
-    int ps = pp_site(); unsigned mask = pp_mask(ps);
+    int ps; unsigned mask = pp_probe(&ps);
     unsigned upd = 0; int relayout = rdw(CTLVER) != CTL_LAYOUT;
     for (int h = 0; h < NHOOK; h++) if ((mask >> h & 1) && (relayout || !hook_same(h))) upd |= 1u << h;
     if (upd) {
@@ -561,7 +567,7 @@ static int install(void) {   // into one game session; 0 = hooks in (or adopted)
     if (prw(SPRING, g_sb, SB_N, 1) || prw(SPRING, cur, SB_N, 0) || memcmp(cur, g_sb, SB_N)) { L("springboard write failed"); return -1; }
     int e = 0; for (int h = 0; h < NCORE; h++) e |= prw(HK[h].site, j[h], 8, 1);
     if (e) { L("hook site write failed: off (the sites written run the game's own code)"); return -2; }
-    { int ps = pp_site(); g_hmask = pp_mask(ps); if (ps == 0 && !pp_add()) g_hmask |= 1u << H_PP; }
+    { int ps; g_hmask = pp_probe(&ps); if (ps == 0 && !pp_add()) g_hmask |= 1u << H_PP; }
     usleep(SETTLE_US);
     if (hooks_on(g_hmask)) { L("hooks: could not turn them on"); return -1; }   // (the retry adopts them)
     g_nt = 1; L("hooks in (springboards %s, layout %08x): %d framework files, %u bytes to allocate", SB_ID, CTL_LAYOUT, NFILES, TOTAL + APPAREA);
@@ -1569,6 +1575,7 @@ static uint64_t dp_heap(void) {   // operator new(DP_SIZE) on a script thread: 0
     return done ? ret : 0;
 }
 static int dp_alloc(const char *tag, uint32_t len, uint64_t *out) {
+    if (g_no_closed_phone_nc) return PH_CODE_NOPOOL;
     if (g_pid <= 0 || !g_cr3) return PH_CODE_NOGAME;
     if (!len || len > DP_SIZE || !tag[0] || strchr(tag, ' ') || strchr(tag, '\n')) return PH_CODE_BAD;
     if (!cp_session()) return PH_CODE_NOPOOL;
@@ -1648,6 +1655,7 @@ static void gm_save(void) {   // "pid va entry0 entry1 ..."
 }
 static void gm_entry_lost(int k) { if (g_gm.entry[k]) { L("gpu memory: record %lx given up (the game rebuilt the texture)", (unsigned long)g_gm.entry[k]); g_gm.entry[k] = 0; gm_save(); } }
 static int gm_prepare(int k, int async) {   // our 512 KB and record k, for this game process: 0 ready, 1 in progress
+    if (g_no_closed_phone_nc) return -1;   // use the existing checked picture fallback
     if (g_pid <= 0 || !g_cr3) return -1;
     if (g_gm.pid != (int)g_pid) {
         memset(&g_gm, 0, sizeof g_gm); g_gm.pid = (int)g_pid;
@@ -2395,6 +2403,7 @@ static long g_tinst;   // the installed phoned package's build stamp (host_newer
 __attribute__((used)) static const char fb_spring[] = "FBSPRING:" SB_ID;   // (in the ELF: a phoned with these springboards takes over mid-game)
 static int g_insthot;  // the installed phoned has them
 static int host_newer(char ver[24], char restart[16]) {   // the installed phoned package: newer than this one, not bad
+    if (g_no_closed_phone_nc) return 0;   // the installed host may ignore this setting
     char *j = fb_slurp(HOSTPKG "/app.json", 8192, NULL); ver[0] = 0; fb_json_str(j, "version", ver, 24);
     if (restart) { restart[0] = 0; fb_json_str(j, "restart", restart, 16); } free(j);
     struct stat st; int c = ver[0] ? fb_vercmp(ver, PHONED_VERSION) : -1;
@@ -2513,10 +2522,17 @@ static void pending_apply(const char *why) {
 
 int main(void) {
     mkdir(ROOT, 0777); mkdir(PDIR, 0777); mkdir(FB_APPS, 0777);
+    struct stat st;
+    g_no_closed_phone_nc = stat(PDIR "/no-closed-phone-native-calls", &st) == 0;
     g_f = fopen(PDIR "/phoned.log", "a"); unlink(PDIR "/stop");
     L("---- FruitBasket %s phoned %s start (protocol %d, %d framework files, %u bytes)", FB_VERSION, PHONED_VERSION, PH_VER, NFILES, TOTAL + APPAREA);
     if (handoff("start")) { if (g_f) fclose(g_f); return 0; }   // a newer phoned is installed: it runs instead
-    fb_put(PDIR "/version", PHONED_VERSION " hot apps nc code data live\n", strlen(PHONED_VERSION " hot apps nc code data live\n"));   // (FruitBasket shows it: Installed; "hot": a newer phoned with these springboards takes over while the game runs; "apps": app updates show at once (PH_REG_TAGGED), FruitBasket's own once you leave it; "nc": native calls with the phone closed (NCREQ 4, pp.asm))
+    const char *version = g_no_closed_phone_nc ? PHONED_VERSION " apps code live\n" : PHONED_VERSION " hot apps nc code data live\n";
+    fb_put(PDIR "/version", version, strlen(version));
+    if (g_no_closed_phone_nc) {
+        unlink(PDIR "/nc");
+        L("Closed-phone native calls disabled at startup; using the moving-picture fallback");
+    }
     unlink(PDIR "/stale");
     { char c[64]; int n = snprintf(c, sizeof c, "ctl %#llx %08x\n", (unsigned long long)CTL, CTL_LAYOUT); fb_put(FB_CTL_FILE, c, (size_t)n); }   // (apps: fbutil.h fb_ctl)
     ids_load();
@@ -2535,7 +2551,6 @@ int main(void) {
       for (int i = 0; i < 50 && bind(g_sock, (struct sockaddr *)&a, sizeof a); i++) usleep(100000);   // an older host may still hold the port
     }
     int state = 0; uint32_t wseen = 0, eseen = 0, lastcalls = 0, hits[NFILES + 1] = {0}; double towner = 0, tseen = 0, tlog = 0, t0 = phone_now(), tlaunch = 0; int ready = 0;
-    struct stat st;
     while (stat(PDIR "/stop", &st)) {
         { int pend = 0; for (int i = 0; i < NV; i++) pend |= (g_iset[i] && !g_isent[i]) || (g_tset[i] && !g_tsent[i]);
           if (pend) usleep(1000);

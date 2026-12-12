@@ -16,6 +16,15 @@ Install, update and remove apps and payloads from the phone. Needs a jailbroken 
 
 Browse apps in the Apps tab. Updates, FruitBasket's own included, show up in Installed.
 
+### Using LeonidaLoader
+
+Create an empty file at `/data/fruitbasket/phoned/no-closed-phone-native-calls`. From a fresh PS5 boot, load
+FruitBasket first, then LeonidaLoader, then GTA VI. Use one FruitBasket host for the session.
+
+FruitBasket reads this setting at startup. It keeps phone apps, live pictures and DualSense input available.
+Moving pictures use the existing fallback without tear-free buffering. Closed-phone native calls, SDK game-heap
+allocation and automatic host handover are disabled for the session. Remove the file and reboot to restore them.
+
 ## Apps
 
 - **ps5-mvfg (fork)**: [my fork](https://github.com/hadobedo/ps5-mvfg) of Sword_PDF's [ps5-mvfg](https://github.com/mastersword64/ps5-mvfg)
