@@ -21,7 +21,7 @@ EV_BODY   equ 0x805af500     ; LOAD + 0x400
 WK_BODY   equ 0x805af600
 ; The always-on native-call hook (FruitBasket 0.2: added to a game that already has the four above, so it has its own
 ; springboard block and counters). FROZEN like the four: sb2.asm, SPRING2, SBIN2 / SBEN2, PP_BODY.
-SPRING2 equ 0x805ae100       ; 1 entry of 0x40 (sb2.asm): PLAYER_PED_ID's handler 0x707c1d0
+SPRING2 equ 0x805ae100       ; 1 entry of 0x40 (sb2.asm): GET_ENTITY_COORDS 0x6f5d2e0
 SBIN2   equ CTL+0xe98        ; u32 threads inside the always-on hook's code
 SBEN2   equ CTL+0xe9c        ; u32 1 = run it
 PP_BODY equ 0x805af700       ; its code (pp.asm, up to 0x1c0 bytes); 0x805af8c0..0x805b0000: room to grow

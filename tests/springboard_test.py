@@ -18,7 +18,7 @@ for n, src in (('body_a', a), ('body_b', b)):
     subprocess.run(['nasm', '-f', 'bin', '-I', str(rt) + '/', str(out / (n + '.asm')), '-o', str(out / (n + '.bin'))], check=True)
 exe = out / 'springboard_test'
 subprocess.run([args.cc, '-O2', '-Wall', '-Wextra', '-Werror', '-pthread', str(root / 'tests/springboard_test.c'), '-o', str(exe)], check=True)
-bins = [str(out / 'sb.bin'), str(out / 'body_a.bin'), str(out / 'body_b.bin')]
+bins = [str(out / (name + '.bin')) for name in ('sb', 'body_a', 'body_b', 'sb2', 'pp')]
 r = subprocess.run([str(exe), *bins, args.seconds])
 if r.returncode: sys.exit('protocol test failed (%d)' % r.returncode)
 if not args.no_control:

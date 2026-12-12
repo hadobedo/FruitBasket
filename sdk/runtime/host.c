@@ -83,7 +83,8 @@ _Static_assert(NFILES == 3, "framework files: launcher, home, tile");
 #define NSITE 0x71604f0ull   // notify (script thread)
 #define NCAVE 0x805ae200ull
 #define GCAVE 0x805aea00ull   // grid (called from NCAVE)
-#define PSITE 0x707c1d0ull   // always-on (PLAYER_PED_ID's handler: script threads, every frame; pp.asm)
+#define PSITE 0x6f5d2e0ull   // always-on (GET_ENTITY_COORDS, pp.asm)
+#define PSITE_025 0x707c1d0ull   // PLAYER_PED_ID: only adopt a previous host's jump, never install one here
 #define PCAVE 0x805af700ull
 static const uint8_t ORIG[8]  = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56};
 static const uint8_t EORIG[8] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56};
@@ -412,7 +413,7 @@ static void apps_unplace(void) { g_abump = TOTAL; for (int k = 0; k < PH_MAXAPPS
 #define PARAM "/system_data/priv/appmeta/" TITLE "/param.json"
 static const struct { const char *name; uint64_t site; uint32_t crc; } SITES[] = {
     {"load", SITE, 0xe396e7eb}, {"event", ESITE, 0x70acf1b9}, {"walker", WSITE, 0xc46425f2}, {"notify", NSITE, 0x61d0b7da},
-    {"always-on", PSITE, 0xcf7c7ea3}};
+    {"always-on", PSITE, 0xac022ff6}};
 static uint32_t crc32c(const uint8_t *b, size_t n) {
     uint32_t c = 0xffffffffu;
     for (size_t i = 0; i < n; i++) { c ^= b[i]; for (int k = 0; k < 8; k++) c = c & 1 ? (c >> 1) ^ 0x82f63b78u : c >> 1; }
@@ -477,13 +478,35 @@ static int ctl_reset(uint32_t session) {   // zeroed but for the springboard cel
     if (w32(APPID, HOST_ID) || dw(TAB, tab, sizeof tab) || w32(NTAB, NFILES) || w32(ALLOC, TOTAL + APPAREA) || w32(CTLVER, CTL_LAYOUT) || w32(SESSION, session)) return -1;
     return 0;
 }
-// The always-on hook (H_PP) has its own springboard block, so a game hooked by an older phoned (the four only) gets it
-// added while it runs. Its site: 1 ours (this build's springboard: run and updated like the four), 0 the game's own
-// (added), -1 anything else (left alone).
-static int pp_site(void) {
-    uint8_t s[8], j[8]; jmp_at(j, PORIG, PSITE, SPRING2, HK[H_PP].nops);
-    if (prw(PSITE, s, 8, 0)) return -1;
+// Both handlers have the same prologue. Their springboards differ only in where the tail jumps back.
+static uint64_t g_ppsite;
+static int pp_site(uint64_t site) {   // 1 our jump, 0 original, -1 other code, -2 unreadable
+    uint8_t s[8], j[8]; jmp_at(j, PORIG, site, SPRING2, HK[H_PP].nops);
+    if (prw(site, s, 8, 0)) return -2;
     return !memcmp(s, j, 8) ? 1 : !memcmp(s, PORIG, 8) ? 0 : -1;
+}
+// Never rewrite a live springboard. On handover a 0.2.5 jump and its exact tail can keep running until the next game.
+// Include it in drains before changing NT_SVC or the control block. Refuse crossed jumps before changing either.
+static int pp_check(int adopting) {   // 1 adopt, 0 add, -1 optional hook off, -2 incompatible
+    int ps = pp_site(PSITE);
+    g_ppsite = PSITE;
+    if (adopting || ps == 1) {
+        uint8_t c[SB2_N];
+        if (prw(SPRING2, c, SB2_N, 0) || ps == -2) return -2;
+        if (adopting) {
+            int old = pp_site(PSITE_025);
+            if (old == -2) return -2;
+            if (old == 1) {
+                if (ps == 1 || crc32c(c, SB2_N) != 0xc7e89af7) return -2;   // 0.2.5 sb2.bin
+                g_ppsite = PSITE_025;
+                L("always-on hook: keeping PLAYER_PED_ID from the previous host until the game restarts");
+                return 1;
+            }
+        }
+        if (ps == 1 && memcmp(c, g_sb2, SB2_N)) return -2;
+    }
+    if (ps < 0) { L("always-on hook: GET_ENTITY_COORDS unavailable, leaving PLAYER_PED_ID alone: off"); return -1; }
+    return ps;
 }
 static int pp_add(void) {   // its site is the game's own (unreachable code and counters): code, springboard, then the site (off)
     uint8_t cur[SB2_N], j[8];
@@ -493,12 +516,7 @@ static int pp_add(void) {   // its site is the game's own (unreachable code and 
     if (prw(SPRING2, g_sb2, SB2_N, 1) || prw(SPRING2, cur, SB2_N, 0) || memcmp(cur, g_sb2, SB2_N)) { L("always-on hook: springboard write failed: off"); return -1; }
     jmp_at(j, PORIG, PSITE, SPRING2, HK[H_PP].nops);
     if (prw(PSITE, j, 8, 1)) { L("always-on hook: site write failed: off"); return -1; }
-    L("always-on hook added (native calls with the phone closed: NCREQ 4)"); return 0;
-}
-static unsigned pp_mask(int ps) {   // HCORE, and H_PP when its site is ours with this build's springboard
-    if (ps != 1) { if (ps < 0) L("always-on hook: its site has other code: left alone"); return HCORE; }
-    uint8_t c[SB2_N]; if (prw(SPRING2, c, SB2_N, 0) || memcmp(c, g_sb2, SB2_N)) { L("always-on hook: the game's springboard is another build's: left as it is until a game restart"); return HCORE; }
-    return HALL;
+    L("always-on hook added at GET_ENTITY_COORDS (native calls with the phone closed: NCREQ 4)"); return 0;
 }
 // The app screen the earlier phoned had in TAB[3] (the app the phone shows, or showed last): matched with phoned/seen to
 // the app's slug (onscr_match), which is made the active app again once it registers with this phoned. An older phoned
@@ -518,7 +536,9 @@ static int adopt(void) {   // every site jumps to our springboards: an earlier p
     if (prw(SPRING, cur, SB_N, 0)) return -1;
     onscr_keep();
     if (memcmp(cur, g_sb, SB_N)) { L("the game's hook springboards are another build's: this phoned's hooks wait for a game restart"); g_legacy = 1; stale_write(); return -2; }
-    int ps = pp_site(); unsigned mask = pp_mask(ps);
+    int ps = pp_check(1);
+    if (ps == -2) { L("always-on hook: incompatible site or springboard, waiting for a game restart"); g_legacy = 1; stale_write(); return -2; }
+    unsigned mask = ps == 1 ? HALL : HCORE;
     unsigned upd = 0; int relayout = rdw(CTLVER) != CTL_LAYOUT;
     for (int h = 0; h < NHOOK; h++) if ((mask >> h & 1) && (relayout || !hook_same(h))) upd |= 1u << h;
     if (upd) {
@@ -575,7 +595,7 @@ static int install(void) {   // into one game session; 0 = hooks in (or adopted)
     if (prw(SPRING, g_sb, SB_N, 1) || prw(SPRING, cur, SB_N, 0) || memcmp(cur, g_sb, SB_N)) { L("springboard write failed"); return -1; }
     int e = 0; for (int h = 0; h < NCORE; h++) e |= prw(HK[h].site, j[h], 8, 1);
     if (e) { L("hook site write failed: off (the sites written run the game's own code)"); return -2; }
-    { int ps = pp_site(); g_hmask = pp_mask(ps); if (ps == 0 && !pp_add()) g_hmask |= 1u << H_PP; }
+    { int ps = pp_check(0); g_hmask = ps == 1 || (ps == 0 && !pp_add()) ? HALL : HCORE; }
     usleep(SETTLE_US);
     if (hooks_on(g_hmask)) { L("hooks: could not turn them on"); return -1; }   // (the retry adopts them)
     g_nt = 1; L("hooks in (springboards %s, layout %08x): %d framework files, %u bytes to allocate", SB_ID, CTL_LAYOUT, NFILES, TOTAL + APPAREA);
@@ -592,8 +612,14 @@ static int fill(void) {          // BUF comes from the game's operator new on th
     if (dw(b + NEEDLES, nd, sizeof nd) || dr(b + NEEDLES, chk, sizeof chk) || memcmp(nd, chk, sizeof nd)) { L("buffer write failed"); return -1; }
     w32(READY, 1); L("buffer %lx filled, swaps armed", (unsigned long)b); return 0;
 }
-static void uninstall(void) {   // every hook off (the game's own code runs); the springboards stay for the next phoned
-    L(hooks_drain(g_hmask) ? "hooks off" : "hooks off (a game thread was still inside one)");
+static void uninstall(void) {   // the four core sites and all springboards stay for the next phoned
+    if (!hooks_drain(g_hmask)) { L("hooks off (a game thread was still inside one)"); return; }
+    if (g_hmask & (1u << H_PP)) {
+        if (pp_site(g_ppsite) != 1 || prw(g_ppsite, (void *)PORIG, 8, 1) || pp_site(g_ppsite) != 0)
+            L("always-on hook: could not confirm site restored");
+        else L("always-on hook: original bytes restored at %#lx", (unsigned long)g_ppsite);
+    }
+    L("hooks off");
 }
 // the game keeps the first screen of a name it showed this session: a different build of it (an update) later made it
 // exit (0x8b). Per game: the build each app showed first and its latest bytes; a later build is shown those until a restart

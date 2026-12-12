@@ -4,8 +4,10 @@
 // host thread replaces a hook's code over and over. Two bodies of different instruction lengths: a thread running torn
 // code crashes or miscounts. Mode "unsafe" swaps without the protocol, "nosettle" turns the hook on again right after
 // the rewrite (both controls: they should fail).
-// usage: springboard_test <sb.bin> <bodyA.bin> <bodyB.bin> <seconds> [unsafe|nosettle]
+// usage: springboard_test <sb.bin> <bodyA.bin> <bodyB.bin> <sb2.bin> <pp.bin> <seconds> [unsafe|nosettle]
 #define _GNU_SOURCE
+#include <asm/prctl.h>
+#include <assert.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -13,24 +15,27 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#include "../sdk/runtime/proto.h"
 
 #define SPRING 0x805ae000ull
 #define CTL    0x8073e000ull   // ctl.inc CTL_VA
 #define SBIN   (CTL + 0xee0)
 #define SBEN   (CTL + 0xef0)
 #define CNT    (CTL + 0x100)   // bodies: 4 x u32 per-hook run counts (+0x10: body B's notify count)
-static const struct { uint64_t site, body; int nops; uint8_t orig[8]; } H[4] = {
+static const struct { uint64_t site, body; int nops; uint8_t orig[8]; } H[] = {
     { 0x71604f0, 0x805ae200, 1, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56} },
     { 0x209de30, 0x805af100, 1, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56} },
     { 0x33ae110, 0x805af500, 1, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56} },
-    { 0x25ca33c, 0x805af600, 2, {0xc6, 0x85, 0x5b, 0xfd, 0xff, 0xff, 0x01, 0xc7} } };
+    { 0x25ca33c, 0x805af600, 2, {0xc6, 0x85, 0x5b, 0xfd, 0xff, 0xff, 0x01, 0xc7} },
+    { 0x6f5d2e0, 0x805af700, 1, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56} } };
 static void *map(uint64_t a, size_t n) {
     void *p = mmap((void *)(a & ~0xfffull), n, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     if (p == MAP_FAILED) { perror("mmap"); exit(2); } return p; }
 static uint8_t *slurp(const char *f, size_t *n) {
-    FILE *fp = fopen(f, "rb"); if (!fp) { perror(f); exit(2); } static uint8_t b[4][4096]; static int k; uint8_t *o = b[k++];
+    FILE *fp = fopen(f, "rb"); if (!fp) { perror(f); exit(2); } static uint8_t b[5][4096]; static int k; uint8_t *o = b[k++];
     *n = fread(o, 1, 4096, fp); fclose(fp); return o; }
 #define U32(a) ((_Atomic uint32_t *)(uintptr_t)(a))
 static void jmp_at(uint8_t j[8], const uint8_t orig[8], uint64_t site, uint64_t to, int nops) {
@@ -49,6 +54,48 @@ static void site_fn(int h) {
     memcpy(p - sizeof pre, pre, sizeof pre); memcpy(p, at, sizeof at); }
 static int call_site(int h) { uint64_t a = H[h].site - (h == 3 ? 18 : 0); return ((int (*)(void))(uintptr_t)a)(); }
 
+// Real PP body and SB2. Stand in for the game's TLS with GS (Linux owns FS), and
+// return the handler's incoming ctx so a lost rdi or a wrong tail fails the test.
+static void *(*coords)(void *);
+struct ctx { uint64_t *args, *ret; uint32_t argc, pad; uint64_t scratch[3]; };
+static void native(struct ctx *c) {
+    assert(*U32(CTL + FB_NC_REQ) == 2 && c->argc == 1 && c->args[0] == 42);
+    assert(!c->pad && !c->scratch[0] && !c->scratch[1] && !c->scratch[2]);
+    assert(coords(c) == c);   // a nested call must pass through
+    c->ret[0] = 77;
+}
+static void test_pp(const char *sbfile, const char *ppfile) {
+    size_t sn, pn; uint8_t *sb = slurp(sbfile, &sn), *pp = slurp(ppfile, &pn);
+    assert(sn == 0x40 && pn <= 0x1c0 && !memcmp(pp+6, "\x64\x4c\x8b\x1c\x25\0\0\0\0", 9));
+    int32_t back; memcpy(&back, sb+0x26, 4);
+    assert(sb[0x25] == 0xe9 && SPRING+0x12a+back == H[4].site+6);
+    pp[6] = 0x65;
+    uintptr_t tls[64] = {0}, thread[2] = {0}, saved;
+    uint32_t script[0x350/4 + 1] = {0};
+    tls[0] = (uintptr_t)thread; tls[0x180/8] = (uintptr_t)&tls[0x180/8];
+    thread[1] = (uintptr_t)script; script[0x350/4] = 19;
+    assert(!syscall(SYS_arch_prctl, ARCH_GET_GS, &saved));
+    assert(!syscall(SYS_arch_prctl, ARCH_SET_GS, tls[0x180/8]));
+    memcpy((void *)H[4].body, pp, pn); memcpy((void *)(SPRING+0x100), sb, sn);
+    map(H[4].site, 0x1000);
+    uint8_t *p = (void *)H[4].site;
+    jmp_at(p, H[4].orig, H[4].site, SPRING+0x100, H[4].nops);
+    memcpy(p+8, "\x48\x89\xf8\x41\x5e\x41\x5f\x5d\xc3", 9);   // mov rax,rdi; pop r14,r15,rbp; ret
+    coords = (void *)p;
+    assert(coords(script) == script && !*U32(CTL + FB_NC_BEAT));
+    *U32(CTL+0xe9c) = 1;
+    *U32(CTL + FB_NC_ARGC) = 1; *U32(CTL + FB_NC_ARGS) = 42;
+    *(uintptr_t *)(CTL + FB_NC_FN) = (uintptr_t)native;
+    *U32(CTL + FB_NC_SID) = 20; *U32(CTL + FB_NC_REQ) = 4;
+    assert(coords(script) == script && *U32(CTL + FB_NC_REQ) == 4 && *U32(CTL + FB_NC_SEEN + 3*4) == 19);
+    *U32(CTL + FB_NC_SID) = 19;
+    assert(coords(script) == script && *U32(CTL + FB_NC_REQ) == 3 && *U32(CTL + FB_NC_RET) == 77);
+    assert(*U32(CTL + FB_NC_BEAT) == 3 && *U32(CTL + FB_NC_WHO) == 19 && *U32(CTL + FB_NC_VIA) == 2);
+    assert(*U32(CTL+0xed8) == 1 && !*U32(CTL+0xe98));
+    assert(!syscall(SYS_arch_prctl, ARCH_SET_GS, saved));
+    puts("GET_ENTITY_COORDS: original context, script filter, nested call and NCREQ 4 passed");
+}
+
 static atomic_int stop; static int unsafe, nosettle;
 static atomic_ulong calls, bad;
 static void *worker(void *x) {
@@ -61,11 +108,12 @@ static int drain(int h) {
     return 0; }
 
 int main(int argc, char **argv) {
-    if (argc < 5) { fprintf(stderr, "usage: %s sb.bin bodyA.bin bodyB.bin seconds [unsafe]\n", argv[0]); return 2; }
-    unsafe = argc > 5 && !strcmp(argv[5], "unsafe"); nosettle = argc > 5 && !strcmp(argv[5], "nosettle");
+    if (argc < 7) { fprintf(stderr, "usage: %s sb.bin bodyA.bin bodyB.bin sb2.bin pp.bin seconds [unsafe|nosettle]\n", argv[0]); return 2; }
+    unsafe = argc > 7 && !strcmp(argv[7], "unsafe"); nosettle = argc > 7 && !strcmp(argv[7], "nosettle");
     size_t sn, an, bn; uint8_t *sb = slurp(argv[1], &sn), *ba = slurp(argv[2], &an), *bb = slurp(argv[3], &bn);
     if (sn != 0x100) { fprintf(stderr, "springboards: %zu bytes\n", sn); return 2; }
     map(0x805ae000, 0x2000); map(CTL, 0x2000);
+    test_pp(argv[4], argv[5]);
     for (int h = 0; h < 4; h++) map(H[h].site, 0x2000);
     // the other hooks' code: count and go to the tail (jmp rel32 to SPRING + 0x40 h + 0x18)
     // (lock inc dword [rip+rel32]: CTL is above 2 GB, reached RIP-relative like the caves do, ctl.inc)
@@ -90,7 +138,7 @@ int main(int argc, char **argv) {
     // stress: workers through the notify site while the host replaces its code A <-> B
     int nw = (int)sysconf(_SC_NPROCESSORS_ONLN) - 2; if (nw < 2) nw = 2; if (nw > 16) nw = 16;
     pthread_t t[16]; for (int i = 0; i < nw; i++) pthread_create(&t[i], NULL, worker, NULL);
-    double secs = atof(argv[4]); struct timespec t0, now; clock_gettime(CLOCK_MONOTONIC, &t0);
+    double secs = atof(argv[6]); struct timespec t0, now; clock_gettime(CLOCK_MONOTONIC, &t0);
     unsigned long swaps = 0, timeouts = 0; uint8_t *body = (uint8_t *)(uintptr_t)H[0].body;
     for (;;) {
         clock_gettime(CLOCK_MONOTONIC, &now); if (now.tv_sec - t0.tv_sec + (now.tv_nsec - t0.tv_nsec) / 1e9 > secs) break;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.6
+
+- FruitBasket should now work alongside LeonidaLoader
+
 ## 0.2.5
 
 - **Home screen icons got a rework!** Any app can have its own now instead of just three, so PedSwitcher and Gully Bird finally show theirs (update them too)

@@ -2,8 +2,8 @@ BITS 64
 DEFAULT REL                  ; [CTL+...] RIP-relative (ctl.inc); plain game addresses stay absolute
 %define THIS_ORG PP_BODY
 %include "ctl.inc"
-; The always-on native-call servicer. Its site is the handler of PLAYER_PED_ID (0x707c1d0), which running scripts call
-; every frame, with the phone open or not. It serves the NC block (nt.asm) for requests with NCREQ 4: 1 stays the phone's
+; The always-on native-call servicer. GET_ENTITY_COORDS (0x6f5d2e0) runs for position checks with the phone open or
+; closed. We enter before the handler takes the native lock. NCREQ 4 runs here; 1 stays the phone's
 ; (the notify cave, in the phone script), so an app chooses where its calls run.
 ;   NCREQ 4: call NCFN(ctx) here, on a script whose id is NCSID (0: any script); 2 busy, 3 done (as with 1).
 ;   NCWHO:   the script id a call ran on (4: this cave); NCVIA: 2 when this cave ran it (an app clears it first).
@@ -91,7 +91,7 @@ ORG PP_BODY
     mov [NCCTX+0x28], rax
     lea rdi, [NCCTX]
     mov rax, [NCFN]
-    call rax                     ; (its natives may call PLAYER_PED_ID: NCREQ is 2 then, so they pass straight through)
+    call rax                     ; (nested calls to the hooked native pass straight through while NCREQ is 2)
     lock inc dword [NCDONE]
     mov dword [NCREQ], 3
 .rest:
