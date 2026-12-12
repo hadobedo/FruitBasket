@@ -208,6 +208,24 @@ static void grid_icon(int video, int fallback) {
     assert(displayed() == 0x23);
 }
 
+static void static_icon(void) {
+    struct app *a = &A[0];
+    *a = (struct app){.used = 1, .ready = 1, .npics = 1};
+    struct pic *p = &a->pic[0];
+    *p = (struct pic){.icon = 1, .w = 256, .h = 256, .fmt = 0x62, .size = SIZE,
+                     .data = malloc(SIZE), .got = calloc(16, 1)};
+    picture(a, 0, 0x31, 16, 0);
+    assert(!p->done);
+    picture(a, 0, 0x32, 16, 1);
+    assert(p->done && p->crc == crc32c(p->data, SIZE));
+    int before = writes;
+    picture(a, 0, 0x33, 16, 1);
+    picture(a, 1, 0x34, 16, 1);
+    pic_tick(0, 0);
+    assert(p->data[1] == 0x32 && !p->live && !p->mem && before == writes);
+    pics_release(a);
+}
+
 static void committed_frame(void) {
     struct app *a = &A[0];
     *a = (struct app){.used = 1, .shown = 1, .npics = 1};
@@ -241,6 +259,7 @@ int main(void) {
     run(0, 0);
     run(0, 1);
     run(1, 0);
+    static_icon();
     committed_frame();
     grid_icon(0, 0);
     grid_icon(1, 1);
@@ -263,6 +282,7 @@ source = '''
 #include "sha256.h"
 struct sockaddr_in { unsigned unused; };
 ''' + host_part("struct app {", "static struct app A") + STUBS + host_part(
+    "static uint32_t crc32c(", "static int game_build_ok(") + host_part(
     "static int live_page_visible(", "// ---- pictures:") + host_part(
     "static void live_page_register(", "// A write that fails part-way") + host_part(
     "static int pic_paint(", "static void launch_note(") + host_part(
