@@ -23,6 +23,7 @@ Browse apps in the Apps tab. Updates, FruitBasket's own included, show up in Ins
   version once my changes are merged.
 - **[FruityMusic](https://github.com/hadobedo/FruityMusic)**: play Jellyfin, Plex or local music on the in-game radio.
 - **[PedSwitcher](https://github.com/hadobedo/PedSwitcher)**: play as another ped, or just wear their look.
+- **[Gully Bird](https://github.com/hadobedo/GullyBird)**: flap a gull through the towers with Cross.
 - **Hello World**: [SDK](#make-your-own-apps) example.
 
 <p align="center">
