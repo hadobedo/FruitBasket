@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.5
+
+- **The store now shows who made each app**, next to its version and on its page
+- Fixed FruitBasket sometimes staying off for a whole game session when the game started (it happened with payloads that patch the game at boot, like fps unlocks)
+- Apps can keep Circle for themselves on a page, so a game can use it as a button and leave with another combo
+- Want your app in the store? PR it to [FruitBasket-repo](https://github.com/hadobedo/FruitBasket-repo) now
+
 ## 0.2.4
 
 - **Phone apps can now show moving pictures at up to 30 frames a second**
