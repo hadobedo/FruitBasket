@@ -552,7 +552,7 @@ static int dep_outdated(const char *deps) { char l[96]; int up = 0; payload_line
 // the right one (the action or the download's progress, the size; the range under the rows). Rows 0-2: TEXT(0) / TEXT(1),
 // 3-5: TEXT(4) / TEXT(5) (a text is 511 bytes). INT(2) bits 2-4: the rows filled (their icons show).
 static void render_list(void) {
-    char A2[2][512], C2[2][512], l1[96], l2[160], l3[160], r1[48], r2[32], t1[128], t2[160], t3[320]; size_t O2[2] = {0}, W2[2] = {0}; int total, i, filled = 0;
+    char A2[2][512], C2[2][512], l1[96], l2[160], l3[160], r1[48], r2[32], r3[48], t1[128], t2[160], t3[320]; size_t O2[2] = {0}, W2[2] = {0}; int total, i, filled = 0;
     A2[0][0] = A2[1][0] = C2[0][0] = C2[1][0] = 0;
     static char icon[ROWS][128];
     pthread_mutex_lock(&g_mu); int nsrc = g_nsrc; struct src srcs[MAXSRC]; memcpy(srcs, g_src, sizeof srcs);
@@ -561,7 +561,7 @@ static void render_list(void) {
     total = g_page == 1 ? g_nview : g_page == 2 ? g_niv : nsrc;
     if (g_off[g_page] >= total) g_off[g_page] = total ? (total - 1) / ROWS * ROWS : 0;
     for (i = 0; i < ROWS; i++) {
-        int k = g_off[g_page] + i, blue = 0, green = 0; g_rowpkg[i] = -1; l1[0] = l2[0] = l3[0] = r1[0] = r2[0] = 0; icon[i][0] = 0;
+        int k = g_off[g_page] + i, blue = 0, green = 0; g_rowpkg[i] = -1; l1[0] = l2[0] = l3[0] = r1[0] = r2[0] = r3[0] = 0; icon[i][0] = 0;
         if (k < total && g_page == 3) {   // a source: its name, its URL; what it gave
             const struct src *r = &srcs[k]; g_rowpkg[i] = k;
             copy(l1, sizeof l1, r->name); copy(l2, sizeof l2, r->shown);
@@ -577,12 +577,11 @@ static void render_list(void) {
             const char *by = p && p->author[0] ? p->author : in ? in->author : "";   // who made it, before the version
             int o0 = by[0] ? snprintf(l3, sizeof l3, "%s \xc2\xb7 ", by) : 0; if (o0 < 0 || o0 >= (int)sizeof l3) o0 = 0;
             if (newer) snprintf(l3 + o0, sizeof l3 - o0, "\x01%s%s\x02 \xe2\x86\x92 \x01%s%s\x02", VP(in->version), VP(p->version)); else snprintf(l3 + o0, sizeof l3 - o0, "\x01%s%s\x02", VP(in ? in->version : p->version));
-            if (deps[0]) {
+            if (deps[0]) {   // it brings a payload: + PAYLOAD under the size (green: that payload has an update; its
+                             // version is on the app's page, under Includes)
                 char d[96], *sv = NULL; copy(d, sizeof d, deps); const char *s1 = strtok_r(d, ", ", &sv);
-                const struct inst *di = s1 ? installed(s1) : NULL; const struct pkg *dp = s1 ? newest_any(s1) : NULL; size_t o3 = strlen(l3);
-                if (di && dp && vercmp(dp->version, di->version) > 0) snprintf(l3 + o3, sizeof l3 - o3, " \xc2\xb7 + payload \x01%s%s\x02 \xe2\x86\x92 \x01%s%s\x02", VP(di->version), VP(dp->version));
-                else if (di || dp) snprintf(l3 + o3, sizeof l3 - o3, " \xc2\xb7 + payload \x01%s%s\x02", VP(di ? di->version : dp->version));
-                else snprintf(l3 + o3, sizeof l3 - o3, " \xc2\xb7 + payload");
+                const struct inst *di = s1 ? installed(s1) : NULL; const struct pkg *dp = s1 ? newest_any(s1) : NULL;
+                snprintf(r3, sizeof r3, "%s+ PAYLOAD~s~", di && dp && vercmp(dp->version, di->version) > 0 ? "~COLOR_VALUE_POSITIVE~" : "");
             }
             if (pct >= 0) { snprintf(r1, sizeof r1, pct < 100 ? "%d%%" : "Installing", pct); blue = 1; }
             else if (g_rm[0] && !strcmp(g_rm, slug)) copy(r1, sizeof r1, "Removing");
@@ -602,7 +601,7 @@ static void render_list(void) {
         // each line as wide as its column leaves: the right column's text (and a gap) on the first two
         fit(t1, sizeof t1, l1, COL_W - (r1[0] ? text_w(r1, LIST_PT) + 28 : 0), LIST_PT);
         fit(t2, sizeof t2, l2, COL_W - (r2[0] ? text_w(r2, LIST_PT) + 28 : 0), LIST_PT);
-        fit(t3, sizeof t3, l3, COL_W, LIST_PT);
+        fit(t3, sizeof t3, l3, COL_W - (r3[0] ? text_w("+ PAYLOAD", LIST_PT) + 28 : 0), LIST_PT);
         char t3p[160]; { size_t m = 0; for (const char *c = t3; *c && m < sizeof t3p - 1; c++) if (*c > 2) t3p[m++] = *c; t3p[m] = 0; }   // (plain: a full text slot)
         code(t3, sizeof t3);
         int h = i >= ROWS / 2; char *a = A2[h], *c = C2[h]; size_t o = O2[h], w = W2[h];   // (this row's half)
@@ -611,7 +610,7 @@ static void render_list(void) {
         if (n < 0 || o + n >= sizeof A2[h]) { n = snprintf(a + o, sizeof A2[h] - o, "%s%s~s~~n~ ~n~ ~n~ ~n~", INK, t1); if (n < 0 || o + n >= sizeof A2[h]) break; }
         O2[h] = o + n;
         const char *col = blue ? "~COLOR_PHONE_OS_BLUE~" : green ? "~COLOR_VALUE_POSITIVE~" : (g_page == 3 && r1[0] == 'O') || !strcmp(r1, "Failed") ? "~COLOR_VALUE_NEGATIVE~" : "";
-        n = snprintf(c + w, sizeof C2[h] - w, "%s%s~s~~n~%s~n~ ~n~ ~n~", col, r1[0] ? r1 : " ", r2[0] ? r2 : " ");
+        n = snprintf(c + w, sizeof C2[h] - w, "%s%s~s~~n~%s~n~%s~n~ ~n~", col, r1[0] ? r1 : " ", r2[0] ? r2 : " ", r3[0] ? r3 : " ");
         if (n < 0 || w + n >= sizeof C2[h] - 64) break;
         W2[h] = w + n;
     }
