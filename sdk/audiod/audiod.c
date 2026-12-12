@@ -138,11 +138,11 @@ int main(void) {
         return 1;
     }
     if (audio_out_open()) {
-        note("Speaker service v7 unavailable or stalled");
+        note("Speaker service unavailable or stalled");
         close(fd);
         return 1;
     }
-    note("Connected to speaker service v7");
+    note("Connected to speaker service");
     addr.sin_port = htons(PH_PORT);
     struct ph_hdr ready = { .type = AUDIO_READY, .ver = PH_VER, .len = sizeof ready, .token = AUDIO_VERSION };
     uint32_t last = audio_ms() - 250;

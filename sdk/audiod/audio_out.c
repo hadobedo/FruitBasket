@@ -1,4 +1,4 @@
-// FruityMusic v7 accepts one client. Never reconnect automatically or change its volume/sync.
+// Negotiate separate TV and controller samples. Legacy v7 has only one stereo bus.
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
@@ -10,6 +10,7 @@
 
 static int speaker = -1;
 static unsigned route;
+static uint32_t version;
 
 static int send_all(const void *data, size_t len) {
     const char *p = data;
@@ -26,7 +27,7 @@ static int command(unsigned type, unsigned value) {
     return send_all(&h, sizeof h);
 }
 static int query(unsigned type, uint32_t *value) {
-    return command(type, 0) || recv(speaker, value, sizeof *value, MSG_WAITALL) != sizeof *value;
+    return command(type, type == SPK_HELLO ? SPK_VERSION : 0) || recv(speaker, value, sizeof *value, MSG_WAITALL) != sizeof *value;
 }
 static int wait_depth(unsigned limit) {
     uint32_t start = audio_ms(), depth;
@@ -46,7 +47,6 @@ int audio_out_open(void) {
                                 .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
     struct timeval timeout = { 1, 0 };
     int one = 1;
-    uint32_t version;
     // v7 starts at 4800 frames. Prime with silence before advertising readiness.
     static const int16_t silence[2 * 19 * AUDIO_BLOCK];
     speaker = socket(AF_INET, SOCK_STREAM, 0);
@@ -56,16 +56,27 @@ int audio_out_open(void) {
         setsockopt(speaker, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout) ||
         setsockopt(speaker, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one) ||
         connect(speaker, (struct sockaddr *)&addr, sizeof addr) ||
-        query(SPK_HELLO, &version) || version != SPK_VERSION ||
-        command(SPK_FLUSH, 0) || command(SPK_ROUTE, route) ||
-        submit(silence, 19 * AUDIO_BLOCK) || wait_depth(768)) {
-        close(speaker);
-        return -1;
-    }
+        query(SPK_HELLO, &version) || (version != 7 && version != SPK_VERSION)) goto fail;
+    if (version == 8) route = SPK_TV | SPK_PAD;
+    if (command(SPK_FLUSH, 0) || command(SPK_ROUTE, route) ||
+        (version == 7 && submit(silence, 19 * AUDIO_BLOCK)) || wait_depth(768)) goto fail;
     return 0;
+fail:
+    close(speaker);
+    return -1;
 }
 
 int audio_out_write(const int16_t tv[2 * AUDIO_BLOCK], const int16_t pad[AUDIO_BLOCK]) {
+    if (version == 8) {
+        int16_t buses[3 * AUDIO_BLOCK];
+        for (int i = 0; i < AUDIO_BLOCK; i++) {
+            buses[3*i] = tv[2*i];
+            buses[3*i+1] = tv[2*i+1];
+            buses[3*i+2] = pad[i];
+        }
+        if (command(SPK_BUSES, sizeof buses) || send_all(buses, sizeof buses) || wait_depth(768)) goto fail;
+        return 0;
+    }
     int stereo = 0, mono = 0, shared = 1;
     for (int i = 0; i < AUDIO_BLOCK; i++) {
         stereo |= tv[2*i] | tv[2*i+1];
