@@ -12,6 +12,7 @@
 #define CTL 0x8073e000ull   /* ctl.inc CTL_VA */
 #define HEAP 0x20000000ull
 static pid_t g_pid = 5; static uint64_t g_cr3 = 1;
+static double g_now = 1000; static double phone_now(void) { return g_now; }
 static uint8_t mem[0x805b0000 - 0x805ac000], ctl[0x1000], heap[0x10000], modhead[0x40], ro[0x100];   /* ro: 0xA5BDF80.. (a vtable) */
 static int allz(const uint8_t *b, size_t n) { for (size_t i = 0; i < n; i++) if (b[i]) return 0; return 1; }
 static int g_nc_ok = 1, g_ncalls;
@@ -109,6 +110,8 @@ int main(void) {
     CHECK(cp_alloc("ps.guard", 120, 0, &d) == 0 && g_cpn == 1);
     CHECK(dp_alloc("ps.refs", 0x20, &z) == PH_CODE_NOPOOL);
     g_nc_ok = 1; CHECK(dp_alloc("ps.refs", 0x20, &z) == 0 && z == HEAP && g_ncalls == 2);
-    M(CP_END - 1)[0] = 0x90; g_pid = 7; CHECK(cp_module() == 0 && cp_alloc("x", 64, 0, &d) == PH_CODE_NOPOOL);   /* another build */   /* another build */
+    M(CP_END - 1)[0] = 0x90; g_pid = 7; CHECK(cp_module() == -1 && cp_alloc("x", 64, 0, &d) == PH_CODE_NOPOOL);   /* a mismatch at first: maybe still loading, asked again */
+    g_now += 10; CHECK(cp_module() == -1);                                                   /* (still inside CP_SETTLE) */
+    g_now += 6; CHECK(cp_module() == 0 && cp_alloc("x", 64, 0, &d) == PH_CODE_NOPOOL);      /* stays past it: another build */
     puts("codepool: all passed"); return 0;
 }

@@ -278,6 +278,7 @@ static void jmp_at(uint8_t j[8], const uint8_t orig[8], uint64_t site, uint64_t 
 #define CP_HI  0x805ae000ull   // (above: phoned's own code, spring.inc: 0x805ae000..0x805b0000)
 #define CP_N   64
 #define CODEF  PDIR "/code"
+#define CP_SETTLE 15.0   // seconds a code space mismatch must stay before it counts (cp_module)
 static const uint8_t CP_SIG[16] = {0x48,0x83,0x3d,0xc2,0xe0,0x18,0x00,0x00,0x75,0xac,0xeb,0xb6,0x31,0xdb,0xeb,0xe7};   // its last code bytes
 static int cp_module(void) {   // 1 the module is the known build, 0 another, -1 not loaded yet (unreadable, or still zero)
     uint8_t sig[16], m[16]; if (dr(CP_END - 16, sig, 16) || dr(0x801a0010ull, m, 16)) return -1;
@@ -285,6 +286,11 @@ static int cp_module(void) {   // 1 the module is the known build, 0 another, -1
     // at the game's start the module's place may be mapped before its code is in: no prologue at its first function
     // yet, or the tail still zero - not loaded yet (asked again), not another build
     if (allz(sig, 16) || allz(m, 16) || m[0] != 0x55) return -1;
+    // another payload can hold the game still while it loads (an fps unlock that patches it at boot): the tail may
+    // still be half in then. Only a mismatch that stays for CP_SETTLE seconds of this process means another build.
+    static pid_t mpid; static double mt0; double now = phone_now();
+    if (mpid != g_pid) { mpid = g_pid; mt0 = now; }
+    if (now - mt0 < CP_SETTLE) return -1;
     static pid_t said; if (said != g_pid) { said = g_pid; L("code space module: last code bytes %02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x, first %02x%02x%02x%02x",
         sig[0], sig[1], sig[2], sig[3], sig[4], sig[5], sig[6], sig[7], sig[8], sig[9], sig[10], sig[11], sig[12], sig[13], sig[14], sig[15], m[0], m[1], m[2], m[3]); }
     return 0;
