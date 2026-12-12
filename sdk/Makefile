@@ -18,9 +18,15 @@ LAYOUT_DEPS := $(wildcard layout/phonekit/*.py)
 
 all: $(B)/phoned.elf $(B)/audiod.elf
 
-$(B)/audiod.elf: audiod/audiod.c audiod/audio_out.c audiod/spk_proto.h audiod/audio_out.h $(RT)/audio_proto.h $(RT)/phone.h $(RT)/proto.h
+# audiod: app audio's mixer, a resident payload started at boot; it starts the speaker service (audiod/service.c, its
+# own ELF run inside SceShellUI, linked in by blob.S) while no game runs
+$(B)/spk_service.elf: audiod/service.c audiod/mix.h audiod/spk_proto.h
 	@mkdir -p $(B)
-	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^)
+	$(CC) $(CFLAGS) -o $@ audiod/service.c -lSceAudioOut -lSceUserService
+
+$(B)/audiod.elf: audiod/audiod.c audiod/audio_out.c audiod/inject.c audiod/blob.S audiod/inject.h audiod/spk_proto.h audiod/audio_out.h $(RT)/audio_proto.h $(RT)/phone.h $(RT)/proto.h $(B)/spk_service.elf
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) -DSPK_ELF='"$(B)/spk_service.elf"' -o $@ $(filter %.c %.S,$^) -lkernel_sys
 
 # its version: FB_VERSION (proto.h) - build/phoned.version, the repo's "phoned" package; a newer installed one takes over
 # from an older running one. A test build keeps the version: one of the same version takes over by its build stamp

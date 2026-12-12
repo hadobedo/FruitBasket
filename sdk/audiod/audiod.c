@@ -137,29 +137,32 @@ int main(void) {
         if (fd >= 0) close(fd);
         return 1;
     }
-    if (audio_out_open()) {
-        note("Speaker service unavailable or stalled");
-        close(fd);
-        return 1;
-    }
-    note("Connected to speaker service");
     addr.sin_port = htons(PH_PORT);
     struct ph_hdr ready = { .type = AUDIO_READY, .ver = PH_VER, .len = sizeof ready, .token = AUDIO_VERSION };
-    uint32_t last = audio_ms() - 250;
-    uint32_t previous = last + 250;
-    for (;;) {
-        uint32_t now = audio_ms();
-        if (now - previous > 32)   // backend stalled: no catch-up playback
-            for (int i = 0; i < PH_MAXAPPS; i++) if (streams[i].active) flush(&streams[i]);
-        previous = now;
-        if (now - last >= 250) {
-            sendto(fd, &ready, sizeof ready, MSG_DONTWAIT, (struct sockaddr *)&addr, sizeof addr);
-            last = now;
+    // Resident: a lost speaker service (ShellUI restarted, replaced) is reconnected; apps' sound is dropped meanwhile
+    for (int said = 0;; ) {
+        if (audio_out_open()) {
+            if (!said++) note("Speaker service unavailable, retrying");
+            for (uint32_t t = audio_ms(); audio_ms() - t < 2000; ) { receive_audio(fd, audio_ms()); usleep(20000); }
+            continue;
         }
-        receive_audio(fd, now);
-        if (mix(now)) break;
+        said = 0;
+        note("Connected to speaker service");
+        uint32_t last = audio_ms() - 250;
+        uint32_t previous = last + 250;
+        for (;;) {
+            uint32_t now = audio_ms();
+            if (now - previous > 32)   // backend stalled: no catch-up playback
+                for (int i = 0; i < PH_MAXAPPS; i++) if (streams[i].active) flush(&streams[i]);
+            previous = now;
+            if (now - last >= 250) {
+                sendto(fd, &ready, sizeof ready, MSG_DONTWAIT, (struct sockaddr *)&addr, sizeof addr);
+                last = now;
+            }
+            receive_audio(fd, now);
+            if (mix(now)) break;
+        }
+        for (int i = 0; i < PH_MAXAPPS; i++) if (streams[i].active) flush(&streams[i]);
+        note("Speaker disconnected or stalled, reconnecting");
     }
-    note("Speaker disconnected or stalled, stopping");
-    close(fd);
-    return 1;
 }

@@ -7,6 +7,14 @@
 #include "audio_out.h"
 #include "audio_proto.h"
 #include "spk_proto.h"
+#ifndef AUDIO_DIR
+#define AUDIO_DIR "/data/fruitbasket/audiod"
+#endif
+#ifdef __FreeBSD__
+#include <stdarg.h>
+#include <stdio.h>
+#include "inject.h"
+#endif
 
 static int speaker = -1;
 static unsigned route;
@@ -42,7 +50,7 @@ static int submit(const int16_t *pcm, unsigned frames) {
     return command(SPK_PCM, frames * 4) || send_all(pcm, frames * 4);
 }
 
-int audio_out_open(void) {
+static int speaker_connect(void) {
     struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons(SPK_PORT),
                                 .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
     struct timeval timeout = { 1, 0 };
@@ -102,3 +110,36 @@ fail:
     close(speaker);
     return -1;
 }
+
+#ifdef __FreeBSD__
+// Starting the speaker service (FruityMusic's, src/spk/spk.c ensure()): it is injected into SceShellUI, which pauses
+// ShellUI for a few seconds, so only while no game runs (a failure mid-game would take the game down). Mid-game we only
+// connect. An older v7 service (single client) is replaced by v8 the same way, also only with no game running.
+extern const uint8_t spk_service_elf[];
+void kwrap_lock(void) {}     // audiod injects from its only thread
+void kwrap_unlock(void) {}
+static void say(const char *fmt, ...) {
+    FILE *f = fopen(AUDIO_DIR "/audiod.log", "a"); if (!f) return;
+    va_list ap; va_start(ap, fmt); fprintf(f, "[%u ms] ", audio_ms()); vfprintf(f, fmt, ap); va_end(ap); fputc('\n', f); fclose(f);
+}
+static int g_injects;   // at most two tries a run: each one pauses ShellUI
+int audio_out_open(void) {
+    int game = inj_find("eboot.bin") > 0;
+    if (!speaker_connect()) {
+        if (version >= 8 || game) return 0;
+        say("speaker service v%u: replacing it with v8 (no game running)", version);
+        command(SPK_QUIT, 0); close(speaker); speaker = -1; usleep(300000);
+    }
+    if (game || g_injects >= 2) return -1;
+    pid_t pid = inj_find("SceShellUI");
+    if (pid <= 0) { say("SceShellUI not found"); return -1; }
+    g_injects++;
+    say("starting the speaker service in SceShellUI (pid %d)", (int)pid);
+    if (inj_run(pid, spk_service_elf, say)) { say("could not start the speaker service"); return -1; }
+    for (int i = 0; i < 30; i++) { usleep(100000); if (!speaker_connect()) return 0; }
+    say("the speaker service did not come up");
+    return -1;
+}
+#else
+int audio_out_open(void) { return speaker_connect(); }
+#endif
