@@ -1,0 +1,93 @@
+// FruityMusic v7 accepts one client. Never reconnect automatically or change its volume/sync.
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+#include "audio_out.h"
+#include "audio_proto.h"
+#include "spk_proto.h"
+
+static int speaker = -1;
+static unsigned route;
+
+static int send_all(const void *data, size_t len) {
+    const char *p = data;
+    while (len) {
+        ssize_t n = send(speaker, p, len, MSG_NOSIGNAL);
+        if (n <= 0) return -1;
+        p += n;
+        len -= n;
+    }
+    return 0;
+}
+static int command(unsigned type, unsigned value) {
+    struct spk_hdr h = { SPK_MAGIC, type, value };
+    return send_all(&h, sizeof h);
+}
+static int query(unsigned type, uint32_t *value) {
+    return command(type, 0) || recv(speaker, value, sizeof *value, MSG_WAITALL) != sizeof *value;
+}
+static int wait_depth(unsigned limit) {
+    uint32_t start = audio_ms(), depth;
+    do {
+        if (query(SPK_STAT, &depth)) return -1;
+        if (depth <= limit) return 0;
+        usleep(1500);
+    } while (audio_ms() - start < 500);
+    return -1;
+}
+static int submit(const int16_t *pcm, unsigned frames) {
+    return command(SPK_PCM, frames * 4) || send_all(pcm, frames * 4);
+}
+
+int audio_out_open(void) {
+    struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons(SPK_PORT),
+                                .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    struct timeval timeout = { 1, 0 };
+    int one = 1;
+    uint32_t version;
+    // v7 starts at 4800 frames. Prime with silence before advertising readiness.
+    static const int16_t silence[2 * 19 * AUDIO_BLOCK];
+    speaker = socket(AF_INET, SOCK_STREAM, 0);
+    route = SPK_TV;
+    if (speaker < 0) return -1;
+    if (setsockopt(speaker, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) ||
+        setsockopt(speaker, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout) ||
+        setsockopt(speaker, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one) ||
+        connect(speaker, (struct sockaddr *)&addr, sizeof addr) ||
+        query(SPK_HELLO, &version) || version != SPK_VERSION ||
+        command(SPK_FLUSH, 0) || command(SPK_ROUTE, route) ||
+        submit(silence, 19 * AUDIO_BLOCK) || wait_depth(768)) {
+        close(speaker);
+        return -1;
+    }
+    return 0;
+}
+
+int audio_out_write(const int16_t tv[2 * AUDIO_BLOCK], const int16_t pad[AUDIO_BLOCK]) {
+    int stereo = 0, mono = 0, shared = 1;
+    for (int i = 0; i < AUDIO_BLOCK; i++) {
+        stereo |= tv[2*i] | tv[2*i+1];
+        mono |= pad[i];
+        // Applying gain before or after downmix can round one sample unit apart.
+        int diff = (tv[2*i] + tv[2*i+1]) / 2 - pad[i];
+        if (diff < -1 || diff > 1) shared = 0;
+    }
+    // v7 has one stereo bus. Prefer TV over leaking unrelated audio onto either output.
+    unsigned next = stereo ? (mono && shared ? SPK_TV | SPK_PAD : SPK_TV) : mono ? SPK_PAD : route;
+    int16_t both[2 * AUDIO_BLOCK];
+    if (!stereo && mono) {
+        for (int i = 0; i < AUDIO_BLOCK; i++) both[2*i] = both[2*i+1] = pad[i];
+        tv = both;
+    }
+    // Route applies to already queued samples too.
+    if (next != route) {
+        if (wait_depth(0) || command(SPK_ROUTE, next)) goto fail;
+        route = next;
+    }
+    if (!submit(tv, AUDIO_BLOCK) && !wait_depth(768)) return 0;
+fail:
+    close(speaker);
+    return -1;
+}

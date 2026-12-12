@@ -1,6 +1,8 @@
 // One loopback listener, one stream per phoned slot. Only audio_out knows the playback device.
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <stdio.h>
+#include <sys/stat.h>
 #include <string.h>
 #include <unistd.h>
 #include "phone.h"
@@ -114,11 +116,33 @@ static int mix(uint32_t now) {
     return audio_out_write(tv, pad);
 }
 
+#ifndef AUDIO_DIR
+#define AUDIO_DIR "/data/fruitbasket/audiod"
+#endif
+static void note(const char *message) {
+    FILE *f = fopen(AUDIO_DIR "/audiod.log", "a");
+    if (f) { fprintf(f, "[%u ms] %s\n", audio_ms(), message); fclose(f); }
+}
+
 int main(void) {
+#ifdef __FreeBSD__
+    mkdir("/data/fruitbasket", 0755);
+#endif
+    mkdir(AUDIO_DIR, 0755);
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons(AUDIO_PORT),
                                 .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
-    if (fd < 0 || bind(fd, (struct sockaddr *)&addr, sizeof addr) || audio_out_open()) return 1;
+    if (fd < 0 || bind(fd, (struct sockaddr *)&addr, sizeof addr)) {
+        note("Cannot bind audio socket (already running?)");
+        if (fd >= 0) close(fd);
+        return 1;
+    }
+    if (audio_out_open()) {
+        note("Speaker service v7 unavailable or stalled");
+        close(fd);
+        return 1;
+    }
+    note("Connected to speaker service v7");
     addr.sin_port = htons(PH_PORT);
     struct ph_hdr ready = { .type = AUDIO_READY, .ver = PH_VER, .len = sizeof ready, .token = AUDIO_VERSION };
     uint32_t last = audio_ms() - 250;
@@ -135,6 +159,7 @@ int main(void) {
         receive_audio(fd, now);
         if (mix(now)) break;
     }
+    note("Speaker disconnected or stalled, stopping");
     close(fd);
     return 1;
 }

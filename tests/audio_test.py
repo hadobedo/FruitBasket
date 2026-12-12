@@ -11,5 +11,10 @@ source = (runtime / 'client.c').read_text()
 (out / 'audio_client.inc').write_text(source[source.index('// ---- audio:'):source.index('static void tx(')])
 exe = out / 'audio_test'
 subprocess.run([os.environ.get('CC', 'clang'), '-std=gnu11', '-Wall', '-Wextra', '-Werror',
-                '-I', str(runtime), '-I', str(out), str(root / 'tests/audio_test.c'), '-o', str(exe)], check=True)
+                f'-DAUDIO_DIR="{out}"', '-I', str(runtime), '-I', str(out), str(root / 'tests/audio_test.c'), '-o', str(exe)], check=True)
+subprocess.run([str(exe)], check=True)
+
+exe = out / 'beeptest_test'
+subprocess.run([os.environ.get('CC', 'clang'), '-std=gnu11', '-Wall', '-Wextra', '-Werror',
+                '-I', str(runtime), str(root / 'tests/beeptest_test.c'), '-lm', '-o', str(exe)], check=True)
 subprocess.run([str(exe)], check=True)

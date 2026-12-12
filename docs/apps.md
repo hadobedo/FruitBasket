@@ -260,8 +260,21 @@ The rest is plain C on the PS5 payload SDK: sockets, files and threads all work.
 
 ### App audio (in progress)
 
-The mixer runs in host tests. Console output isn't connected yet. Older hosts and hosts without a ready
-audio service return `-1` from `phone_audio_open(flags)`. Try after registration in `app_tick`.
+For a local test, use an already running [FruityMusic](https://github.com/hadobedo/FruityMusic)
+v7 speaker service. Send `sdk/build/audiod.elf`, then `sdk/build/phoned.elf`, then
+`apps/beeptest/build/beeptest.elf` to the ELF loader. Open Beep Test on the phone.
+You should hear the TV, the controller, then both, followed by a click every second.
+Leaving the app stops the test. See [Beeptest](../apps/beeptest/app.c) for the timing.
+
+Load audiod separately so a speaker failure only stops audio. It logs to
+`/data/fruitbasket/audiod/audiod.log` and exits if the service is missing or incompatible.
+A second copy exits before connecting. **Connecting disconnects the previous speaker client**,
+even for a version check. If FruityMusic reconnects, audiod exits. It keeps the service's
+volume and sync settings and feeds silence between sounds to keep short clicks audible.
+The service takes one stereo stream. It can play that stream on both outputs, but if
+the controller mix differs from the TV downmix, the TV takes priority while both are audible.
+
+Older hosts and hosts without a ready audio service return `-1` from `phone_audio_open(flags)`. Try after registration in `app_tick`.
 
 - Pick `PHONE_AUDIO_TV`, `PHONE_AUDIO_PAD` or both with `|`. Add one policy with `|`.
   `PHONE_AUDIO_APP_SHOWN` (default) plays while your app is on screen. `PHONE_AUDIO_PHONE_SHOWN`

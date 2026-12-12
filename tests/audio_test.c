@@ -18,7 +18,7 @@ static struct sockaddr_in g_host;
 #include "audio_client.inc"
 
 static int16_t tv[2 * AUDIO_BLOCK], pad[AUDIO_BLOCK];
-int audio_out_open(void) { return 0; }
+int audio_out_open(void) { assert(0 && "duplicate reached speaker"); return -1; }
 int audio_out_write(const int16_t stereo[2 * AUDIO_BLOCK], const int16_t mono[AUDIO_BLOCK]) {
     memcpy(tv, stereo, sizeof tv); memcpy(pad, mono, sizeof pad);
     return 0;
@@ -43,6 +43,7 @@ int main(void) {
     struct sockaddr_in app, dest;
     int host = listener(&g_host), fd = listener(&dest);
     host_port = ntohs(g_host.sin_port); audio_port = ntohs(dest.sin_port);
+    assert(audiod_main() == 1);  // already bound, must exit before connecting
     g_sock = listener(&app);
     uint32_t now = audio_ms();
     struct audio_state cfg = { .h = { AUDIO_VERSION, AUDIO_STATE, 0, now }, .volume = 100, .phone = 1,

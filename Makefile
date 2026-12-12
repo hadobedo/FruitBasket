@@ -32,7 +32,7 @@ release: all
 # apps not served yet (built, not in the repo): mvfg_main, ps5-mvfg for Sword_PDF's main builds - waits for a main release with
 # the code-caves fix (main builds crash next to FruitBasket without it). To serve it: drop it here, and point
 # repo/mvfg_main.json at that release (MVFG_MAIN = --mirrors repo/mvfg_main.json)
-NOT_SERVED := mvfg_main   # not in the repo or the release
+NOT_SERVED := mvfg_main beeptest   # not in the repo or the release
 MVFG_MAIN =
 repo: $(APPS)
 	@test -n "$(REPO)" || { echo "set REPO=<repo dir>"; exit 1; }
