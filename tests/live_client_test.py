@@ -18,6 +18,7 @@ def main():
 
     client = "\n".join((
         between("#define LIVE_TICK_S", "_Static_assert(sizeof APP_SLUG"),
+        between("#ifdef APP_ICON_GLYPH", "_Static_assert(PHONE_LIVE_PAGE == -1 || (APP_SINGLE"),
         between("int phone_live(void)", "// ---- the host link ----"),
         between("static void send_reg(void)", "static void send_screen(void)"),
         between("// phone_picture():", "static void send_values(int all)"),
@@ -50,13 +51,20 @@ def main():
 
 static const uint32_t APP_EVENT_HASH[1], g_psz[] = {4}, g_scrsize = 4;
 static const char *APP_EVENTS[1];
-static const uint8_t original[65536] = {11}, art[4096] = {22};
+static const uint8_t original[65536] = {11};
+#ifndef APP_ICON_GLYPH
+static const uint8_t art[4096] = {22};
+#endif
 static const struct {
     uint64_t key;
     unsigned size, w, h, fmt;
     const uint8_t *data;
 } APP_PICS[] = {{1, sizeof original, 256, 256, 0x62, original},
+#ifdef APP_ICON_GLYPH
+                {2, sizeof original, 256, 256, 0x62, original}};
+#else
                 {2, sizeof art, 64, 64, 0x62, art}};
+#endif
 static int g_needs, g_reg, g_live, g_focused, g_shown, g_screen_ok, g_capsknown, g_gameknown, g_game, g_sock, g_evs;
 static unsigned g_unmet, g_tdirty[1];
 static uint32_t g_token = 123, g_caps, g_picture_acks;
@@ -223,6 +231,13 @@ static void test_live(void) {
 }
 int main(void) {
     send_reg();
+#ifdef APP_ICON_GLYPH
+    assert((registration.flags & PH_REG_ICON) && registration.pad[0] == APP_GLYPH && registration.glyph == APP_ICON_GLYPH);
+    assert(phone_picture(1, original, sizeof original) == -1 && phone_frame(1, original, sizeof original) == -1);
+    return 0;
+#else
+    assert(!(registration.flags & PH_REG_ICON));
+#endif
     assert((!!(registration.flags & PH_REG_LIVE_PAGE)) == (PHONE_LIVE_PAGE >= 0));
     assert((!!(registration.flags & PH_REG_LIVE_PAD)) == (PHONE_LIVE_PAGE >= 0 && PHONE_LIVE_PAD));
 #if PHONE_LIVE_PAGE >= 0
@@ -242,11 +257,11 @@ int main(void) {
         work = Path(directory)
         test_source = work / "live_client.c"
         test_source.write_text(harness, encoding="utf-8")
-        for page, pad in ((-1, 0), (1, 0), (1, 1)):
+        for page, pad, extra in ((-1, 0, []), (1, 0, []), (1, 1, []), (1, 1, ["-DAPP_ICON_GLYPH=12"])):
             executable = work / f"client-{page}-{pad}.exe"
             subprocess.run([
                 args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", f"-DPHONE_LIVE_PAGE={page}",
-                f"-DPHONE_LIVE_PAD={pad}",
+                f"-DPHONE_LIVE_PAD={pad}", *extra,
                 "-I", str(runtime), str(test_source), "-o", str(executable),
             ], check=True)
             subprocess.run([str(executable)], check=True)

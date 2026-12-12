@@ -50,6 +50,9 @@ _Static_assert(PHONE_INTS == PH_INTS && PHONE_TEXTS == PH_TEXTS, "phone.h / prot
 
 #ifdef APP_ICON_GLYPH
 _Static_assert(PHONE_LIVE_PAGE == -1 || APP_NPICS > 1, "the home icon cannot be the live picture");
+#define APP_MUTABLE_PICS (APP_NPICS - 1)
+#else
+#define APP_MUTABLE_PICS APP_NPICS
 #endif
 _Static_assert(PHONE_LIVE_PAGE == -1 || (APP_SINGLE != 0 && APP_NPICS > 0 && PHONE_LIVE_PAGE >= 0 && PHONE_LIVE_PAGE < PH_VPAGES), "live pictures require a slot and a single-screen page");
 
@@ -277,7 +280,7 @@ static void send_pics(uint32_t have) {     // the pictures the host doesn't have
     }
 }
 int phone_picture(int i, const void *bc7, uint32_t size) {
-    if (i < 0 || i >= APP_NPICS || !APP_PICS[i].data || (bc7 && size != APP_PICS[i].size)) return -1;
+    if (i < 0 || i >= APP_MUTABLE_PICS || !APP_PICS[i].data || (bc7 && size != APP_PICS[i].size)) return -1;
     int page = !i && PHONE_LIVE_PAGE >= 0;
     if (page && (!bc7 || !phone_live_picture_visible())) { clear_live_picture(); return 0; }
     if (bc7 ? (g_pdata[i] && !memcmp(g_pdata[i], bc7, size)) : !g_pdata[i]) return 0;   // already showing it
@@ -287,7 +290,7 @@ int phone_picture(int i, const void *bc7, uint32_t size) {
     return 0;
 }
 int phone_frame(int i, const void *bc7, uint32_t size) {   // one frame of moving pictures: sent once, now (the newest wins)
-    if (i < 0 || i >= APP_NPICS || !bc7 || size != APP_PICS[i].size) return -1;
+    if (i < 0 || i >= APP_MUTABLE_PICS || !bc7 || size != APP_PICS[i].size) return -1;
     if (!g_reg) return 0;
     if (!i && PHONE_LIVE_PAGE >= 0) return phone_picture(i, bc7, size);
     int sync = g_sync >> i & 1, temp = !APP_PICS[i].data;

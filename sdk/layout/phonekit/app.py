@@ -632,7 +632,7 @@ class App:
             b = picture.bc7(picture.load_rgba(src, w, h, corner, fit))
             L.append('static const uint8_t PIC%d[%d] = {%s};' % (i, len(b), ','.join(str(x) for x in b)))
             ents.append('{0x%016xull, %d, %d, 0x%02x, %d, PIC%d}' % (picture.key(tex) if tex else 0, w, h, fmt, len(b), i))
-            print('picture %s -> %s (%dx%d BC7, %d bytes)' % (os.path.basename(src) if isinstance(src, str) else 'image', tex, w, h, len(b)))
+            print('picture %s -> %s (%dx%d BC7, %d bytes)' % (os.path.basename(src) if isinstance(src, str) else 'image', 'home icon' if i == len(self.pictures) else tex, w, h, len(b)))
         L.append('#define APP_NPICS %d' % len(ents))
         L.append('__attribute__((unused)) static const struct app_pic APP_PICS[%d] = {%s};' % (max(len(ents), 1), ', '.join(ents) or '{0}'))
         open(path, 'w').write('\n'.join(L) + '\n')
