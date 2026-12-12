@@ -763,6 +763,7 @@ static int g_gbusy;                        // grid objects being allocated: ATYP
 static int ent_ok(uint64_t e) { uint64_t cur = e ? rq(e) : 0, p = cur & ((1ull << 56) - 1), ty = g_htype ? g_htype : rq(ATYPE);
     return (cur >> 56) && heap(p) && ty >> 40 == 0x8 && rq(p) == ty; }
 static void sync_reset(void);
+static uint64_t ment(int k);
 static void model_tick(double t) {
     if (!g_nt) return;
     if (g_mstate == 0) {
@@ -807,7 +808,11 @@ static void model_tick(double t) {
         return;
     }
     static double tc; if (g_mstate == 4 && t - tc > 1) { tc = t;
-        if (!g_gbusy && !ent_ok(rq(AENT))) { L("model: object gone (the game reloaded the phone): making it again"); w64(AENT, 0); g_mstate = 9; g_mlost = 1; } }
+        if (!g_gbusy && !ent_ok(rq(AENT))) { L("model: object gone (the game reloaded the phone): making it again"); w64(AENT, 0);
+            // every model went with it: forget their handle cells too, or one whose old handle the game has given to one of
+            // the new models (same class) gets adopted and its values land in that other model (Gully Bird's bird column)
+            for (int k = 1; k < NMODEL; k++) w64(ment(k), 0);
+            g_mstate = 9; g_mlost = 1; } }
 }
 static const char *const MNAME[NMODEL] = {MODEL0, MODEL1, MODEL2, MODEL3, MODEL4, MODEL5, MODEL6};
 static uint64_t ment(int k) { return k == 0 ? AENT : k == 1 ? AENT2 : k >= 4 ? MENT4 + (k - 4) * 8 : MENT + (k - 2) * 8; }   // handle-entry cell of model k
