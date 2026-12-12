@@ -888,7 +888,7 @@ static void render_audio(void) {
     phone_int(6, audio.pad_ms);
     int apps[MAXINST], n = 0;
     for (int i = 0; i < g_ninst; i++)
-        if (!g_inst[i].payload && strcmp(g_inst[i].slug, "phoned")) apps[n++] = i;
+        if (!g_inst[i].payload && strcmp(g_inst[i].slug, "phoned") && strcmp(g_inst[i].slug, "fruitbasket")) apps[n++] = i;
     int pages = n ? (n + AUDIO_ROWS - 1) / AUDIO_ROWS : 1;
     audio_off = (audio_off + pages) % pages;
     snprintf(line, sizeof line, "%d / %d", audio_off + 1, pages);
