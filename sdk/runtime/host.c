@@ -2349,6 +2349,9 @@ static int payload_changed(const char *slug, const char *elf, struct launch *l) 
 // 1: handled (the caller sends nothing now); 0: carry on as usual
 static int payload_update(const char *slug, const char *name, const char *elf, const char *start, const char *stop, const char *upd, const char *run, int busy, struct launch *l) {
     char p[256];
+    // an old copy that wouldn't stop (or couldn't be asked) has ended after all (killed, crashed): the new build starts
+    // now, as after a clean stop (a live one even mid-game; else once the game is closed)
+    if ((l->upd == UPD_STUCK || l->upd == UPD_NEVER) && !busy && (!strcmp(upd, "live") || g_pid <= 0)) l->upd = UPD_ENDING;
     if (l->upd == UPD_ENDING) {
         if (busy) {
             if (phone_now() - l->updt < UPD_WAIT) return 1;
@@ -2407,6 +2410,8 @@ static int payload_once(const char *slug, const char *elf, struct launch *l) {
     if (was && labs(was - now) < 30 && !l->want) { L("payload %s: already started this boot", slug); return 1; }
     l->want = 0;
     if (busy) { L("payload %s: already running (%s): not sent again", slug, run); return 1; }   // (sent by hand, or before this phoned)
+    snprintf(p, sizeof p, FB_APPS "/%s/stop", slug); unlink(p);   // (a stop file left for an older copy: not for this one)
+    snprintf(p, sizeof p, FB_APPS "/%s/booted", slug);
     int r = elf_send(elf); L("payload %s: %s", slug, r ? "launch failed" : "started (once a boot)");
     if (!r) { char t[32]; int n = snprintf(t, sizeof t, "%ld\n", now); fb_put(p, t, (size_t)n); payload_started(slug, elf); }
     return 1;
