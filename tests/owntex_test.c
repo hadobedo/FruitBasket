@@ -208,7 +208,7 @@ static void setup(int enabled) {
     memcpy(ot_owner, "fixture", 8); fb_put(OWNER, ot_owner, strlen(ot_owner));
     memset(&ot,0,sizeof ot); ot_proc = 0; fx_alive = 1; g_icons = enabled;
     memset(A,0,sizeof A); memset(ctl,0,sizeof ctl); g_abump = TOTAL;
-    calls = retires = abi_bad = freeze = snapshots = g_icon_tile = g_phoneseen = fail_write = 0;
+    calls = retires = abi_bad = freeze = snapshots = g_icon_tile = fail_write = 0; g_phoneseen = 1;
     g_build_known = 1; g_session++;
     slots = ADDR(dictionaries); nodes = ADDR(row); heads = ADDR(&bucket);
     w64(BUF, ADDR(arena)); w32(READY,1); w32(SESSION,g_session); w32(CTL+FB_NC_BEAT,55);
@@ -235,8 +235,9 @@ int main(void) {
     screen(1, PDIR "/owned"); screen(0, PDIR "/legacy");
     setup(0); run(5); assert(!ot_proc && !calls && g_abump == TOTAL && access(OT_FILE,F_OK));
     setup(1); A[0].fallback = 0; run(10); assert(!calls && g_abump == TOTAL); // old client
+    setup(1); g_phoneseen = 0; run(20); assert(!calls && !snapshots && g_abump == TOTAL);   // nothing before the phone opens in play
     setup(1); for (int k = 1; k < 8; k++) add(k);
-    until(OT_SUBMIT); assert(rdw(CTL+FB_NC_REQ)==4 && A[0].id == A[0].fallback);
+    until(OT_SUBMIT); assert(rdw(CTL+FB_NC_REQ)==1 && A[0].id == A[0].fallback);
     run(25); assert(calls==8 && ot_count()==8 && !ot.blocked);
     for (int k = 0; k < 8; k++) assert(ot.ready[k] && A[k].id == A[k].fallback && list[k].input == ot_slot(k)+128);
     ot_tile_loaded(1); run(3);
@@ -292,7 +293,7 @@ int main(void) {
     assert(!ot_count() && calls==1 && retires==1);
     setup(1); run(10); A[0].used=0; until(OT_RETIRE); list[0].key++; pump(); run(5);
     assert(!list[0].retire && ot.blocked && !retires);
-    setup(1); w32(CTL+FB_NC_SID,11); run(5); assert(!calls); g_phoneseen=1; until(OT_SUBMIT);
+    setup(1); g_phoneseen=0; w32(CTL+FB_NC_SID,11); run(5); assert(!calls); g_phoneseen=1; until(OT_SUBMIT);
     assert(rdw(CTL+FB_NC_REQ)==1 && rdw(CTL+FB_NC_SID)==11);
     // A missed process listing can't erase the locator for a still-running game.
     setup(1); run(10); ot_game_gone(); assert(!access(OT_FILE,F_OK));

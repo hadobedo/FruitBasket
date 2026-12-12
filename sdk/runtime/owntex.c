@@ -283,9 +283,12 @@ static void ot_reserve(void) {
 
 // No script-owned resources: the same native lock and inline string as the
 // phone path. Use the running, unfiltered script hook, never change a client's SID.
-static int ot_channel(void) {
+// A new picture is only ever asked for through the phone's own hook, with the phone open in play (the console-tested
+// path). Asking on the always-on hook during the game's start (its save-slot scan) took the console down.
+static int ot_channel(int op) {
     uint32_t req, sid, beat;
     if (g_warm.fn || ot_dr(CTL + FB_NC_REQ, &req, 4) || (req && req != 3)) return 0;
+    if (op == OT_SUBMIT) return live() && g_phoneseen ? 1 : 0;
     if ((g_hmask & (1u << H_PP)) && !ot_dr(CTL + FB_NC_SID, &sid, 4) && !sid &&
         !ot_dr(CTL + FB_NC_BEAT, &beat, 4) && beat) return 4;
     return live() && g_phoneseen ? 1 : 0;
@@ -301,7 +304,7 @@ static int ot_post(uint64_t at, uint32_t serial, int op) {
     }
     uint64_t args[] = {0, 1, at, 0x43494246, serial, op};
     if (!ot_owner_ok() || ot_rdw(SESSION) != g_session) return 0;
-    int via = ot_channel();
+    int via = ot_channel(op);
     if (!via) return 0;
     if (ot_dw(CTL + FB_NC_ARGS, args, sizeof args) || ot_w32(CTL + FB_NC_ARGC, 6) ||
         ot_w64(CTL + FB_NC_FN, ot.fn) || ot_w32(CTL + FB_NC_REQ, via)) {
@@ -499,7 +502,8 @@ static void ot_tick(double t) {
         return;   // require the pair again on the next pass
     }
     if (!need) { ot.next = t + .25; return; }
-    if (!ot_channel()) {
+    if (!g_phoneseen && !ot.stopping && !ot_count()) return;   // nothing new until the phone has been opened in play
+    if (!ot_channel(OT_SNAPSHOT)) {
         if (ot.wait && t - ot.wait > 5) { OT_LOG("waiting for the script hook"); ot.wait = t; }
         return;
     }
