@@ -16,13 +16,15 @@ Install, update and remove apps and payloads from the phone. Needs a jailbroken 
 
 Browse apps in the Apps tab. Updates, FruitBasket's own included, show up in Installed.
 
+Using LeonidaLoader? If GTA VI won't start again after you close it, that comes from LeonidaLoader and ps5debug, not FruitBasket. Restarting the console clears it.
+
 ## Apps
 
 - **ps5-mvfg (fork)**: [my fork](https://github.com/hadobedo/ps5-mvfg) of Sword_PDF's [ps5-mvfg](https://github.com/mastersword64/ps5-mvfg)
   frame generation, with a phone menu. Works alongside ViceTuner, VI-Patch and GTA6-FM. I will switch it to Sword's
   version once my changes are merged.
 - **[FruityMusic](https://github.com/hadobedo/FruityMusic)**: play Jellyfin, Plex or local music on the in-game radio.
-- **[PedSwitcher](https://github.com/hadobedo/PedSwitcher)**: play as another ped, or just wear their look.
+- **[PedSwitcher](https://github.com/hadobedo/PedSwitcher)**: copy another ped's look onto Jason or Lucia.
 - **[Gully Bird](https://github.com/hadobedo/GullyBird)**: flap a gull through the towers with Cross.
 - **Hello World**: [SDK](#make-your-own-apps) example.
 
@@ -65,7 +67,7 @@ Payloads without a phone app can ship an installer too, with [`sdk/payload.mk`](
 
 - saurik's [Cydia](https://github.com/autopear/Cydia), the inspiration
 - Sword_PDF for [ps5-mvfg](https://github.com/mastersword64/ps5-mvfg)
-- [Bentley734](https://github.com/Bentley734) for fixes ([#1](https://github.com/hadobedo/FruitBasket/pull/1), [#2](https://github.com/hadobedo/FruitBasket/pull/2), [#4](https://github.com/hadobedo/FruitBasket/pull/4)), live pages with DualSense input ([#9](https://github.com/hadobedo/FruitBasket/pull/9)), and Digamma in the store plus the idea for keeping Circle in apps ([#11](https://github.com/hadobedo/FruitBasket/pull/11))
+- [Bentley734](https://github.com/Bentley734) for fixes ([#1](https://github.com/hadobedo/FruitBasket/pull/1), [#2](https://github.com/hadobedo/FruitBasket/pull/2), [#4](https://github.com/hadobedo/FruitBasket/pull/4)), live pages with DualSense input ([#9](https://github.com/hadobedo/FruitBasket/pull/9)), and Digamma in the store plus the idea for keeping Circle in apps ([#11](https://github.com/hadobedo/FruitBasket/pull/11)), and the LeonidaLoader fix ([#10](https://github.com/hadobedo/FruitBasket/pull/10))
 - [Simple Icons](https://simpleicons.org) (CC0), [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk)
 - Made by [Nick's Works](https://x.com/Nicks_Works) (me!)
 

@@ -2,7 +2,10 @@
 
 ## 0.2.6
 
-- FruitBasket should now work alongside LeonidaLoader
+- FruitBasket should now work alongside LeonidaLoader ([#10](https://github.com/hadobedo/FruitBasket/pull/10), thanks Bentley734)
+- Fixed home screen icons for apps like PedSwitcher and Gully Bird sometimes not showing up
+- App pages in FruitBasket scroll all the way back up to the icon and name again
+- Less clutter under an app's name: just its version, size and where it's from
 
 ## 0.2.5
 
