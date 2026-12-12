@@ -2,8 +2,9 @@
 
 ## 0.2.5
 
-- **The store now shows who made each app**, next to its version and on its page
-- PedSwitcher, Gully Bird and other apps should now show their own icons on the phone's home screen
+- **Apps can have their own icon on the phone's home screen now!** PedSwitcher and Gully Bird finally get theirs (update them too)
+- The store now shows who made each app, next to its version and on its page
+- Fixed apps acting up after loading a save, like Gully Bird showing a whole column of birds
 - Apps that come with a payload say + PAYLOAD in the lists, so the version line no longer gets cut off
 - Fixed FruitBasket sometimes staying off for a whole game session when the game started (it happened with payloads that patch the game at boot, like fps unlocks)
 - Apps can keep Circle for themselves on a page, so a game can use it as a button and leave with another combo
