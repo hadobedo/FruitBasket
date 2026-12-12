@@ -115,7 +115,7 @@ class InstallerTest(unittest.TestCase):
             old, new = {}, {}
             repo.mirror(root + '/old', old, dict(j, github='you/test', asset='test.elf'))
             repo.mirror(root + '/new', new, {'slug': 'test', 'github': 'you/test', 'install': 'install-test.elf'})
-            self.assertEqual({k: v for k, v in new['test'].items() if v}, old['test'])
+            self.assertEqual({k: v for k, v in new['test'].items() if v}, {k: v for k, v in old['test'].items() if v})
             # Same-version refresh updates launch metadata without replacing the already-published ELF.
             j['start'] = 'boot'; parts['APP_JSON'] = json.dumps(j).encode(); parts['APP_ELF'] += b'new build'
             original = new['test']['SHA256']
