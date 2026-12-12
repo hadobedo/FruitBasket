@@ -51,8 +51,8 @@ if __name__ == '__main__':
 | --- | --- |
 | `name` | Header text and grid label. Up to 47 bytes. |
 | `slug` | Id, `[a-z0-9_]`, up to 23 chars. Also the app's folder on the console: `/data/fruitbasket/apps/<slug>/`. A second payload with the same slug replaces the first. |
-| `glyph` | Icon: a name from `phonekit.framework.GLYPHS`. |
-| `icon` | An image file to use as the icon instead. Falls back to `glyph` if the file is missing. |
+| `glyph` | Pick a fallback icon from [`phonekit.framework.GLYPHS`](../sdk/layout/phonekit/framework.py). |
+| `icon` | An image file for the home screen and store. The phone shows `glyph` while it loads or if the file is missing. |
 | `card`, `card_art`, `card_controls` | Put the app on the home-screen card, with optional art and prev / play-pause / next buttons. |
 | `header_color`, `background`, `header_bg`, `header_text_color` | Game color names. `background` and `header_bg` can be functions of the page number. |
 | `title`, `header_style`, `header_items` | Header text, text style, and extra elements over the header. |
@@ -146,13 +146,20 @@ lists filled by `app.c`, a details page.
 
 ### Pictures
 
-`tex = app.picture('file.png', 128)` returns a texture name for `image()`. The phone draws only game textures, so the
-host paints your image over a borrowed one while the app runs (`phonekit.picture.POOL`). Up to 24 per app. Keep image
-files out of the repo unless you own them.
+With the 0.2.5 SDK and host, give any app its own home icon with `App(icon='icon.png', ...)`.
+The game creates a separate 256 × 256 image for each app. You can use `app.icon_texture` in
+`image()` to show it inside your app too. Rebuild older apps to get this. Existing builds keep their old icons.
+
+For the old behavior, create an empty `/data/fruitbasket/phoned/no_owned_icons` before starting
+`phoned`. Remove it before the next start to turn custom icons back on.
+
+`tex = app.picture('file.png', 128)` returns a texture name for `image()`. These pictures still borrow from
+[`picture.POOL`](../sdk/layout/phonekit/picture.py). The home icon uses the last of your app's 24 picture slots
+and leaves the pool free for other pictures. Keep image files out of the repo unless you own them.
 
 `phone_picture(i, bc7, size)` swaps a picture for new pixels (about twice a second at most). For moving pictures use
-`phone_frame(i, bc7, size)` once per frame, up to 30 fps, and only while it can be seen (`phone_shown()`, or
-`phone_live()` for an icon). Set `CFLAGS += -DPHONE_TICK_S=0.03` in the Makefile so `app_tick()` runs often enough.
+`phone_frame(i, bc7, size)` once per frame, up to 30 fps, and only while the app is on screen (`phone_shown()`).
+Home icons are static. Set `CFLAGS += -DPHONE_TICK_S=0.03` in the Makefile so `app_tick()` runs often enough.
 FruitBasket 0.2.4 can buffer up to four moving pictures at once, or two at 256 × 256. When the buffers are full,
 other pictures may tear. Older hosts show about 2 frames a second.
 
@@ -171,8 +178,8 @@ shared texture.
 
 For a single-screen app, set `APP_CFLAGS := -DPHONE_LIVE_PAGE=1` before including [sdk/app.mk](../sdk/app.mk).
 The number is the page index, starting at 0. This reserves picture slot 0 for that page. Register a 256 × 256
-still with `app.picture('cover.png', 256)` before adding other pictures. If you set `App(icon=...)`, the icon
-already takes slot 0. You can use `app.icon_texture` for the image on your live page.
+still with `app.picture('cover.png', 256)` before adding other pictures. Since SDK 0.2.5, that first picture
+gets slot 0 even if you set `App(icon=...)`. Use the name returned by `app.picture()` for the live image.
 
 Check `phone_live_picture_supported()` after registration. Older hosts return 0 and keep the still.
 While `phone_live_picture_visible()` is true, send up to 30 frames a second with
@@ -252,7 +259,7 @@ The rest is plain C on the PS5 payload SDK: sockets, files and threads all work.
 - 32 bindings per value in a screen (the game overflows past that)
 - Elements stay in place at runtime. Images keep their aspect ratio by default. For movement, draw inside the picture.
 - one home-screen card
-- pictures replace borrowed game textures: 21 available
+- each of the eight apps can have its own home icon. Other pictures share the borrowed pool
 - no text input, notifications or sounds yet
 - icons reach the home grid 20–30 frames after the game's own (the grid is patched from the script thread)
 
