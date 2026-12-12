@@ -258,33 +258,46 @@ for the screen, like animations, there), `PHONE_EV_GAME` when the game process c
 
 The rest is plain C on the PS5 payload SDK: sockets, files and threads all work.
 
-### App audio (in progress)
+### App audio
 
-For a local test, use an already running [FruityMusic](https://github.com/hadobedo/FruityMusic)
-v7 speaker service. Send `sdk/build/audiod.elf`, then `sdk/build/phoned.elf`, then
-`apps/beeptest/build/beeptest.elf` to the ELF loader. Open Beep Test on the phone.
-You should hear the TV, the controller, then both, followed by a click every second.
-Leaving the app stops the test. See [Beeptest](../apps/beeptest/app.c) for the timing.
+Open **FruitBasket → Credits & Settings → App audio**. Sound starts on at 70% volume.
+Use Left and Right to change the volume or delay the TV and controller separately
+(0 to 500 ms in 5 ms steps, both start at 0). These settings leave
+[FruityMusic](https://github.com/hadobedo/FruityMusic)'s music controls alone.
 
-Load audiod separately so a speaker failure only stops audio. It logs to
-`/data/fruitbasket/audiod/audiod.log` and exits if the service is missing or incompatible.
-A second copy exits before connecting. **Connecting disconnects the previous speaker client**,
-even for a version check. If FruityMusic reconnects, audiod exits. It keeps the service's
-volume and sync settings and feeds silence between sounds to keep short clicks audible.
-The service takes one stereo stream. It can play that stream on both outputs, but if
-the controller mix differs from the TV downmix, the TV takes priority while both are audible.
+The player picks how long apps may play. An app can ask to stop sooner.
 
-Older hosts and hosts without a ready audio service return `-1` from `phone_audio_open(flags)`. Try after registration in `app_tick`.
+- **App on screen** is the default. Only the app you're looking at can play.
+- **Phone out** lets sound continue when you switch to another FruitBasket app.
+  The host currently counts the phone as out only while a FruitBasket app reports
+  as shown. The home screen doesn't count. Putting the phone away without a
+  navigation event still needs a console test.
+- **Also in background** lets an app keep playing with the phone away if the
+  player turns it on under **Allow in background**. Each app starts off.
+  Use Left and Right on Apps to change pages and Cross on a name to allow or revoke it.
 
-- Pick `PHONE_AUDIO_TV`, `PHONE_AUDIO_PAD` or both with `|`. Add one policy with `|`.
-  `PHONE_AUDIO_APP_SHOWN` (default) plays while your app is on screen. `PHONE_AUDIO_PHONE_SHOWN`
-  currently counts any visible FruitBasket app. `PHONE_AUDIO_BACKGROUND` needs user permission,
-  currently off, so it falls back to your own screen.
-- Keep the positive handle (one per app). `phone_audio_write(h, pcm, frames)` takes interleaved left/right
-  signed 16-bit samples at 48 kHz. It returns frames sent (at most 512), 0 if paused or unavailable,
-  or -1 for bad input. Pace continuous audio yourself. Drop missed sound instead of retrying it.
-- `phone_audio_pause(h, 1)` discards queued sound. Resume with `phone_audio_pause(h, 0)`.
-  `phone_audio_close(h)` releases the handle. Both return 0 on success or -1 on error.
+Call `phone_audio_open(flags)` after registration in `app_tick`. Keep the positive
+handle. Each app gets one stream. A return of `-1` means invalid flags, an open
+stream already, an older host or no ready audio service. Let the app work silently.
+
+- Choose `PHONE_AUDIO_TV`, `PHONE_AUDIO_PAD` or both with `|`. Add at most one
+  visibility flag with `|`. Use `PHONE_AUDIO_APP_SHOWN` (default) for sounds tied
+  to your screen, `PHONE_AUDIO_PHONE_SHOWN` for the phone, or
+  `PHONE_AUDIO_BACKGROUND` to request playback after the phone goes away.
+- `phone_audio_write(h, pcm, frames)` takes 48 kHz signed 16-bit stereo samples,
+  left then right. It returns frames sent (up to 512), 0 if paused or unavailable,
+  or -1 for bad input. Sending doesn't guarantee playback. Pace continuous sound
+  yourself and drop missed frames.
+- `phone_audio_pause(h, 1)` discards queued sound. Resume with
+  `phone_audio_pause(h, 0)`. Release the handle with `phone_audio_close(h)`.
+  Both functions return 0 on success or -1 on error.
+
+The speaker service adds about 20 ms of queue delay before any delay the player
+sets. It feeds only the TV and controller speaker. Sounds have no position in the
+game world. The v8 service shares both outputs with FruityMusic and accepts
+multiple clients, including older v7 clients. On an older v7 service there's
+only one stereo mix, so TV takes priority when the two outputs need different
+sound. See [Beep Test](../apps/beeptest/app.c) for a local example.
 
 ## Debugging
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.8
+
+- **Phone apps can play sounds through your TV and controller!**
+- Open App audio in FruitBasket to turn sound off, change the volume or adjust the delay for each speaker
+- Apps stop playing when you leave them by default. You can let them play while the phone is out and pick which ones can play after you put it away
+
 ## 0.2.7
 
 - **Apps in the store now have a README page!** Open it from an app's page to read its whole README
