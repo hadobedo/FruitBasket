@@ -16,6 +16,15 @@ static int g_reg = 1, g_sock;
 static uint32_t g_caps, g_app_id = 42, g_token = 7;
 static struct sockaddr_in g_host;
 #include "audio_client.inc"
+#include "audio_settings.h"
+static double audio_until = 10;
+static struct app {
+    int used, ready, shown;
+    unsigned id, token;
+    struct sockaddr_in addr;
+    char slug[24];
+} A[PH_MAXAPPS];
+#include "audio_host.inc"
 
 static int16_t tv[2 * AUDIO_BLOCK], pad[AUDIO_BLOCK];
 int audio_out_open(void) { assert(0 && "duplicate reached speaker"); return -1; }
@@ -37,6 +46,42 @@ static int listener(struct sockaddr_in *addr) {
 static void packet(int fd, struct sockaddr_in to, const void *data, size_t size) {
     assert(sendto(fd, data, size, 0, (struct sockaddr *)&to, sizeof to) == (ssize_t)size);
 }
+static void check_settings(int host, int fd) {
+    g_sock = host;
+    A[0] = (struct app){1, 1, 0, 12, 45, {.sin_port = 123}, "music"};
+    A[1] = (struct app){1, 1, 1, 13, 46, {.sin_port = 456}, "other"};
+    unlink(AUDIO_SETTINGS);
+    audio_tick(1); receive_audio(fd, audio_ms());
+    assert(state.h.version == AUDIO_VERSION && state.volume == 70 && state.phone);
+    assert(!state.tv_ms && !state.pad_ms && !state.when && !state.apps[0].background);
+    assert(!eligible(state.apps, PHONE_AUDIO_PHONE_SHOWN) && eligible(state.apps + 1, PHONE_AUDIO_APP_SHOWN));
+    struct audio_settings prefs = audio_load();
+    prefs.volume = 35; prefs.tv_ms = 15; prefs.pad_ms = 50;
+    strcpy(prefs.allowed[0], "music");
+    for (int mode = 1; mode <= 2; mode++) {
+        prefs.when = mode;
+        FILE *f = fopen(AUDIO_SETTINGS, "wb");
+        assert(f && fwrite(&prefs, sizeof prefs, 1, f) && !fclose(f));
+        audio_tick(mode * 2); receive_audio(fd, audio_ms());
+        assert(state.volume == 35 && state.tv_ms == 15 && state.pad_ms == 50);
+        assert(state.apps[0].background && !state.apps[1].background);
+        assert(!eligible(state.apps, PHONE_AUDIO_APP_SHOWN));
+        assert(eligible(state.apps, PHONE_AUDIO_PHONE_SHOWN) && eligible(state.apps, PHONE_AUDIO_BACKGROUND));
+        A[1].shown = 0;
+        audio_tick(mode * 2 + 0.1); receive_audio(fd, audio_ms());
+        assert(!state.phone && !eligible(state.apps, PHONE_AUDIO_PHONE_SHOWN));
+        assert(eligible(state.apps, PHONE_AUDIO_BACKGROUND) == (mode == 2));
+        assert(!eligible(state.apps + 1, PHONE_AUDIO_BACKGROUND));
+        A[1].shown = 1;
+    }
+    streams[0].active = 1; streams[0].queued = 512; streams[0].flags = PHONE_AUDIO_BACKGROUND;
+    prefs.enabled = 0;
+    FILE *f = fopen(AUDIO_SETTINGS, "wb");
+    assert(f && fwrite(&prefs, sizeof prefs, 1, f) && !fclose(f));
+    audio_tick(5); receive_audio(fd, audio_ms());
+    assert(!state.volume && !streams[0].active && !streams[0].queued);
+    unlink(AUDIO_SETTINGS);
+}
 int main(void) {
     assert(phone_audio_open(PHONE_AUDIO_TV) == -1);
     assert(phone_audio_write(-1, NULL, 1) == -1 && phone_audio_pause(-1, 1) == -1 && phone_audio_close(-1) == -1);
@@ -44,9 +89,10 @@ int main(void) {
     int host = listener(&g_host), fd = listener(&dest);
     host_port = ntohs(g_host.sin_port); audio_port = ntohs(dest.sin_port);
     assert(audiod_main() == 1);  // already bound, must exit before connecting
+    check_settings(host, fd);
     g_sock = listener(&app);
     uint32_t now = audio_ms();
-    struct audio_state cfg = { .h = { AUDIO_VERSION, AUDIO_STATE, 0, now }, .volume = 100, .phone = 1,
+    struct audio_state cfg = { .h = { AUDIO_VERSION, AUDIO_STATE, 0, now }, .volume = 100, .phone = 1, .when = 2,
         .apps = {{42, 7, app.sin_port, 1, 0, 100}, {43, 8, 123, 0, 1, 100}} };
     packet(host, dest, &cfg, sizeof cfg);
     g_caps = PH_CAP_AUDIO;
@@ -56,7 +102,7 @@ int main(void) {
     int16_t pcm[1024] = {30000, -20000};
     assert(phone_audio_write(h, pcm, 513) == 512);
     now = audio_ms(); receive_audio(fd, now);
-    struct audio_packet p = { .h = { AUDIO_VERSION, AUDIO_PCM, 1, now }, .app = 43, .token = 8,
+    struct audio_packet p = { .h = { AUDIO_PCM_VERSION, AUDIO_PCM, 1, now }, .app = 43, .token = 8,
         .stream = 1, .seq = 1, .flags = PHONE_AUDIO_TV | PHONE_AUDIO_BACKGROUND, .pcm = {10000, -20000} };
     enqueue(&p, 123, now);
     mix(now); silent(); mix(now); silent(); mix(now);

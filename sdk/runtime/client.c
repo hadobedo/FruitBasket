@@ -212,7 +212,7 @@ int phone_audio_open(unsigned flags) {
 static int audio_send(const int16_t *pcm, unsigned frames) {
     if (!g_reg || !(g_caps & PH_CAP_AUDIO)) return -1;
     struct audio_packet p;
-    p.h = (struct audio_header){ AUDIO_VERSION, AUDIO_PCM, frames, audio_ms() };
+    p.h = (struct audio_header){ AUDIO_PCM_VERSION, AUDIO_PCM, frames, audio_ms() };
     p.app = g_app_id; p.token = g_token; p.stream = audio_stream; p.seq = ++audio_seq; p.flags = audio_flags;
     if (frames) memcpy(p.pcm, pcm, frames * 4);
     size_t n = offsetof(struct audio_packet, pcm) + frames * 4;

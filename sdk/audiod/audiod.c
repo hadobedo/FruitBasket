@@ -22,8 +22,10 @@ static struct stream streams[PH_MAXAPPS];
 static struct audio_state state;
 
 static int eligible(const struct audio_app *a, unsigned flags) {
-    return (a->shown && state.phone) || ((flags & PHONE_AUDIO_PHONE_SHOWN) && state.phone) ||
-           ((flags & PHONE_AUDIO_BACKGROUND) && a->background);
+    if (!state.volume || !a->volume) return 0;
+    if (state.phone && a->shown) return 1;
+    if (state.phone && state.when >= 1 && (flags & (PHONE_AUDIO_PHONE_SHOWN | PHONE_AUDIO_BACKGROUND))) return 1;
+    return state.when == 2 && (flags & PHONE_AUDIO_BACKGROUND) && a->background;
 }
 static void flush(struct stream *s) {
     // Keep the sequence watermark even across pause, visibility changes and timeouts.
@@ -31,7 +33,7 @@ static void flush(struct stream *s) {
     s->queued = s->pos = s->active = 0;
 }
 static void set_state(const struct audio_state *next) {
-    if (next->volume > 100 || next->tv_ms > DELAY_MS || next->pad_ms > DELAY_MS) return;
+    if (next->when > 2 || next->volume > 100 || next->tv_ms > DELAY_MS || next->pad_ms > DELAY_MS) return;
     for (int i = 0; i < PH_MAXAPPS; i++) if (next->apps[i].volume > 100) return;
     int moved = next->tv_ms != state.tv_ms || next->pad_ms != state.pad_ms;
     for (int i = 0; i < PH_MAXAPPS; i++) {
@@ -70,7 +72,7 @@ static void receive_audio(int fd, uint32_t now) {
         struct sockaddr_in from; socklen_t len = sizeof from;
         ssize_t n = recvfrom(fd, &m, sizeof m, MSG_DONTWAIT, (struct sockaddr *)&from, &len);
         if (n < 0) return;
-        if (n < (ssize_t)sizeof m.h || m.h.version != AUDIO_VERSION ||
+        if (n < (ssize_t)sizeof m.h || m.h.version != (m.h.type == AUDIO_PCM ? AUDIO_PCM_VERSION : AUDIO_VERSION) ||
             from.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) continue;
         int32_t age = now - m.h.ms;
         if (age < -1) continue;

@@ -32,8 +32,8 @@ TAB_GRAY = 'COLOR_GRAY_MID'
 globals().update(DARK)
 
 DEFAULT_SOURCE = 'github.com/hadobedo/FruitBasket-repo'   # app.c DEFAULT_SOURCE
-TITLES = {0: 'FruitBasket', 1: 'Apps', 2: 'Installed', 3: 'Sources', 4: 'Details', 5: 'README'}
-PARENT = {4: UP, 5: 4}         # details: back to the list it was opened from (Apps or Installed); its README: to it
+TITLES = {0: 'FruitBasket', 1: 'Apps', 2: 'Installed', 3: 'Sources', 4: 'Details', 5: 'README', 6: 'App audio'}
+PARENT = {4: UP, 5: 4, 6: 0}         # details: back to the list it was opened from (Apps or Installed); its README: to it
 V2 = range(128)                # INT(2)'s values
 INC_ON, INC_OFF = 2000000, 2000001   # INT(0) on the details pages: the INCLUDES switch (app.c)
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -116,7 +116,7 @@ META_PT = pt(13)                 # the line under a details page's name (app.c M
 
 app = App(author=AUTHOR, name='FruitBasket', slug='fruitbasket', glyph='APP_ICON_CRYPTO_SMALL', icon=ICON, title=' ', header_style='WIDGET_HEADER_TEXT', header_color=INK,
           header_bg=CELL, background=lambda n: BG if n == 0 else CELL, header_items=nav_items, footer_items=tab_bar, footer_height=TAB_H,
-          version='0.2.7', description='Get apps for the GTA VI phone', credits=CREDITS, credits_color=GRAY, tab_hotkey=len(TABS),
+          version='0.2.8', description='Get apps for the GTA VI phone', credits=CREDITS, credits_color=GRAY, tab_hotkey=len(TABS),
           parents=PARENT, no_credits=(0,))   # Home has them under its welcome line
 
 LIGHT_ON = False
@@ -185,7 +185,9 @@ def home():
             header('Credits & Settings'),
             group('Links', pair('Links0', social(0), social(1)) + pair('Links1', social(2), social(3), sep=False)),
             gap(),
-            group('Settings', [dark, cell('CELL_Version', 'FruitBasket v%s' % app.version, 'Inspired by Cydia (saurik)', sep=False)]),
+            group('Settings', [dark]),
+            group('Audio', [cell('CELL_Audio', 'App audio', chevron=True, behaviors=page_link(6, 0))]),
+            group('Version', [cell('CELL_Version', 'FruitBasket v%s' % app.version, 'Inspired by Cydia (saurik)', sep=False)]),
             look.made_with(color=LINK, hilite=HILITE)]
     return stack('STACK_Home', body, LP(), padding=0)
 
@@ -351,6 +353,27 @@ def app_details():
 @app.page(5)
 def app_readme():
     return readme_page()
+
+@app.page(6)
+def app_audio():
+    rows = []
+    def row(i, ev, adjust=True):
+        name = 'Audio%d' % i
+        beh = [focusable(), selectable(event(ev))]
+        if adjust: beh.append(adjustable(ev))
+        k = [rect('RECT_Hilite', color=HILITE, lp=FILL(), binding=focus_binding()),
+             label('TXT_' + name, ' ', 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(40, 0, 40, 0)),
+                   color=INK, size=40, binding=bind_text(TEXT(i)), fit=True, ellipsis=True),
+             hair('RECT_Sep', LP(h=3, va='VALIGN_BOTTOM', m=(40, 0, 0, 0)))]
+        visible = bind_if('Visible', INT(4), i - 5, op='GREATER_EQUAL') if i >= 6 else None
+        rows.append(stack('STACK_' + name, [panel('CELL_' + name, k, LP(h=108), beh)], LP(), padding=0,
+                          behaviors=[nav(None)], binding=visible))
+    for i, ev in enumerate(('ON', 'WHEN', 'VOL', 'TV', 'PAD')):
+        row(i, 'FB_AUDIO_' + ev)
+    rows.append(header('Allow in background'))
+    row(5, 'FB_AUDIO_PAGE')
+    for i in range(4): row(6 + i, 'FB_ALLOW%d' % i, False)
+    return stack('STACK_Audio', rows, LP(), padding=0)
 
 if __name__ == '__main__':
     app.main()

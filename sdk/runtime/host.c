@@ -43,7 +43,7 @@
 #include <ps5/kernel.h>
 #include "copy_bounds.h"
 #include "proto.h"
-#include "audio_proto.h"
+#include "audio_settings.h"
 #include "files.h"           // framework edit programs (launcher, home, tile) + the needles the load cave finds files by
 #include "caves.h"
 #include "store.h"           // the FruitBasket app (STORE_ELF, STORE_JSON): phoned installs / repairs it
@@ -2574,11 +2574,14 @@ static void audio_tick(double t) {
     static struct audio_state last;
     static double sent;
     if (t >= audio_until) return;
-    struct audio_state s = { .volume = 70 };
+    static struct audio_settings prefs;
+    static double reload;
+    if (t >= reload || !prefs.version) { prefs = audio_load(); reload = t + 0.25; }
+    struct audio_state s = audio_policy(&prefs);
     for (int k = 0; k < PH_MAXAPPS; k++) {
         struct app *a = &A[k];
         if (!a->used || !a->ready) continue;
-        s.apps[k] = (struct audio_app){ a->id, a->token, a->addr.sin_port, a->shown, 0, 100 };
+        s.apps[k] = (struct audio_app){ a->id, a->token, a->addr.sin_port, a->shown, audio_find(&prefs, a->slug) >= 0, 100 };
         if (a->shown) s.phone = 1;
     }
     if (t - sent < 0.1 && !memcmp(&s, &last, sizeof s)) return;
