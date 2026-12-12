@@ -77,7 +77,11 @@ static void receive_audio(int fd, uint32_t now) {
         ssize_t n = recvfrom(fd, &m, sizeof m, MSG_DONTWAIT, (struct sockaddr *)&from, &len);
         if (n < 0) return;
         if (n < (ssize_t)sizeof m.h || m.h.version != (m.h.type == AUDIO_PCM ? AUDIO_PCM_VERSION : AUDIO_VERSION) ||
-            from.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) continue;
+            from.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
+            static uint32_t said; if (now - said > 10000 && n >= (ssize_t)sizeof m.h) { said = now;
+                notef("dropped a packet: type %u version %u from %08x:%u (%d bytes)", m.h.type, m.h.version, ntohl(from.sin_addr.s_addr), ntohs(from.sin_port), (int)n); }
+            continue;
+        }
         int32_t age = now - m.h.ms;
         if (age < -1) continue;
         if (m.h.type == AUDIO_STATE && from.sin_port == htons(PH_PORT) && n == sizeof m.state &&
@@ -86,6 +90,9 @@ static void receive_audio(int fd, uint32_t now) {
         else if (m.h.type == AUDIO_PCM && m.h.frames <= AUDIO_MAX && age <= 32 &&
                  n == (ssize_t)(offsetof(struct audio_packet, pcm) + m.h.frames * 4))
             enqueue(&m.p, from.sin_port, now);
+        else if (m.h.type == AUDIO_PCM) {
+            static uint32_t said; if (now - said > 10000) { said = now; notef("dropped sound: %u frames, %d ms old, %d bytes", m.h.frames, (int)age, (int)n); }
+        }
     }
 }
 static int16_t clip(int sample) {
