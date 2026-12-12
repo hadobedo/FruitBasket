@@ -295,6 +295,10 @@ int main(void) {
     assert(!list[0].retire && ot.blocked && !retires);
     setup(1); g_phoneseen=0; w32(CTL+FB_NC_SID,11); run(5); assert(!calls); g_phoneseen=1; until(OT_SUBMIT);
     assert(rdw(CTL+FB_NC_REQ)==1 && rdw(CTL+FB_NC_SID)==11);
+    // An app's pinned script that the always-on hook still sees: the snapshot rides that hook, the pin stays.
+    setup(1); w32(CTL+FB_NC_SID,11); w32(CTL+FB_NC_SEEN+4*(11&7),11); assert(ot_channel(OT_SNAPSHOT)==4);
+    until(OT_SUBMIT); assert(rdw(CTL+FB_NC_SID)==11);
+    w32(CTL+FB_NC_SEEN+4*(11&7),19); assert(ot_channel(OT_SNAPSHOT)!=4);
     // A missed process listing can't erase the locator for a still-running game.
     setup(1); run(10); ot_game_gone(); assert(!access(OT_FILE,F_OK));
     g_build_known=1; ot_attach(); run(6); assert(ot.ready[0] && calls==1 && !retires);

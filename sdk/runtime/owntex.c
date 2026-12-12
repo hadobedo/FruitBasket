@@ -289,8 +289,13 @@ static int ot_channel(int op) {
     uint32_t req, sid, beat;
     if (g_warm.fn || ot_dr(CTL + FB_NC_REQ, &req, 4) || (req && req != 3)) return 0;
     if (op == OT_SUBMIT) return live() && g_phoneseen ? 1 : 0;
-    if ((g_hmask & (1u << H_PP)) && !ot_dr(CTL + FB_NC_SID, &sid, 4) && !sid &&
-        !ot_dr(CTL + FB_NC_BEAT, &beat, 4) && beat) return 4;
+    // The always-on hook, also when an app has pinned its calls to a script (NC_SID, left as it is): the request then
+    // runs on that script, which is fine for the gallery (no script-owned resources), as long as the script still
+    // runs (seen by the hook). The phone's own hook is the fallback: it only runs while a phone page posts notices.
+    uint32_t seen;
+    if ((g_hmask & (1u << H_PP)) && !ot_dr(CTL + FB_NC_SID, &sid, 4) &&
+        !ot_dr(CTL + FB_NC_BEAT, &beat, 4) && beat &&
+        (!sid || (!ot_dr(CTL + FB_NC_SEEN + 4 * (sid & 7), &seen, 4) && seen == sid))) return 4;
     return live() && g_phoneseen ? 1 : 0;
 }
 static int ot_post(uint64_t at, uint32_t serial, int op) {
