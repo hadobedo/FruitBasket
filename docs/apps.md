@@ -292,6 +292,26 @@ stream already, an older host or no ready audio service. Let the app work silent
   `phone_audio_pause(h, 0)`. Release the handle with `phone_audio_close(h)`.
   Both functions return 0 on success or -1 on error.
 
+A short sound effect, played from `app_tick` (Beep Test and [Gully Bird](https://github.com/hadobedo/GullyBird) do
+the same with several sounds mixed together):
+
+```c
+static int snd = -1;                 // the stream, opened once
+static const int16_t *fx; static int fx_left;   // the effect playing: 48 kHz stereo samples, frames left
+
+void app_tick(void) {
+    if (snd < 0 && (phone_host_caps() & PH_CAP_AUDIO)) snd = phone_audio_open(PHONE_AUDIO_TV | PHONE_AUDIO_PAD);
+    if (snd > 0 && fx_left > 0) {
+        int n = phone_audio_write(snd, fx, fx_left < 512 ? fx_left : 512);   // up to 512 frames (~10 ms) a call
+        if (n > 0) { fx += 2 * n; fx_left -= n; }
+    }
+}
+```
+
+Send about as much as plays between two calls (48 frames a millisecond) and keep only a block or two ahead: more
+than about 30 ms queued drops what's waiting, and sound is never played late. Convert your files to 48 kHz 16-bit stereo when you build
+(`ffmpeg -i in.ogg -ar 48000 -ac 2 -f s16le out.raw`) and embed them.
+
 The speaker service adds about 20 ms of queue delay before any delay the player
 sets. It feeds only the TV and controller speaker. Sounds have no position in the
 game world. The v8 service shares both outputs with FruityMusic and accepts
@@ -322,7 +342,7 @@ sound. See [Beep Test](../apps/beeptest/app.c) for a local example.
 - Elements stay in place at runtime. Images keep their aspect ratio by default. For movement, draw inside the picture.
 - one home-screen card
 - each of the eight apps can have its own home icon. Other pictures share the borrowed pool
-- no text input, notifications or sounds yet
+- no text input or notifications yet. Sound needs FruitBasket 0.2.8 (see [App audio](#app-audio))
 - icons reach the home grid 20–30 frames after the game's own (the grid is patched from the script thread)
 
 ## Publishing
