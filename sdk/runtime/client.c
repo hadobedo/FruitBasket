@@ -48,6 +48,9 @@
 _Static_assert(sizeof APP_SLUG < 24 && sizeof APP_NAME < 48 && APP_NEVENTS <= PH_MAXEV_ALL && APP_NPICS <= PH_MAXPICS && APP_NPAGES <= PH_MAXPAGES, "app_gen.h limits");
 _Static_assert(PHONE_INTS == PH_INTS && PHONE_TEXTS == PH_TEXTS, "phone.h / proto.h");
 
+#ifdef APP_ICON_GLYPH
+_Static_assert(PHONE_LIVE_PAGE == -1 || APP_NPICS > 1, "the home icon cannot be the live picture");
+#endif
 _Static_assert(PHONE_LIVE_PAGE == -1 || (APP_SINGLE != 0 && APP_NPICS > 0 && PHONE_LIVE_PAGE >= 0 && PHONE_LIVE_PAGE < PH_VPAGES), "live pictures require a slot and a single-screen page");
 
 static FILE *g_f;
@@ -211,6 +214,11 @@ static void send_reg(void) {
     }
     for (int i = 0; i < m.npages; i++) m.page_size[i] = g_needs ? g_scrsize : g_psz[i];
     for (int i = 0; i < APP_NPICS; i++) { m.pic_key[i] = APP_PICS[i].key; m.pic_size[i] = APP_PICS[i].size; m.pic_w[i] = APP_PICS[i].w; m.pic_h[i] = APP_PICS[i].h; m.pic_fmt[i] = APP_PICS[i].fmt; }
+#ifdef APP_ICON_GLYPH
+    m.flags |= PH_REG_ICON;
+    m.pad[0] = APP_GLYPH;
+    m.glyph = APP_ICON_GLYPH;   // the old borrowed icon where available, otherwise the glyph
+#endif
     m.build = g_needs ? 0 : build_id();
     tx(&m, sizeof m);
 }

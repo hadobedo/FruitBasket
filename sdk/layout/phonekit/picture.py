@@ -1,6 +1,6 @@
 """Pictures: an app's own images (PNG/JPG files) painted into game textures at runtime.
 
-The phone can only draw game textures, so a picture borrows one: the build encodes the image into the texture's format
+Home icons go through the game's gallery queue. An ordinary app.picture() borrows a texture: the build encodes the image into the texture's format
 (BC7, the GPU's tiled block order) and the host writes it over the texture's pixels while the app runs (and puts the
 original back when it stops). The UI finds a texture by key = MurmurHash3_x64_128(name, seed 0), first half; the host
 looks the key up the same way. Borrowed textures (POOL) are ones the player never sees otherwise."""
@@ -49,7 +49,7 @@ POOL = {'radio_mudclub': (256, 256, 0x62),
         'audio_mix_joh_01': (256, 256, 0x62), 'audio_mix_vyb_01': (256, 256, 0x62), 'audio_mix_haitian': (256, 256, 0x62),
         # the underglow toggle (custom cars with neons only)
         'vehicle_underglow': (128, 128, 0x62), 'vehicle_underglow_off': (128, 128, 0x62)}
-# the icon textures of our apps: other pictures never take them
+# Legacy home icons (older hosts and no_owned_icons). Mud Club remains available for ordinary pictures.
 ICONS = {'fruityfish': 'audio_mix_joh_01', 'mvfg': 'audio_mix_vyb_01', 'mvfg_main': 'audio_mix_haitian'}
 # shared textures: every app paints the same image into them (the credits' logos), so the host lets several apps hold
 # one (host.c SHARED_KEYS lists their keys); other pictures never take them

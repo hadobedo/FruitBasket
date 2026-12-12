@@ -97,12 +97,19 @@ def label(name, raw=' ', style='WIDGET_SUBHEADER_TEXT', lp=None, color=None, siz
     if color: k.append(V('Color', color))
     if size: k.append(['A', 'PointSize', 0x10, struct.pack('<q', size)])
     return ITEM('UIText', *k)
+HOME_ICON = 'fruitbasket_xx'   # phoned resolves this pair to the app's registry slot
 def image(name, tex, lp, color=None, flip=False, binding=None, fill=False):
     """Game texture `tex` in lp, kept in proportion (color tints it; white = as is). fill=True: stretched to lp's
     whole box, any shape (Stretch FILL, as the game's own backgrounds)."""
     k = [lp] + ([binding] if binding else []) + [_typed('SpecializedLayoutParams', 'rage__fwuiStretchParams', *([V('Stretch', 'FILL')] if fill else [])), V('Name', name)] + ([V('Color', color)] if color else [])
     if flip: k.append(['A', 'FlipHorizontal', 0x20, b''])
+    if tex == HOME_ICON:
+        return ITEM('UIImage', *k, V('TextureDictionary', tex), V('Texture', tex))
     return ITEM('UIImage', *k, V('TiledTextureId', tex))
+def dictionary_image(name, dictionary, texture, lp):
+    """A UIImage for a named member of a loaded texture dictionary."""
+    return ITEM('UIImage', lp, _typed('SpecializedLayoutParams', 'rage__fwuiStretchParams'), V('Name', name),
+                V('TextureDictionary', dictionary), V('Texture', texture))
 def panel(name, children, lp=None, behaviors=None, binding=None):
     """Children stacked on top of each other (later = in front)."""
     return ITEM('rage__fwuiPanel', lp or LP(), *_behaviors(behaviors), *([binding] if binding else []), V('Name', name), CHILDREN(*children))

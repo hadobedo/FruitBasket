@@ -16,7 +16,7 @@ import copy, os, struct
 from .rbftree import parse, serialize, S, STR, AB
 from . import ui
 from .ui import rect, image, panel, stack, label, meter, marquee, bind_if, bind_text, bind_meter, bool_link, CENTER, FILL, LP, V
-from .picture import POOL
+from .picture import POOL, key, tile_order
 from .edits import Prog
 from .game import (joaat, load, original, kid, kids, text, attr, set_text, set_attr, set_bool, set_int, by_id, named, behaviors, beh,
                    drop, insert_before, replace_op, flowop, find, D, F_LAUNCHER, F_HOME, F_TILE, F_SANDBOX, F_SBFLOW)
@@ -251,7 +251,11 @@ def _card(t, grid, rows):
     a = lm.clone(); a.rename('topMargin'); a.set_raw(struct.pack('<d', 16.0))
     t.named('WPAN_AppList').kid('LayoutParams').insert(0, a)
 
-def tile():
+# One literal pair per registry slot. These names fit the game's 15-byte inline string including NUL.
+ICON_NAMES = ['fruitbasket_%02d' % (i + 1) for i in range(8)]
+ICON_BASE = ID_MAX + 1
+
+def tile(owned=False):
     """Icon palette: [id >= ID_BASE: [id <= ID_MAX: disc + [id >= lo(g): [id <= hi(g): glyph g] ...]]]. Bounded on both
     sides: game app ids are hashes compared as int32, and every positive one is >= ID_BASE."""
     prog = Prog()
@@ -268,6 +272,12 @@ def tile():
     p = panel('PAN_Custom_Icon', [hi], FILL(), binding=bind_if('Visible', '_cellphoneAppId', ID_BASE, op='GREATER_EQUAL'))
     set_bool(p, 'Visible', False)
     prog.root.named('PAN_Icon').kid('Children').append(p)
+    if owned:
+        for i, name in enumerate(ICON_NAMES):
+            img = ui.dictionary_image('IMG_HomeIcon%d' % i, name, name, FILL(m=(8, 8, 8, 8)))
+            icon = panel('PAN_HomeIcon%d' % i, [img], FILL(), binding=bind_if('Visible', '_cellphoneAppId', ICON_BASE + i))
+            set_bool(icon, 'Visible', False)
+            prog.root.named('PAN_Icon').kid('Children').append(icon)
     return prog
 
 TARGETS = [('phone_launcher', launcher, F_LAUNCHER), ('homescreen_main', home, F_HOME), ('app_tile', tile, F_TILE)]
@@ -309,6 +319,13 @@ def build(out):
     L.append('static const uint32_t PAGE_HASH[NVPAGES] = {%s};   // ui.goto(n) events' % ','.join('0x%08xu' % joaat(('PAGE_%d' % n).lower()) for n in range(ui.VPAGES)))
     L.append('#define PAGE_UP_HASH 0x%08xu   // ui.UP: single-screen apps: back to the last tab' % joaat(ui.UP.lower()))
     L.append('#define NGLYPHS %d' % len(GLYPHS))
+    L.append('#define ICON_BASE 0x%xu' % ICON_BASE)
+    L.append('static const char *const GLYPH_NAMES[] = {%s};' % ','.join(map(_cstr, GLYPHS)))
+    L.append('static const struct { char name[16]; uint64_t key; uint32_t member; } ICONS[] = {%s};' %
+             ','.join('{%s,0x%016xull,0x%08xu}' % (_cstr(n), key(n), joaat(n)) for n in ICON_NAMES))
+    L.append('static const uint16_t ICON_BLOCKS[] = {%s};' % ','.join(map(str, tile_order(64, 64))))
+    prog = tile(owned=True).bytes()
+    L.append('static const uint8_t PROG_tile_icons[] = {%s};' % ','.join(map(str, prog)))
     L.append('#define CARD_FOCUS_HASH 0x%08xu' % joaat(CARD_FOCUS.lower()))
     L.append('static const uint32_t CARD_EV_HASH[3] = {%s};   // the card controls (CARD_EVENTS)' % ','.join('0x%08xu' % joaat(e.lower()) for e in CARD_EVENTS))
     L.append('#define CARD_CONTROLS 0x%x\n#define CARD_PLAYING 0x%x\n#define CARD_HOTKEY 0x%x' % (CARD_CONTROLS, CARD_PLAYING, CARD_HOTKEY))
@@ -331,7 +348,8 @@ def check(out):
     def unique(needle, want):
         hits = sorted(h for h, b in files.items() if needle.encode('latin1') + b'\0' in b)
         assert hits == [want], '%s is in %s, expected only %s' % (needle, hits, want)
-    for name, p, needle in programs():
+    origs['tile_icons'] = F_TILE
+    for name, p, needle in programs() + [('tile_icons', tile(owned=True), NEEDLES['app_tile'])]:
         r = apply(p.bytes(), files[origs[name]]); unique(needle, origs[name])
         open(os.path.join(out, 'rbf', name + '.rbf'), 'wb').write(r)
         from .app import _binding_limit; from .rbftree import parse as _parse

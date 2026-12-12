@@ -78,6 +78,7 @@ struct ph_reg { struct ph_hdr h; char name[48]; uint8_t glyph, nev, card, card_a
 #define PH_REG_SINGLE 1        // flags: one screen; its pages are panels shown by the host's page value (int 8, PhoneNav)
 #define PH_REG_TAGGED 2        // flags: each build's screens have their own root name (phonekit root_tag): the game takes a new build mid-session
 #define PH_REG_LIVE_PAGE 0x04  // slot 0 is a 256x256 BC7 picture while live_page is visible
+#define PH_REG_ICON      0x10  // last picture is the static home icon, pad[0] its fallback glyph
 #define PH_REG_LIVE_PAD  0x08  // also send controller samples on that page
 // pictures: key = the texture's 64-bit key, w x h, fmt (0x62 BC7) and size of the encoded pixels; sent in PIC chunks
 // card: 1 = the app wants the home-screen card (it shows its text 0, text 1, int 0 of int 1), | 2 = with transport buttons
