@@ -53,10 +53,10 @@ Start with [docs/apps.md](docs/apps.md) and `apps/hello`. Also: [pages and tabs]
 ## Publish your app
 
 Run `make release` in your app's folder and attach `build/install-<APP>.elf` to a GitHub release. That one file
-installs offline, and the store reads your app from it too. Then PR a line into `repo/mirrors.json`:
+installs offline, and the store reads your app from it too. Then PR a line into [`mirrors.json` in FruitBasket-repo](https://github.com/hadobedo/FruitBasket-repo/blob/main/mirrors.json):
 
 ```json
-{"slug": "myapp", "github": "you/myapp", "install": "install-myapp.elf"}
+{"slug": "myapp", "github": "you/myapp", "install": "install-myapp.elf", "author": "Your Name"}
 ```
 
 Payloads without a phone app can ship an installer too, with [`sdk/payload.mk`](docs/apps.md#payloads-in-a-repo).

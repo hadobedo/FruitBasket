@@ -263,7 +263,7 @@ it in `depends`; FruitBasket shows it under the app's Includes, with an on/off s
 
 For a phone app, run `make release` in its folder and attach only `build/install-<APP>.elf` to its GitHub release.
 That one file works for offline installation and the store: it contains the app ELF, `app.json`, and `icon.bc7` if
-the build has one. In `repo/mirrors.json`, use the installer's exact release asset name:
+the build has one. In [`mirrors.json` in FruitBasket-repo](https://github.com/hadobedo/FruitBasket-repo/blob/main/mirrors.json), use the installer's exact release asset name (add `"author": "Your Name"` for the store to show who made it):
 
 ```json
 {"slug": "myapp", "github": "you/myapp", "install": "install-myapp.elf"}
@@ -285,7 +285,7 @@ INCLUDE_JSON := ../radio.json    # its app.json, "kind": "payload" (as for paylo
 ```
 
 The installer writes the payload into its own folder first (phoned starts it by its usual rules), then the app.
-In `repo/mirrors.json`, give both packages the same installer:
+In FruitBasket-repo's `mirrors.json`, give both packages the same installer:
 
 ```json
 {"slug": "myapp", "github": "you/myapp", "install": "install-myapp.elf"},

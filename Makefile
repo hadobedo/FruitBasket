@@ -26,7 +26,8 @@ release: all
 	mkdir -p release && cp sdk/build/phoned.elf release/FruitBasket.elf
 	for a in $(filter-out fruitbasket $(NOT_SERVED),$(APPS)); do $(MAKE) -C apps/$$a release && cp apps/$$a/build/install-*.elf release/; done   # (FruitBasket: in phoned)
 
-# Apps released on their own GitHub repos (FruityMusic, ps5-mvfg) come from their latest release: repo/mirrors.json.
+# Apps released on their own GitHub repos (FruityMusic, ps5-mvfg) come from their latest release: <REPO>/mirrors.json
+# (FruitBasket-repo keeps the list).
 # FruitBasket-repo's workflow adds those itself (hourly, or when a release asks); make repo adds them too.
 # apps not served yet (built, not in the repo): mvfg_main, ps5-mvfg for Sword_PDF's main builds - waits for a main release with
 # the code-caves fix (main builds crash next to FruitBasket without it). To serve it: drop it here, and point
@@ -36,7 +37,7 @@ MVFG_MAIN =
 repo: $(APPS)
 	@test -n "$(REPO)" || { echo "set REPO=<repo dir>"; exit 1; }
 	$(MAKE) -C sdk   # phoned: the package "phoned" (repo/phoned.json)
-	python3 sdk/tools/repo.py $(REPO) --mirrors repo/phoned.json --mirrors repo/mirrors.json $(MVFG_MAIN) $(if $(wildcard repo/local.json),--mirrors repo/local.json) $(addprefix apps/,$(filter-out $(NOT_SERVED),$(APPS)))
+	python3 sdk/tools/repo.py $(REPO) --mirrors repo/phoned.json $(if $(wildcard $(REPO)/mirrors.json),--mirrors $(REPO)/mirrors.json) $(MVFG_MAIN) $(if $(wildcard repo/local.json),--mirrors repo/local.json) $(addprefix apps/,$(filter-out $(NOT_SERVED),$(APPS)))
 
 clean:
 	$(MAKE) -C sdk clean

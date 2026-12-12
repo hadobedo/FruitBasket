@@ -21,7 +21,7 @@ A repo is a folder served over HTTPS (e.g. a public GitHub repo: its source URL 
                                    named by its hash, so FruitBasket keeps it (cache/icons/<sha256>.bc7) until IconSHA256 changes
 Date is set when a version first enters the repo. Older builds' files are removed, but for the one before (lists
 fetched before a push still name it).
-mirrors.json: [{"slug", "name", "github": "owner/repo", "asset": "file.elf", "description", "start": "now" | "boot" | "game", "stop"?: "clean" | "kill", "running"?, "update"?: "takeover" | "live"}]:
+mirrors.json: [{"slug", "name", "github": "owner/repo", "asset": "file.elf", "description", "start": "now" | "boot" | "game", "stop"?: "clean" | "kill", "running"?, "update"?: "takeover" | "live", "author"?}]:
   a payload from the repo's latest GitHub release; {"slug", "github", "app": "x.elf"}: a phone app from it (the release
   also carries its app.json and, if it has one, icon.bc7; name, version, description, changes and depends come from app.json).
   {"slug", "github", "install": "install-x.elf"}: an app or payload from its SDK installer (ELF, app.json and optional icon).
@@ -29,7 +29,8 @@ mirrors.json: [{"slug", "name", "github": "owner/repo", "asset": "file.elf", "de
 local.json (same list, git-ignored): {"slug", "name", "file": "~/path/x.elf", ...} - a payload built on this machine (version: its date).
 the release's tag (its last "-" part, a leading v dropped) is the version, its title the changes. GITHUB_TOKEN, if set, is
 sent to the GitHub API (its limit without one is 60 requests an hour per address).
-make repo runs this with every app; FruitBasket-repo's own workflow runs it with mirrors.json alone, on a schedule."""
+make repo runs this with every app (and the repo's own mirrors.json, if it has one); FruitBasket-repo's workflow runs it
+with its mirrors.json alone, on a schedule."""
 import datetime, glob, hashlib, json, os, re, shutil, struct, sys, time, urllib.request
 
 # Installer section v1 (docs/internals.md). Shared with embed.py; keep repo.py standalone for store workflows.
