@@ -46,11 +46,11 @@
 #define BODY_W   784                    // W - 2 * pt(15)
 #define BODY_LINES 10                   // BODY_LINES
 
-struct pkg { char slug[24], name[48], version[16], date[16], desc[96], changes[128], file[160], sha[65], icon[160], iconsha[65], kind[12], depends[96], start[8], stop[8], restart[12], running[128], update[12]; uint32_t size; int src; };   // kind: "payload" or an app
+struct pkg { char slug[24], name[48], version[16], date[16], desc[96], changes[128], author[32], file[160], sha[65], icon[160], iconsha[65], kind[12], depends[96], start[8], stop[8], restart[12], running[128], update[12]; uint32_t size; int src; };   // kind: "payload" or an app
 static void icon_cached(const struct pkg *p, char *o, size_t n) {   // where a package's icon is cached
     if (p->iconsha[0]) snprintf(o, n, ICONS "/%.64s.bc7", p->iconsha); else snprintf(o, n, ICONS "/%s_%s.bc7", p->slug, p->version); }
 struct src { char url[200], shown[200], name[48]; int err; };   // url: what is fetched; shown: as written
-struct inst { char slug[24], name[48], version[16], depends[96], running[128]; uint32_t size; int payload, sent; };   // sent: on the phone without an app.elf (sent straight to the ELF loader: phoned/apps); size unknown
+struct inst { char slug[24], name[48], version[16], depends[96], running[128], author[32]; uint32_t size; int payload, sent; };   // sent: on the phone without an app.elf (sent straight to the ELF loader: phoned/apps); size unknown
 
 // ---- shared with the worker thread (g_mu) ----
 #define VP(v) (*(v) >= '0' && *(v) <= '9' ? "v" : ""), (v)   // "v0.1"; a name (test32) as is
@@ -115,7 +115,7 @@ static int parse_packages(char *text, int src, struct pkg *out, int max) {
             memset(&p, 0, sizeof p);
         } else if (field(line, "Package", p.slug, sizeof p.slug) || field(line, "Name", p.name, sizeof p.name) ||
                    field(line, "Version", p.version, sizeof p.version) || field(line, "Date", p.date, sizeof p.date) ||
-                   field(line, "Description", p.desc, sizeof p.desc) || field(line, "Changes", p.changes, sizeof p.changes) ||
+                   field(line, "Description", p.desc, sizeof p.desc) || field(line, "Changes", p.changes, sizeof p.changes) || field(line, "Author", p.author, sizeof p.author) ||
                    field(line, "Filename", p.file, sizeof p.file) || field(line, "SHA256", p.sha, sizeof p.sha) ||
                    field(line, "Icon", p.icon, sizeof p.icon) || field(line, "IconSHA256", p.iconsha, sizeof p.iconsha) || field(line, "Kind", p.kind, sizeof p.kind) ||
                    field(line, "Depends", p.depends, sizeof p.depends) || field(line, "Start", p.start, sizeof p.start) || field(line, "Stop", p.stop, sizeof p.stop) || field(line, "Restart", p.restart, sizeof p.restart) ||
@@ -344,7 +344,7 @@ static void scan_installed(void) {
         snprintf(p, sizeof p, FB_APPS "/%s/app.json", e->d_name); char *j = slurp(p, 8192);
         json_str(j, "name", in->name, sizeof in->name); json_str(j, "version", in->version, sizeof in->version);
         { char k[16] = ""; json_str(j, "kind", k, sizeof k); in->payload = !strcmp(k, "payload"); }
-        json_str(j, "depends", in->depends, sizeof in->depends); json_str(j, "running", in->running, sizeof in->running); free(j);
+        json_str(j, "depends", in->depends, sizeof in->depends); json_str(j, "running", in->running, sizeof in->running); json_str(j, "author", in->author, sizeof in->author); free(j);
         if (!in->name[0]) copy(in->name, sizeof in->name, in->slug);
     }
     if (d) closedir(d);
@@ -574,7 +574,9 @@ static void render_list(void) {
             copy(l1, sizeof l1, in ? in->name : p->name);
             copy(l2, sizeof l2, p ? (p->desc[0] ? p->desc : p->changes) : "Not in your sources");
             // versions as \x01 ... \x02 (white on the gray line, as code: code() after fit); its payload's too
-            if (newer) snprintf(l3, sizeof l3, "\x01%s%s\x02 \xe2\x86\x92 \x01%s%s\x02", VP(in->version), VP(p->version)); else snprintf(l3, sizeof l3, "\x01%s%s\x02", VP(in ? in->version : p->version));
+            const char *by = p && p->author[0] ? p->author : in ? in->author : "";   // who made it, before the version
+            int o0 = by[0] ? snprintf(l3, sizeof l3, "%s \xc2\xb7 ", by) : 0; if (o0 < 0 || o0 >= (int)sizeof l3) o0 = 0;
+            if (newer) snprintf(l3 + o0, sizeof l3 - o0, "\x01%s%s\x02 \xe2\x86\x92 \x01%s%s\x02", VP(in->version), VP(p->version)); else snprintf(l3 + o0, sizeof l3 - o0, "\x01%s%s\x02", VP(in ? in->version : p->version));
             if (deps[0]) {
                 char d[96], *sv = NULL; copy(d, sizeof d, deps); const char *s1 = strtok_r(d, ", ", &sv);
                 const struct inst *di = s1 ? installed(s1) : NULL; const struct pkg *dp = s1 ? newest_any(s1) : NULL; size_t o3 = strlen(l3);
@@ -658,6 +660,8 @@ static void render_details(void) {
     else snprintf(t, sizeof t, "%s%s%s", in ? "Installed \xc2\xb7 " : "Version ", VP(in ? in->version : p->version));
     if (!size) sz[0] = 0;
     // under the name: installed or not, the version, size, source
+    const char *by = p && p->author[0] ? p->author : in ? in->author : "";
+    if (by[0]) { char t2[160]; snprintf(t2, sizeof t2, "%s \xc2\xb7 %s", by, t); copy(t, sizeof t, t2); }   // who made it, before the version
     snprintf(meta, sizeof meta, "%s%s%s%s%s", t, sz[0] ? " \xc2\xb7 " : "", sz, src[0] || !p ? " \xc2\xb7 " : "", src[0] ? src : !p ? "Not in your sources" : "");
     char st[200]; double st_t; pthread_mutex_lock(&g_mu); copy(st, sizeof st, g_status); st_t = g_status_t; pthread_mutex_unlock(&g_mu);
     int mine = !strcmp(g_subject, g_sel), pct = mine ? job_pct(NULL) : -1, live = mine && ((g_busy && g_job_install) || (g_rm[0] && !strcmp(g_rm, g_sel)));
@@ -675,6 +679,7 @@ static void render_details(void) {
     if ((p && !strcmp(p->kind, "payload")) || (in && in->payload)) ADD("~n~Payload \xc2\xb7 %s \xc2\xb7 %s \xc2\xb7 %s", start_text(p ? p->start : ""), update_text(p ? p->update : "", p ? p->stop : ""), stop_text(p ? p->stop : ""));
     else if (host_apps() && !(p && !strcmp(p->kind, "host")) && strcmp(g_sel, APP_SLUG)) ADD("~n~Loads at once \xc2\xb7 Updates while you play");
     if (p && p->changes[0]) ADD("~n~~n~%sWHAT'S NEW IN %s~s~~n~%s", DIM, p->version, p->changes);
+    if (by[0]) ADD("~n~~n~%sDEVELOPER~s~~n~%s", DIM, by);
     #undef ADD
     text_if_changed(4, b);   // (its own text: the lists' columns never reach this wrapped label)
     // INCLUDES (its first payload): name and version (TEXT(1)), the switch (INT(0): inc_state), then dim its path, when it

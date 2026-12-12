@@ -5,7 +5,7 @@ to a FruitBasket repo, and each mirror's latest GitHub release (a payload: an EL
 A repo is a folder served over HTTPS (e.g. a public GitHub repo: its source URL is the repo's page, github.com/<user>/<repo>):
   Release                          Label: the source's name (Origin, Description)
   Packages                         one stanza per app, a blank line between: Package (slug), Name, Version, Date,
-                                   Description, Changes, Filename, Size, SHA256, Icon + IconSHA256 (if the app has one),
+                                   Description, Changes, Author (who made it: app.json's author, or the mirror's), Filename, Size, SHA256, Icon + IconSHA256 (if the app has one),
                                    Depends (packages installed first), Kind (payload: no phone app; else an app),
                                    Start (payload: now = at install, boot = loaded before the game: from the next
                                    boot / phoned run on, game = with each game session), Stop (payload: clean = it stops
@@ -137,7 +137,7 @@ def local(repo, pk, m):   # {"slug", "name", "file": "~/path/x.elf", "descriptio
     f = os.path.expanduser(m['file']); b = open(f, 'rb').read(); assert b[:4] == b'\x7fELF', (f, 'not an ELF')
     ver = m.get('version') or (open(m['version_file']).read().strip() if m.get('version_file') else time.strftime('%Y%m%d.%H%M', time.localtime(os.path.getmtime(f))))
     prev = pk.get(m['slug'], {})
-    fields = {'Name': m['name'], 'Description': m.get('description', ''), 'Changes': m.get('changes', ''),
+    fields = {'Name': m['name'], 'Description': m.get('description', ''), 'Changes': m.get('changes', ''), 'Author': m.get('author', ''),
               'Kind': m.get('kind', 'payload'), 'Start': m.get('start', '' if m.get('kind') == 'host' else 'now'), 'Stop': m.get('stop', ''),
               'Restart': m.get('restart', ''), 'Running': m.get('running', ''), 'Update': m.get('update', ''), 'Homepage': m.get('homepage', '')}
     if prev.get('SHA256') == hashlib.sha256(b).hexdigest() and prev.get('Version') == ver:   # (its stanza still follows the json)
@@ -154,7 +154,7 @@ def app(repo, pk, j, elf, ic):
         for old in glob.glob(os.path.join(repo, 'apps', slug, 'icon*.bc7')):
             if old not in (os.path.join(repo, icon), keep): os.remove(old)
         open(os.path.join(repo, icon), 'wb').write(ic)
-    fields = {'Name': j['name'], 'Description': j.get('description', ''), 'Changes': j.get('changes', ''),
+    fields = {'Name': j['name'], 'Description': j.get('description', ''), 'Changes': j.get('changes', ''), 'Author': j.get('author', ''),
               'Icon': icon, 'IconSHA256': ih, 'Depends': ', '.join(j.get('depends', []))}
     prev = pk.get(slug, {})
     if elf is None: prev.update(fields); print('%-12s %-8s (latest release, already here)' % (slug, ver)); return
@@ -170,7 +170,7 @@ def install(repo, pk, m, b):
     prev = pk.get(m['slug'], {})
     here = prev.get('Version') == j['version'] and os.path.exists(os.path.join(repo, prev.get('Filename', '-')))
     if j.get('kind') == 'payload':
-        fields = {'Name': j['name'], 'Description': j.get('description', ''), 'Changes': j.get('changes', ''),
+        fields = {'Name': j['name'], 'Description': j.get('description', ''), 'Changes': j.get('changes', ''), 'Author': j.get('author', ''),
                   'Kind': 'payload', 'Start': j.get('start', 'now'), 'Stop': j.get('stop', ''),
                   'Restart': j.get('restart', ''), 'Running': j.get('running', ''), 'Update': j.get('update', ''),
                   'Homepage': j.get('homepage', ''), 'Depends': ', '.join(j.get('depends', []))}
@@ -204,7 +204,7 @@ def mirror(repo, pk, m):
         pk[m['slug']].update({'Name': m['name'], 'Description': m.get('description', ''), 'Start': m.get('start', 'now'), 'Stop': m.get('stop', ''), 'Running': m.get('running', ''), 'Update': m.get('update', '')})
         print('%-12s %-8s (latest release, already here)' % (m['slug'], ver)); return
     b = fetch(assets[m['asset']]); assert b[:4] == b'\x7fELF', 'not an ELF'
-    put(repo, pk, m['slug'], ver, b, {'Name': m['name'], 'Description': m.get('description', ''), 'Changes': r.get('name') or r['tag_name'],
+    put(repo, pk, m['slug'], ver, b, {'Name': m['name'], 'Description': m.get('description', ''), 'Changes': r.get('name') or r['tag_name'], 'Author': m.get('author', ''),
                                       'Kind': 'payload', 'Start': m.get('start', 'now'), 'Stop': m.get('stop', ''), 'Running': m.get('running', ''), 'Update': m.get('update', ''), 'Homepage': 'https://github.com/%s' % m['github']})
 
 def main():
@@ -220,7 +220,9 @@ def main():
         assert len(elf) == 1, (a, elf)
         ib = os.path.join(a, 'build', 'icon.bc7')
         app(repo, pk, j, open(elf[0], 'rb').read(), open(ib, 'rb').read() if os.path.exists(ib) else None)
-    for m in mirrors: mirror(repo, pk, m)
+    for m in mirrors:
+        mirror(repo, pk, m)
+        if m.get('author') and m['slug'] in pk: pk[m['slug']]['Author'] = m['author']   # (the mirror's says who, over the app's own)
     with open(pf, 'w') as f:
         for d in sorted(pk.values(), key=lambda d: d['Package']):
             f.write(''.join('%s: %s\n' % (k, v.replace('\n', ' ')) for k, v in d.items() if v) + '\n')

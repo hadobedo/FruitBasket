@@ -8,9 +8,9 @@ from phonekit import App, look
 from phonekit.look import pt
 from phonekit.ui import *
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-from author import ABOUT, CREDITS
+from author import ABOUT, AUTHOR, CREDITS
 
-app = App(name='Hello World', slug='hello', glyph='APP_ICON_AI_ASSISTANT_SMALL', about=ABOUT, credits=CREDITS, version='0.1',
+app = App(author=AUTHOR, name='Hello World', slug='hello', glyph='APP_ICON_AI_ASSISTANT_SMALL', about=ABOUT, credits=CREDITS, version='0.1',
           description='The smallest FruitBasket app: text, buttons and a bar', **look.app_args())
 look.use(app, {0: 'Hello World'})
 
