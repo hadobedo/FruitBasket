@@ -525,7 +525,7 @@ static void ot_tick(double t) {
 static void ot_stop(void) {
     if (!ot.id.at || !ot_owner_ok()) return;
     ot.stopping = 1; ot.next = 0;
-    double until = phone_now() + 5;
+    double until = phone_now() + 15;   // retirement rides the script hook: it can take a few seconds
     while ((ot_count() || ot.pending) && !ot.blocked && ot_game_ok() && phone_now() < until) {
         ot_tick(phone_now()); usleep(10000);
     }
