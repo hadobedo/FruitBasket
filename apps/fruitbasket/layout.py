@@ -262,8 +262,11 @@ def details_page():
         panel('PAN_Progress', [meter('METER_Progress', IW, 8, color=LINK, binding=bind_meter(INT(0), INT(1)))],
               LP(IW, 8, ha='HALIGN_LEFT', m=(0, 16, 0, 0)), binding=when(lambda v: v & 1)())],
         LP(IW, ha='HALIGN_LEFT', va='VALIGN_CENTER'), padding=0)
-    # not focusable (it has no highlight): the page opens on Install, the list keeps the top in view
+    # focusable (no highlight) in a navigable of its own, as Home's welcome: the page scrolls only as far as the focus,
+    # so without it Up stopped at Install / Uninstall with the icon and name scrolled away. The page opens here (the
+    # top, nothing lit); Down goes to Install
     top = stack('STACK_DetailTop', [icon, info], LP(m=(pt(15), pt(15), pt(15), pt(15))), horizontal=True, padding=32)
+    top = stack('STACK_DetailHead', [panel('PAN_DetailTop', [top], LP(), [focusable()])], LP(), padding=0, behaviors=[nav(None)])
     buttons = group('Actions', pair('Actions', a=
         action('Main', 'FB_MAIN', [('Install', LINK, lambda v: main(v) == 1), ('Update', LINK, lambda v: main(v) == 2),
                                    ('Reinstall', LINK, lambda v: main(v) == 3), ('Unavailable', GRAY, lambda v: main(v) == 0)]),

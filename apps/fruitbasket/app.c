@@ -656,11 +656,10 @@ static void render_details(void) {
     kb(sz, sizeof sz, size);
     char src[48] = "", meta[200], line[200]; if (p) { pthread_mutex_lock(&g_mu); if (p->src < g_nsrc) copy(src, sizeof src, g_src[p->src].name); pthread_mutex_unlock(&g_mu); }
     if (in && p && vercmp(p->version, in->version) > 0) snprintf(t, sizeof t, "%s%s \xe2\x86\x92 %s%s", VP(in->version), VP(p->version));
-    else snprintf(t, sizeof t, "%s%s%s", in ? "Installed \xc2\xb7 " : "Version ", VP(in ? in->version : p->version));
+    else snprintf(t, sizeof t, "%s%s", VP(in ? in->version : p->version));   // (installed or not: the button says)
     if (!size) sz[0] = 0;
-    // under the name: installed or not, the version, size, source
+    // under the name: the version, size, source (who made it: DEVELOPER, below)
     const char *by = p && p->author[0] ? p->author : in ? in->author : "";
-    if (by[0]) { char t2[160]; snprintf(t2, sizeof t2, "%s \xc2\xb7 %s", by, t); copy(t, sizeof t, t2); }   // who made it, before the version
     snprintf(meta, sizeof meta, "%s%s%s%s%s", t, sz[0] ? " \xc2\xb7 " : "", sz, src[0] || !p ? " \xc2\xb7 " : "", src[0] ? src : !p ? "Not in your sources" : "");
     char st[200]; double st_t; pthread_mutex_lock(&g_mu); copy(st, sizeof st, g_status); st_t = g_status_t; pthread_mutex_unlock(&g_mu);
     int mine = !strcmp(g_subject, g_sel), pct = mine ? job_pct(NULL) : -1, live = mine && ((g_busy && g_job_install) || (g_rm[0] && !strcmp(g_rm, g_sel)));
