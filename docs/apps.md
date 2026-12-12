@@ -58,8 +58,10 @@ if __name__ == '__main__':
 | `title`, `header_style`, `header_items` | Header text, text style, and extra elements over the header. |
 | `about` | A dict (`by`, `links`, `note`): adds an About page as page 7. |
 | `version` | Version string, default `'0.1'`. In `app.json` and the log. |
+| `author` | Who made it. The store shows it next to the version and on the app's page. |
 | `credits` | lines shown small and centred at the end of every page, e.g. `['Created by @me on X']`; `credits_color` sets their color |
 | `requires` | `[(what, where)]`: things the app needs, e.g. `[('MVFG', 'github.com/Swordpdf/ps5-mvfg')]`. While `app.c` reports one missing, the app shows a "Needs" screen listing them. |
+| `keep_circle` | Pages where Circle stays with the app instead of going back, e.g. a game page that reads Circle with `phone_pad_state()`. The app leaves the page itself with `phone_page()` (needs FruitBasket 0.2.5). |
 
 ### Elements
 
@@ -149,6 +151,8 @@ lists filled by `app.c`, a details page.
 With the 0.2.5 SDK and host, give any app its own home icon with `App(icon='icon.png', ...)`.
 The game creates a separate 256 × 256 image for each app. You can use `app.icon_texture` in
 `image()` to show it inside your app too. Rebuild older apps to get this. Existing builds keep their old icons.
+Up to eight apps can have one. The icon is made the first time the phone is opened in a game session, so the tile
+shows `glyph` for a moment before it switches.
 
 For the old behavior, create an empty `/data/fruitbasket/phoned/no_owned_icons` before starting
 `phoned`. Remove it before the next start to turn custom icons back on.
