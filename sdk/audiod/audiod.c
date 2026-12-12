@@ -2,6 +2,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <sys/stat.h>
 #include <string.h>
 #include <unistd.h>
@@ -47,6 +48,7 @@ static void set_state(const struct audio_state *next) {
         if (s->active && (moved || !eligible(&state.apps[i], s->flags))) flush(s);
     }
 }
+static void notef(const char *fmt, ...);
 static void enqueue(const struct audio_packet *p, uint16_t port, uint32_t now) {
     unsigned n = p->h.frames;
     if (!port || !p->stream || !audio_flags_valid(p->flags)) return;
@@ -55,6 +57,7 @@ static void enqueue(const struct audio_packet *p, uint16_t port, uint32_t now) {
         if (a->port != port || p->app != a->id || p->token != a->token) continue;
         struct stream *s = &streams[i];
         if (s->id && (int32_t)(p->seq - s->seq) <= 0) return;
+        if (s->id != p->stream) notef("app %u: stream %u (flags %u)%s", p->app, p->stream, p->flags, eligible(a, p->flags) ? "" : ", not allowed to play now");
         if (s->id != p->stream || !n || s->queued + n > AHEAD) flush(s);
         s->id = p->stream; s->seq = p->seq; s->flags = p->flags;
         if (!n || !eligible(a, p->flags)) return;
@@ -64,6 +67,7 @@ static void enqueue(const struct audio_packet *p, uint16_t port, uint32_t now) {
         s->active = 1; s->heard = now;
         return;
     }
+    static uint32_t said; if (now - said > 10000) { said = now; notef("a packet from app %u (port %u) matches no registered app", p->app, ntohs(port)); }
 }
 static void receive_audio(int fd, uint32_t now) {
     union { struct audio_header h; struct audio_packet p; struct audio_state state;
@@ -127,6 +131,10 @@ static int stop_asked(void) {
     if (!access(AUDIO_STOP, F_OK)) { unlink(AUDIO_STOP); return 1; }
 #endif
     return 0;
+}
+static void note(const char *message);
+static void notef(const char *fmt, ...) {
+    char b[200]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap); note(b);
 }
 static void note(const char *message) {
     FILE *f = fopen(AUDIO_DIR "/audiod.log", "a");

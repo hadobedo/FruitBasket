@@ -127,21 +127,28 @@ static void say(const char *fmt, ...) {
     FILE *f = fopen(AUDIO_DIR "/audiod.log", "a"); if (!f) return;
     va_list ap; va_start(ap, fmt); fprintf(f, "[%u ms] ", audio_ms()); vfprintf(f, fmt, ap); va_end(ap); fputc('\n', f); fclose(f);
 }
-static int g_injects;   // at most two tries a run: each one pauses ShellUI
+static uint32_t g_injected; static int g_injects;   // each try pauses ShellUI for a few seconds: one per 30 s, 6 a run
+// Only v8 is used: v7 (FruityMusic 0.2.3 and older start it) takes one client, and using it cut FruityMusic's own
+// music off (and FruityMusic cut ours). A v7 one is replaced once no game runs (a closing game stays listed a moment:
+// we retry); FruityMusic 0.2.3 is happy with v8 (it answers its legacy hello as v7 and mixes it with us).
 int audio_out_open(void) {
     int game = inj_find("eboot.bin") > 0;
     if (!speaker_connect()) {
-        if (version >= 8 || game) return 0;
-        say("speaker service v%u: replacing it with v8 (no game running)", version);
-        command(SPK_QUIT, 0); close(speaker); speaker = -1; usleep(300000);
+        if (version >= 8) return 0;
+        close(speaker); speaker = -1;
+        if (game) return -1;
+        if (!speaker_connect()) {   // (a fresh connection: the hello above made us its client)
+            say("speaker service v%u: replacing it with v8 (no game running)", version);
+            command(SPK_QUIT, 0); close(speaker); speaker = -1; usleep(300000);
+        }
     }
-    if (game || g_injects >= 2) return -1;
+    if (game || g_injects >= 6 || (g_injects && audio_ms() - g_injected < 30000)) return -1;
     pid_t pid = inj_find("SceShellUI");
     if (pid <= 0) { say("SceShellUI not found"); return -1; }
-    g_injects++;
+    g_injects++; g_injected = audio_ms();
     say("starting the speaker service in SceShellUI (pid %d)", (int)pid);
     if (inj_run(pid, spk_service_elf, say)) { say("could not start the speaker service"); return -1; }
-    for (int i = 0; i < 30; i++) { usleep(100000); if (!speaker_connect()) return 0; }
+    for (int i = 0; i < 30; i++) { usleep(100000); if (!speaker_connect() && version >= 8) return 0; }
     say("the speaker service did not come up");
     return -1;
 }
