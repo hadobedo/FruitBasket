@@ -236,6 +236,8 @@ The rest is plain C on the PS5 payload SDK: sockets, files and threads all work.
 - Preview a screen on your PC: `python3 sdk/tools/render.py apps/<app>` (add `--debug` to outline every element;
   `--int PhoneNav._widgetHeaderText=0` shows page 0 only, `--int <path>=N` applies an int's Visible / Alpha bindings)
 - Host log: `/data/fruitbasket/phoned/phoned.log`. App log: `/data/fruitbasket/apps/<slug>/<slug>.log`
+- Chasing a console crash: create an empty `/data/fruitbasket/phoned/logsync` and restart the host. Each log line then
+  goes to the drive at once, so the end of the log survives. It writes a lot, so delete the file when you're done
 - Stop an app: create the file `/data/fruitbasket/apps/<slug>/stop`. Stop the host: `/data/fruitbasket/phoned/stop`
 - Name the UI files the game loaded: `python3 sdk/tools/loadid.py phoned.log`
 

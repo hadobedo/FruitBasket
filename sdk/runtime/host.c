@@ -159,11 +159,14 @@ static int heap(uint64_t p) { return p >= HEAP_LO && p < HEAP_HI; }
 
 int sceKernelGetAppInfo(int pid, void *info);
 static FILE *g_f;
+static int g_logsync;   // PDIR/logsync at start (a developer switch): each line goes to the drive at once, so a console
+                        // crash can't eat the end of the log. Off: lines go to the system only (lost if the kernel dies)
 static double phone_now(void) { struct timeval tv; gettimeofday(&tv, NULL); return tv.tv_sec + tv.tv_usec / 1e6; }
 static void phone_log(const char *fmt, ...) {
     if (!g_f) return; time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
     fprintf(g_f, "%02d:%02d:%02d ", tm.tm_hour, tm.tm_min, tm.tm_sec);
     va_list a; va_start(a, fmt); vfprintf(g_f, fmt, a); va_end(a); fputc('\n', g_f); fflush(g_f);
+    if (g_logsync) fsync(fileno(g_f));
 }
 #define L phone_log
 static int phone_trigger(const char *name) {
@@ -2519,8 +2522,9 @@ static void pending_apply(const char *why) {
 
 int main(void) {
     mkdir(ROOT, 0777); mkdir(PDIR, 0777); mkdir(FB_APPS, 0777);
-    g_f = fopen(PDIR "/phoned.log", "a"); unlink(PDIR "/stop");
+    { struct stat ls; g_logsync = !stat(PDIR "/logsync", &ls); } g_f = fopen(PDIR "/phoned.log", "a"); unlink(PDIR "/stop");
     L("---- FruitBasket %s phoned %s start (protocol %d, %d framework files, %u bytes)", FB_VERSION, PHONED_VERSION, PH_VER, NFILES, TOTAL + APPAREA);
+    if (g_logsync) L("logsync on: every log line goes to the drive at once (remove 'logsync' to stop)");
     if (handoff("start")) { if (g_f) fclose(g_f); return 0; }   // a newer phoned is installed: it runs instead
     fb_put(PDIR "/version", PHONED_VERSION " hot apps nc code data live\n", strlen(PHONED_VERSION " hot apps nc code data live\n"));   // (FruitBasket shows it: Installed; "hot": a newer phoned with these springboards takes over while the game runs; "apps": app updates show at once (PH_REG_TAGGED), FruitBasket's own once you leave it; "nc": native calls with the phone closed (NCREQ 4, pp.asm))
     unlink(PDIR "/stale");
