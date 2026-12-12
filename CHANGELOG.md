@@ -3,7 +3,7 @@
 ## 0.2.8
 
 - **Phone apps can play sounds through your TV and controller!**
-- Open App audio in FruitBasket to turn sound off, change the volume or adjust the delay for each speaker
+- Open App audio in FruitBasket to turn sound off, set the TV and controller volumes separately or adjust the controller delay
 - Apps stop playing when you leave them by default. You can let them play while the phone is out and pick which ones can play after you put it away
 
 ## 0.2.7

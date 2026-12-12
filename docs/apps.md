@@ -260,21 +260,17 @@ The rest is plain C on the PS5 payload SDK: sockets, files and threads all work.
 
 ### App audio
 
-Open **FruitBasket → Credits & Settings → App audio**. Sound starts on at 70% volume.
-Use Left and Right to change the volume or delay the TV and controller separately
-(0 to 500 ms in 5 ms steps, both start at 0). These settings leave
-[FruityMusic](https://github.com/hadobedo/FruityMusic)'s music controls alone.
+Open **FruitBasket → Credits & Settings → App audio**. App sound starts on.
+Use Left and Right to adjust the TV (100%) and controller (30%) in 5% steps.
+Controller delay starts at 220 ms. Adjust it from 0 to 500 ms in 10 ms steps.
+[FruityMusic](https://github.com/hadobedo/FruityMusic) has its own controls.
 
-The player picks how long apps may play. An app can ask to stop sooner.
+**Plays** starts at **While it's open**. Choose **While the phone is out** to
+let sound continue in other FruitBasket apps. The phone home screen doesn't count.
 
-- **App on screen** is the default. Only the app you're looking at can play.
-- **Phone out** lets sound continue when you switch to another FruitBasket app.
-  The host currently counts the phone as out only while a FruitBasket app reports
-  as shown. The home screen doesn't count. Putting the phone away without a
-  navigation event still needs a console test.
-- **Also in background** lets an app keep playing with the phone away if the
-  player turns it on under **Allow in background**. Each app starts off.
-  Use Left and Right on Apps to change pages and Cross on a name to allow or revoke it.
+Under **Keep playing with the phone away**, press Cross on an app to let it
+keep playing if it asks. Each app starts off. Use Left and Right on **Apps**
+to change pages.
 
 Call `phone_audio_open(flags)` after registration in `app_tick`. Keep the positive
 handle. Each app gets one stream. A return of `-1` means invalid flags, an open

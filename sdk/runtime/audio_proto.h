@@ -1,11 +1,11 @@
-// App audio (PCM v1, state v2). Loopback UDP, little endian. Source port ties PCM to the app's phoned registration.
+// App audio (PCM v1, state v3). Loopback UDP, little endian. Source port ties PCM to the app's phoned registration.
 #pragma once
 #include "proto.h"
 #include <time.h>
 
 #define AUDIO_PORT 9121
 #define AUDIO_READY 32      // ph_hdr from AUDIO_PORT to PH_PORT, token = AUDIO_VERSION
-#define AUDIO_VERSION 2
+#define AUDIO_VERSION 3
 #define AUDIO_PCM_VERSION 1
 #define AUDIO_MAX 512
 #define AUDIO_PCM 1
@@ -24,7 +24,7 @@ struct audio_app {
 struct audio_state {
     struct audio_header h;
     uint16_t tv_ms, pad_ms;
-    uint8_t phone, volume, when;  // 0 app, 1 phone, 2 approved background
+    uint8_t phone, tv_volume, pad_volume, when;  // 0 app, 1 phone
     struct audio_app apps[PH_MAXAPPS];
 };
 

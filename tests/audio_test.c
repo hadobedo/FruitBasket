@@ -53,25 +53,33 @@ static void check_settings(int host, int fd) {
     A[1] = (struct app){1, 1, 1, 13, 46, {.sin_port = 456}, "other"};
     unlink(AUDIO_SETTINGS);
     audio_tick(1); receive_audio(fd, audio_ms());
-    assert(state.h.version == AUDIO_VERSION && state.volume == 70 && state.phone);
-    assert(!state.tv_ms && !state.pad_ms && !state.when && !state.apps[0].background);
+    assert(state.h.version == AUDIO_VERSION && state.tv_volume == 100 && state.pad_volume == 30 && state.phone);
+    assert(!state.tv_ms && state.pad_ms == 220 && !state.when && !state.apps[0].background);
     assert(!eligible(state.apps, PHONE_AUDIO_PHONE_SHOWN) && eligible(state.apps + 1, PHONE_AUDIO_APP_SHOWN));
+    struct {
+        uint8_t version, enabled, when, volume;
+        uint16_t tv_ms, pad_ms;
+        char allowed[AUDIO_GRANTS][24];
+    } old = {1, 1, 2, 35, 15, 50, {"music"}};
+    FILE *legacy = fopen(AUDIO_SETTINGS, "wb");
+    assert(legacy && fwrite(&old, sizeof old, 1, legacy) && !fclose(legacy));
     struct audio_settings prefs = audio_load();
-    prefs.volume = 35; prefs.tv_ms = 15; prefs.pad_ms = 50;
-    strcpy(prefs.allowed[0], "music");
-    for (int mode = 1; mode <= 2; mode++) {
+    assert(prefs.version == 2 && prefs.enabled && prefs.when == 1 && prefs.pad_volume == 30);
+    assert(prefs.tv_volume == 35 && prefs.tv_ms == 15 && prefs.pad_ms == 50 && audio_find(&prefs, "music") == 0);
+    prefs.pad_volume = 65;
+    for (int mode = 0; mode <= 1; mode++) {
         prefs.when = mode;
         FILE *f = fopen(AUDIO_SETTINGS, "wb");
         assert(f && fwrite(&prefs, sizeof prefs, 1, f) && !fclose(f));
-        audio_tick(mode * 2); receive_audio(fd, audio_ms());
-        assert(state.volume == 35 && state.tv_ms == 15 && state.pad_ms == 50);
+        audio_tick(2 + mode * 2); receive_audio(fd, audio_ms());
+        assert(state.tv_volume == 35 && state.pad_volume == 65 && state.tv_ms == 15 && state.pad_ms == 50);
         assert(state.apps[0].background && !state.apps[1].background);
         assert(!eligible(state.apps, PHONE_AUDIO_APP_SHOWN));
-        assert(eligible(state.apps, PHONE_AUDIO_PHONE_SHOWN) && eligible(state.apps, PHONE_AUDIO_BACKGROUND));
+        assert(eligible(state.apps, PHONE_AUDIO_PHONE_SHOWN) == mode && eligible(state.apps, PHONE_AUDIO_BACKGROUND));
         A[1].shown = 0;
-        audio_tick(mode * 2 + 0.1); receive_audio(fd, audio_ms());
+        audio_tick(2 + mode * 2 + 0.1); receive_audio(fd, audio_ms());
         assert(!state.phone && !eligible(state.apps, PHONE_AUDIO_PHONE_SHOWN));
-        assert(eligible(state.apps, PHONE_AUDIO_BACKGROUND) == (mode == 2));
+        assert(eligible(state.apps, PHONE_AUDIO_BACKGROUND));
         assert(!eligible(state.apps + 1, PHONE_AUDIO_BACKGROUND));
         A[1].shown = 1;
     }
@@ -80,7 +88,7 @@ static void check_settings(int host, int fd) {
     FILE *f = fopen(AUDIO_SETTINGS, "wb");
     assert(f && fwrite(&prefs, sizeof prefs, 1, f) && !fclose(f));
     audio_tick(5); receive_audio(fd, audio_ms());
-    assert(!state.volume && !streams[0].active && !streams[0].queued);
+    assert(!state.tv_volume && !state.pad_volume && !streams[0].active && !streams[0].queued);
     unlink(AUDIO_SETTINGS);
 }
 int main(void) {
@@ -93,7 +101,7 @@ int main(void) {
     check_settings(host, fd);
     g_sock = listener(&app);
     uint32_t now = audio_ms();
-    struct audio_state cfg = { .h = { AUDIO_VERSION, AUDIO_STATE, 0, now }, .volume = 100, .phone = 1, .when = 2,
+    struct audio_state cfg = { .h = { AUDIO_VERSION, AUDIO_STATE, 0, now }, .tv_volume = 100, .pad_volume = 30, .phone = 1, .when = 1,
         .apps = {{42, 7, app.sin_port, 1, 0, 100}, {43, 8, 123, 0, 1, 100}} };
     packet(host, dest, &cfg, sizeof cfg);
     g_caps = PH_CAP_AUDIO;
@@ -107,7 +115,7 @@ int main(void) {
         .stream = 1, .seq = 1, .flags = PHONE_AUDIO_TV | PHONE_AUDIO_BACKGROUND, .pcm = {10000, -20000} };
     enqueue(&p, 123, now);
     mix(now); silent(); mix(now); silent(); mix(now);
-    assert(tv[0] == 32767 && tv[1] == -32768 && pad[0] == 5000);
+    assert(tv[0] == 32767 && tv[1] == -32768 && pad[0] == 1500);
     mix(now); silent();
     assert(!phone_audio_pause(h, 1) && !phone_audio_write(h, pcm, 1));
     assert(!phone_audio_pause(h, 0) && phone_audio_write(h, pcm, 1) == 1);
@@ -125,13 +133,13 @@ int main(void) {
     receive_audio(fd, now);
     assert(!streams[0].active);
 
-    cfg.apps[0].shown = 0; cfg.volume = cfg.apps[0].volume = 50; cfg.pad_ms = 5;
+    cfg.apps[0].shown = 0; cfg.tv_volume = cfg.apps[0].volume = 50; cfg.pad_ms = 5;
     set_state(&cfg);
     enqueue(&p, app.sin_port, now); assert(!streams[0].active);
     p.flags = PHONE_AUDIO_PHONE_SHOWN | PHONE_AUDIO_TV | PHONE_AUDIO_PAD;
     p.seq++; enqueue(&p, app.sin_port, now);
     mix(now); silent(); mix(now); silent(); mix(now);
-    assert(tv[0] == 2500 && tv[1] == -5000 && !pad[0] && pad[240] == -1250);
+    assert(tv[0] == 2500 && tv[1] == -5000 && !pad[0] && pad[240] == -750);
     // After a full ring turn, the old impulse must not leak into a new prime.
     for (int i = 0; i < 97; i++) { mix(now); silent(); }
     p.seq++; enqueue(&p, app.sin_port, now);

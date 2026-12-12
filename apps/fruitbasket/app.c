@@ -874,26 +874,26 @@ static void render_readme(void) {
     phone_int(4, (g_rdpage > 0) | (g_rdpage + 1 < rd_pages()) << 1);
 }
 #define PG_AUDIO 6
-#define AUDIO_ROWS 4
+#define AUDIO_ROWS 2
 static struct audio_settings audio;
 static int audio_off;
 static char audio_rows[AUDIO_ROWS][24];
 
 static void render_audio(void) {
-    static const char *when[] = {"App on screen", "Phone out", "Also in background"};
     char line[128];
-    text_if_changed(0, audio.enabled ? "App audio   On" : "App audio   Off");
-    snprintf(line, sizeof line, "Playback   %s", when[audio.when]); text_if_changed(1, line);
-    snprintf(line, sizeof line, "Volume   %d%%", audio.volume); text_if_changed(2, line);
-    snprintf(line, sizeof line, "TV delay   %d ms", audio.tv_ms); text_if_changed(3, line);
-    snprintf(line, sizeof line, "Controller delay   %d ms", audio.pad_ms); text_if_changed(4, line);
+    text_if_changed(1, audio.when ? "While the phone is out" : "While it's open");
+    snprintf(line, sizeof line, "%d%%", audio.tv_volume); text_if_changed(2, line);
+    snprintf(line, sizeof line, "%d%%", audio.pad_volume); text_if_changed(0, line);
+    snprintf(line, sizeof line, "%d ms", audio.pad_ms); text_if_changed(4, line);
+    phone_int(6, audio.pad_ms);
     int apps[MAXINST], n = 0;
     for (int i = 0; i < g_ninst; i++)
         if (!g_inst[i].payload && strcmp(g_inst[i].slug, "phoned")) apps[n++] = i;
     int pages = n ? (n + AUDIO_ROWS - 1) / AUDIO_ROWS : 1;
     audio_off = (audio_off + pages) % pages;
-    snprintf(line, sizeof line, "Apps   <  %d / %d  >", audio_off + 1, pages);
-    text_if_changed(5, n ? line : "No apps installed");
+    snprintf(line, sizeof line, "%d / %d", audio_off + 1, pages);
+    text_if_changed(5, line);
+    int switches = audio.enabled | (pages > 1) << 3;
     int count = n - audio_off * AUDIO_ROWS;
     if (count > AUDIO_ROWS) count = AUDIO_ROWS;
     phone_int(4, count);
@@ -902,28 +902,30 @@ static void render_audio(void) {
         if (i < count) {
             const struct inst *a = &g_inst[apps[audio_off * AUDIO_ROWS + i]];
             copy(audio_rows[i], sizeof audio_rows[i], a->slug);
-            snprintf(line, sizeof line, "%s   %s", audio_find(&audio, a->slug) >= 0 ? "On" : "Off", a->name);
+            if (audio_find(&audio, a->slug) >= 0) switches |= 2 << i;
+            copy(line, sizeof line, a->name);
         }
         text_if_changed(6 + i, line);
     }
+    phone_int(5, switches);
 }
 static int audio_step(int v, int d, int max) {
-    v += 5 * d;
+    v += d;
     return v < 0 ? 0 : v > max ? max : v;
 }
 static void audio_event(int ev) {
     int d = PHONE_EV_IS_LEFT(ev) ? -1 : 1;
     switch (ev & 0x7f) {
     case EV_FB_AUDIO_ON: audio.enabled ^= 1; break;
-    case EV_FB_AUDIO_WHEN: audio.when = (audio.when + 3 + d) % 3; break;
-    case EV_FB_AUDIO_VOL: audio.volume = audio_step(audio.volume, d, 100); break;
-    case EV_FB_AUDIO_TV: audio.tv_ms = audio_step(audio.tv_ms, d, 500); break;
-    case EV_FB_AUDIO_PAD: audio.pad_ms = audio_step(audio.pad_ms, d, 500); break;
+    case EV_FB_AUDIO_WHEN: audio.when ^= 1; break;
+    case EV_FB_AUDIO_TV: audio.tv_volume = audio_step(audio.tv_volume, 5 * d, 100); break;
+    case EV_FB_AUDIO_PAD: audio.pad_volume = audio_step(audio.pad_volume, 5 * d, 100); break;
+    case EV_FB_AUDIO_DELAY: audio.pad_ms = audio_step(audio.pad_ms, 10 * d, 500); break;
     case EV_FB_AUDIO_PAGE: audio_off += d; render_audio(); return;
     default: {
-        static const int ids[] = {EV_FB_ALLOW0, EV_FB_ALLOW1, EV_FB_ALLOW2, EV_FB_ALLOW3};
+        static const int ids[] = {EV_FB_ALLOW0, EV_FB_ALLOW1};
         int i = 0;
-        while (i < AUDIO_ROWS && ev != ids[i]) i++;
+        while (i < AUDIO_ROWS && (ev & 0x7f) != ids[i]) i++;
         if (i == AUDIO_ROWS || !audio_rows[i][0]) return;
         int k = audio_find(&audio, audio_rows[i]);
         if (k >= 0) audio.allowed[k][0] = 0;
@@ -1055,7 +1057,7 @@ void app_event(int ev) {
         if (g_page == PG_AUDIO) audio = audio_load();
         if (g_page >= 1 && g_page <= 3) check_soon();
         if (g_page == PG_README || g_page == 4) readme_open();   // (the details page: fetched already, as you read it)
-        g_resend = 1; render(); g_resend = 0; phone_int(2, int2()); phone_int(1, list_page() ? 0 : (int32_t)(g_total / 1024) + 1); return;
+        g_resend = 1; render(); g_resend = 0; phone_int(2, int2()); phone_int(1, g_page == PG_AUDIO ? 500 : list_page() ? 0 : (int32_t)(g_total / 1024) + 1); return;
     }
     if (g_page == PG_AUDIO && ev < 0xe0) { audio_event(ev); return; }
     if ((ev & 0x7f) == EV_FB_PAGE) {   // Left / Right on a row: the previous / next ROWS

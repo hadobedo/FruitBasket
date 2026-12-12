@@ -23,10 +23,10 @@ static struct stream streams[PH_MAXAPPS];
 static struct audio_state state;
 
 static int eligible(const struct audio_app *a, unsigned flags) {
-    if (!state.volume || !a->volume) return 0;
+    if ((!state.tv_volume && !state.pad_volume) || !a->volume) return 0;
     if (state.phone && a->shown) return 1;
-    if (state.phone && state.when >= 1 && (flags & (PHONE_AUDIO_PHONE_SHOWN | PHONE_AUDIO_BACKGROUND))) return 1;
-    return state.when == 2 && (flags & PHONE_AUDIO_BACKGROUND) && a->background;
+    if (state.phone && state.when && (flags & (PHONE_AUDIO_PHONE_SHOWN | PHONE_AUDIO_BACKGROUND))) return 1;
+    return (flags & PHONE_AUDIO_BACKGROUND) && a->background;
 }
 static void flush(struct stream *s) {
     // Keep the sequence watermark even across pause, visibility changes and timeouts.
@@ -34,7 +34,8 @@ static void flush(struct stream *s) {
     s->queued = s->pos = s->active = 0;
 }
 static void set_state(const struct audio_state *next) {
-    if (next->when > 2 || next->volume > 100 || next->tv_ms > DELAY_MS || next->pad_ms > DELAY_MS) return;
+    if (next->when > 1 || next->tv_volume > 100 || next->pad_volume > 100 ||
+        next->tv_ms > DELAY_MS || next->pad_ms > DELAY_MS) return;
     for (int i = 0; i < PH_MAXAPPS; i++) if (next->apps[i].volume > 100) return;
     int moved = next->tv_ms != state.tv_ms || next->pad_ms != state.pad_ms;
     for (int i = 0; i < PH_MAXAPPS; i++) {
@@ -106,17 +107,18 @@ static int mix(uint32_t now) {
         struct stream *s = &streams[i];
         if (!s->active) continue;
         if (now - s->heard > 600) { flush(s); continue; }
-        int gain = state.volume * state.apps[i].volume;
+        int tv_gain = state.tv_volume * state.apps[i].volume;
+        int pad_gain = state.pad_volume * state.apps[i].volume;
         for (int k = 0; k < AUDIO_BLOCK; k++) {
             unsigned pos = s->pos;
             if (s->queued) s->queued--;
             if (s->flags & PHONE_AUDIO_TV) {
                 const int16_t *v = s->ring[(pos + RING - state.tv_ms * 48) % RING];
-                left[k] += v[0] * gain / 10000; right[k] += v[1] * gain / 10000;
+                left[k] += v[0] * tv_gain / 10000; right[k] += v[1] * tv_gain / 10000;
             }
             if (s->flags & PHONE_AUDIO_PAD) {
                 const int16_t *v = s->ring[(pos + RING - state.pad_ms * 48) % RING];
-                mono[k] += (v[0] + v[1]) * gain / 20000;
+                mono[k] += (v[0] + v[1]) * pad_gain / 20000;
             }
             // Past the longest delay. Clear before this slot returns to the jitter buffer.
             memset(s->ring[(pos + AHEAD) % RING], 0, 4);
