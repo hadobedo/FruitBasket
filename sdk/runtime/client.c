@@ -15,6 +15,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include "proto.h"
+#include "audio_proto.h"
 #include "phone.h"
 #include "pad_input.h"
 #include "fbcode.h"
@@ -120,7 +121,7 @@ void phone_text(int i, const char *s) {
     memcpy(b, s, n);
     if (!memcmp(b, g_tv[i], sizeof b)) return; memcpy(g_tv[i], b, sizeof b); g_tdirty[i] = 1;
 }
-static int g_reg, g_live, g_focused, g_shown, g_screen_ok; static uint32_t g_token;
+static int g_reg, g_live, g_focused, g_shown, g_screen_ok; static uint32_t g_token, g_app_id;
 
 static double g_acked, g_live_retry;
 static uint32_t g_picture_acks;
@@ -198,6 +199,43 @@ static void hdr(struct ph_hdr *h, int type, size_t len) {
     memset(h, 0, sizeof *h); h->type = type; h->ver = PH_VER; h->len = (uint16_t)len; h->token = g_token;
     strncpy(h->slug, APP_SLUG, sizeof h->slug - 1);
 }
+// ---- audio: reuse the registration socket, never wait for space or a reply ----
+static int audio_handle, audio_paused;
+static uint32_t audio_stream, audio_seq, audio_flags;
+
+int phone_audio_open(unsigned flags) {
+    if (!g_reg || !(g_caps & PH_CAP_AUDIO) || audio_handle || !audio_flags_valid(flags)) return -1;
+    audio_flags = flags; audio_paused = 0;
+    audio_stream = audio_stream % 0x7fffffff + 1;
+    return audio_handle = (int)audio_stream;
+}
+static int audio_send(const int16_t *pcm, unsigned frames) {
+    if (!g_reg || !(g_caps & PH_CAP_AUDIO)) return -1;
+    struct audio_packet p;
+    p.h = (struct audio_header){ AUDIO_VERSION, AUDIO_PCM, frames, audio_ms() };
+    p.app = g_app_id; p.token = g_token; p.stream = audio_stream; p.seq = ++audio_seq; p.flags = audio_flags;
+    if (frames) memcpy(p.pcm, pcm, frames * 4);
+    size_t n = offsetof(struct audio_packet, pcm) + frames * 4;
+    struct sockaddr_in to = g_host; to.sin_port = htons(AUDIO_PORT);
+    return sendto(g_sock, &p, n, MSG_DONTWAIT, (struct sockaddr *)&to, sizeof to) == (ssize_t)n ? 0 : -1;
+}
+int phone_audio_write(int h, const int16_t *pcm, unsigned frames) {
+    if (!h || h != audio_handle || (!pcm && frames)) return -1;
+    if (audio_paused || !frames) return 0;
+    if (frames > AUDIO_MAX) frames = AUDIO_MAX;
+    return audio_send(pcm, frames) ? 0 : (int)frames;
+}
+int phone_audio_pause(int h, int paused) {
+    if (!h || h != audio_handle) return -1;
+    audio_paused = !!paused;
+    return paused ? audio_send(NULL, 0) : 0;
+}
+int phone_audio_close(int h) {
+    if (!h || h != audio_handle) return -1;
+    audio_handle = 0;
+    return audio_send(NULL, 0);
+}
+
 static void tx(const void *m, size_t n) { sendto(g_sock, m, n, 0, (const struct sockaddr *)&g_host, sizeof g_host); }
 static uint32_t build_id(void) {   // FNV-1a of the default screen: the same for its variants
     static uint32_t h; if (h) return h; h = 2166136261u;
@@ -361,7 +399,7 @@ static void rx(void) {
                 if (!g_unmet && g_needs) { g_needs = 0; g_tdirty[0] = 1; L("the host has FruitBasket 0.2.0's limits"); screen_tick(phone_now()); continue; }   // (at once: re-registers with the app's screen)
             }
             if (!g_reg) { L("registered with the host: app id %x", m.a.app_id); phone_sync_frames(0); send_values(1); }
-            g_reg = 1; g_acked = phone_now();
+            g_app_id = m.a.app_id; g_reg = 1; g_acked = phone_now();
             if (m.a.live != g_live) L("%s", m.a.live ? "live: on the phone" : "not live (no phone yet)");
             g_live = m.a.live; g_focused = m.a.focused;
             g_picture_acks = m.a.pics;

@@ -16,12 +16,17 @@ CC      := $(PS5_PAYLOAD_SDK)/bin/prospero-clang
 CFLAGS  := -target x86_64-sie-ps5 -Wl,--build-id=sha1 -O2 -Wall -Wno-unused-function -I$(RT) -I$(B)
 LAYOUT_DEPS := $(wildcard layout/phonekit/*.py)
 
-all: $(B)/phoned.elf
+all: $(B)/phoned.elf $(B)/audiod.o
+
+# Check the mixer against the payload SDK. Link it once the console audio_out backend is ready.
+$(B)/audiod.o: audiod/audiod.c audiod/audio_out.h $(RT)/audio_proto.h $(RT)/phone.h $(RT)/proto.h
+	@mkdir -p $(B)
+	$(CC) -target x86_64-sie-ps5 -O2 -Wall -I$(RT) -c $< -o $@
 
 # its version: FB_VERSION (proto.h) - build/phoned.version, the repo's "phoned" package; a newer installed one takes over
 # from an older running one. A test build keeps the version: one of the same version takes over by its build stamp
 # (FB_STAMP, the newest input's time), so the version shown is never a timestamp
-FB_VER := $(shell sed -n 's/^\#define FB_VERSION *"\([^"]*\)".*/\1/p' $(RT)/proto.h)
+FB_VER := $(shell sed -n 's/^\#define FB_VERSION *"\([^"]*\)".*/\1/p' $(RT)/proto.h $(RT)/audio_proto.h)
 $(B)/phoned.elf: $(RT)/host.c $(RT)/owntex.c $(RT)/edit.c $(RT)/proto.h $(RT)/fbutil.h $(RT)/sha256.h $(RT)/copy_bounds.h $(RT)/foreground_pad.h $(B)/files.h $(B)/caves.h $(B)/store.h
 	$(eval PV := $(FB_VER))
 	$(CC) $(CFLAGS) -DPHONED_VERSION='"$(PV)"' -DFB_STAMP='"PHSTAMP:$(shell cat $^ | sha1sum | cut -c1-16):$(shell stat -c %Y $^ | sort -n | tail -1)"' -o $@ $(RT)/host.c -lkernel_sys

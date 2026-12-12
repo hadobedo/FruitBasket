@@ -43,6 +43,7 @@
 #include <ps5/kernel.h>
 #include "copy_bounds.h"
 #include "proto.h"
+#include "audio_proto.h"
 #include "files.h"           // framework edit programs (launcher, home, tile) + the needles the load cave finds files by
 #include "caves.h"
 #include "store.h"           // the FruitBasket app (STORE_ELF, STORE_JSON): phoned installs / repairs it
@@ -1083,10 +1084,12 @@ static int live_page_visible(const struct app *a) {
     return a->live_picture && a->shown && !a->stale && g_inapp && live() &&
            g_active >= 0 && a == &A[g_active] && g_vpage == a->live_page;
 }
+static double audio_until;
 static void reply(struct app *a, const struct sockaddr_in *to, int type, const char *slug, uint32_t token) {
     struct ph_ack m; memset(&m, 0, sizeof m);
     m.h.type = type; m.h.ver = PH_VER; m.h.len = sizeof m; m.h.token = token; strncpy(m.h.slug, slug, sizeof m.h.slug - 1);
     m.caps = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE | PH_CAP_COMMIT | PH_CAP_COMMIT_64K; m.game = g_pid > 0 ? g_pid : 0;
+    if (audio_until > phone_now()) m.caps |= PH_CAP_AUDIO;
     if (a) { m.app_id = a->id; m.have_screen = a->ready; for (int i = 0; i < a->npics; i++) if (a->pic[i].done) m.pics |= 1u << i; m.live = live() && gobj_of(a->id) != NULL; m.focused = g_focus == 1 && g_active == (int)(a - A); m.shown = (uint8_t)a->shown; }
     if (a && a->legacy_page) {   // #9 builds read bits 2/4/8 as page/visible/pad, not shown/live/commit
         m.caps = PH_CAP_EXT | (a->live_picture ? 2 : 0) | (live_page_visible(a) ? 4 : 0) | (a->live_pad ? 8 : 0);
@@ -1948,6 +1951,11 @@ static void net_poll(double t) {
     for (int guard = 0; guard < 64; guard++) {
         fl = sizeof from; ssize_t n = recvfrom(g_sock, &m, sizeof m, MSG_DONTWAIT, (struct sockaddr *)&from, &fl);
         if (n < (ssize_t)sizeof(struct ph_hdr) || m.h.ver != PH_VER) return;
+        if (m.h.type == AUDIO_READY && n == sizeof m.h && m.h.token == AUDIO_VERSION &&
+            from.sin_port == htons(AUDIO_PORT) && from.sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
+            audio_until = t + 0.75;
+            continue;
+        }
         m.h.slug[sizeof m.h.slug - 1] = 0;
         if (m.h.type == PH_CODE || m.h.type == PH_DATA || m.h.type == PH_CODEW || m.h.type == PH_RODATAW) { if (n >= (ssize_t)sizeof(struct ph_code) || m.h.type == PH_CODEW || m.h.type == PH_RODATAW) cp_request(&m.c, n, &from); continue; }   // (any payload: no registration)
         struct app *a = app_find(m.h.slug);
@@ -2561,6 +2569,25 @@ static void store_ensure(void) {
     if (!r) fb_put(FB_APPS "/fruitbasket/pending", "", 0);   // a running older copy is replaced as its own update is (pending_live / pending_apply)
 }
 
+// Until phone dismissal is verified, only count a visible app as proof the phone is up.
+static void audio_tick(double t) {
+    static struct audio_state last;
+    static double sent;
+    if (t >= audio_until) return;
+    struct audio_state s = { .volume = 70 };
+    for (int k = 0; k < PH_MAXAPPS; k++) {
+        struct app *a = &A[k];
+        if (!a->used || !a->ready) continue;
+        s.apps[k] = (struct audio_app){ a->id, a->token, a->addr.sin_port, a->shown, 0, 100 };
+        if (a->shown) s.phone = 1;
+    }
+    if (t - sent < 0.1 && !memcmp(&s, &last, sizeof s)) return;
+    last = s; sent = t;
+    s.h = (struct audio_header){ AUDIO_VERSION, AUDIO_STATE, 0, audio_ms() };
+    struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = htons(AUDIO_PORT), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    sendto(g_sock, &s, sizeof s, MSG_DONTWAIT, (struct sockaddr *)&to, sizeof to);
+}
+
 // FruitBasket updated from inside itself: it keeps running the old build while it's open. When the game closes or
 // restarts, the old copy stops and apps_launch starts the new one. While the game runs, the new one is sent 3 s after
 // you left FruitBasket (pending_live): it takes the owner token and the old run exits, so it re-registers in one step as
@@ -2626,7 +2653,7 @@ int main(void) {
         PROF_BEGIN(); g_passprev = g_passt; g_passt = g_pt;
         double t = phone_now();
         if (g_active >= 0 && A[g_active].flip) commit_flip(&A[g_active], t);
-        net_poll(t); apps_timeout(t); apps_write(); PROF(0);
+        net_poll(t); apps_timeout(t); audio_tick(t); apps_write(); PROF(0);
         if (t - t0 > 3 && t - tlaunch > 2) { tlaunch = t; apps_launch(t); }   // (3 s: running apps register first)
         host_tick(t); pending_live(t); PROF(1);
         if (g_store_at && t >= g_store_at) { g_store_at = 0; store_ensure(); }

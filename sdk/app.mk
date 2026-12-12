@@ -26,7 +26,7 @@ LAYOUT_DEPS := $(wildcard $(SDK_DIR)/layout/phonekit/*.py)
 
 all: $(B)/$(APP).elf
 
-$(B)/$(APP).elf: app.c $(APP_SRCS) $(RT)/client.c $(RT)/phone.h $(RT)/proto.h $(RT)/pad_input.h $(B)/screen.h $(B)/app_gen.h $(B)/pictures.h
+$(B)/$(APP).elf: app.c $(APP_SRCS) $(RT)/client.c $(RT)/phone.h $(RT)/proto.h $(RT)/audio_proto.h $(RT)/pad_input.h $(B)/screen.h $(B)/app_gen.h $(B)/pictures.h
 	$(CC) $(CFLAGS) -o $@ $(RT)/client.c app.c $(APP_SRCS) $(APP_LIBS) -lSceSystemService -lSceUserService
 
 $(B)/screen.h $(B)/app_gen.h $(B)/pictures.h $(B)/app.json &: layout.py $(LAYOUT_DEPS) $(RT)/proto.h

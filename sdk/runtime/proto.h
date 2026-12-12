@@ -37,6 +37,7 @@
 #define PH_EV_HIDDEN 0xF5      // it went away: the app left (home screen, another app), the game's phone gone
 #define PH_MAXPAGES 8          // screens per app (pages: tabs, About); the screen file is their concatenation
 #define PH_VPAGES   16         // pages of a single-screen app (panels of one screen; PH_CAP_EXT hosts, else 8)
+#define PH_CAP_AUDIO        0x100 // audiod ready
 #define PH_CAP_PAD          128 // held buttons on this app's live page
 #define PH_CAP_LIVE_VISIBLE 64  // the opted-in page is in front now
 #define PH_CAP_LIVE_PAGE    32  // the host accepted the app's live page

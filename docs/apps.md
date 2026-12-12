@@ -258,6 +258,21 @@ for the screen, like animations, there), `PHONE_EV_GAME` when the game process c
 
 The rest is plain C on the PS5 payload SDK: sockets, files and threads all work.
 
+### App audio (in progress)
+
+The mixer runs in host tests. Console output isn't connected yet. Older hosts and hosts without a ready
+audio service return `-1` from `phone_audio_open(flags)`. Try after registration in `app_tick`.
+
+- Pick `PHONE_AUDIO_TV`, `PHONE_AUDIO_PAD` or both with `|`. Add one policy with `|`.
+  `PHONE_AUDIO_APP_SHOWN` (default) plays while your app is on screen. `PHONE_AUDIO_PHONE_SHOWN`
+  currently counts any visible FruitBasket app. `PHONE_AUDIO_BACKGROUND` needs user permission,
+  currently off, so it falls back to your own screen.
+- Keep the positive handle (one per app). `phone_audio_write(h, pcm, frames)` takes interleaved left/right
+  signed 16-bit samples at 48 kHz. It returns frames sent (at most 512), 0 if paused or unavailable,
+  or -1 for bad input. Pace continuous audio yourself. Drop missed sound instead of retrying it.
+- `phone_audio_pause(h, 1)` discards queued sound. Resume with `phone_audio_pause(h, 0)`.
+  `phone_audio_close(h)` releases the handle. Both return 0 on success or -1 on error.
+
 ## Debugging
 
 - Preview a screen on your PC: `python3 sdk/tools/render.py apps/<app>` (add `--debug` to outline every element;

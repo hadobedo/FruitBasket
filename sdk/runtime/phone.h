@@ -38,6 +38,16 @@ void phone_page(int n);                    // single-screen apps: show page n (i
                                            // number order, as PHONE_EV_PAGE counts) while the app is on screen; the
                                            // app gets PHONE_EV_PAGE(n) as for any page change. FruitBasket 0.2 (older: ignored)
 uint32_t phone_host_caps(void);            // the host's PH_CAP_* (proto.h): PH_CAP_EXT = FruitBasket 0.2's limits; 0 = older
+// One stream per app. Combine outputs with one visibility policy. See docs/apps.md.
+#define PHONE_AUDIO_TV          0x01
+#define PHONE_AUDIO_PAD         0x02
+#define PHONE_AUDIO_APP_SHOWN   0x00
+#define PHONE_AUDIO_PHONE_SHOWN 0x04
+#define PHONE_AUDIO_BACKGROUND  0x08
+int phone_audio_open(unsigned flags);  // positive handle, -1 if unavailable or invalid
+int phone_audio_write(int h, const int16_t *pcm, unsigned frames); // 48 kHz stereo, up to 512 frames accepted
+int phone_audio_pause(int h, int paused); // 0 on success, -1 on error
+int phone_audio_close(int h);
 int phone_open_url(const char *url);      // the PS5's web browser on url (the game keeps running behind it); 0: ok
 int phone_picture(int i, const void *bc7, uint32_t size);   // replace picture i (a layout.py slot: PIC_<NAME>) with these
                                            // pixels (BC7, its exact size). -1: bad size

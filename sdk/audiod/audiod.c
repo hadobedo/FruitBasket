@@ -1,0 +1,140 @@
+// One loopback listener, one stream per phoned slot. Only audio_out knows the playback device.
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <string.h>
+#include <unistd.h>
+#include "phone.h"
+#include "audio_proto.h"
+#include "audio_out.h"
+
+#define PRIME 512
+#define AHEAD 1536
+#define DELAY_MS 500
+#define RING (DELAY_MS * 48 + AHEAD)
+struct stream {
+    uint32_t id, seq, flags, heard;
+    unsigned pos, queued, active;
+    int16_t ring[RING][2];  // future PCM plus the last 500 ms for independent output taps
+};
+static struct stream streams[PH_MAXAPPS];
+static struct audio_state state;
+
+static int eligible(const struct audio_app *a, unsigned flags) {
+    return (a->shown && state.phone) || ((flags & PHONE_AUDIO_PHONE_SHOWN) && state.phone) ||
+           ((flags & PHONE_AUDIO_BACKGROUND) && a->background);
+}
+static void flush(struct stream *s) {
+    // Keep the sequence watermark even across pause, visibility changes and timeouts.
+    memset(s->ring, 0, sizeof s->ring);
+    s->queued = s->pos = s->active = 0;
+}
+static void set_state(const struct audio_state *next) {
+    if (next->volume > 100 || next->tv_ms > DELAY_MS || next->pad_ms > DELAY_MS) return;
+    for (int i = 0; i < PH_MAXAPPS; i++) if (next->apps[i].volume > 100) return;
+    int moved = next->tv_ms != state.tv_ms || next->pad_ms != state.pad_ms;
+    for (int i = 0; i < PH_MAXAPPS; i++) {
+        const struct audio_app *a = &state.apps[i], *b = &next->apps[i];
+        if (a->id != b->id || a->token != b->token || a->port != b->port)
+            memset(&streams[i], 0, sizeof streams[i]);
+    }
+    state = *next;
+    for (int i = 0; i < PH_MAXAPPS; i++) {
+        struct stream *s = &streams[i];
+        if (s->active && (moved || !eligible(&state.apps[i], s->flags))) flush(s);
+    }
+}
+static void enqueue(const struct audio_packet *p, uint16_t port, uint32_t now) {
+    unsigned n = p->h.frames;
+    if (!port || !p->stream || !audio_flags_valid(p->flags)) return;
+    for (int i = 0; i < PH_MAXAPPS; i++) {
+        const struct audio_app *a = &state.apps[i];
+        if (a->port != port || p->app != a->id || p->token != a->token) continue;
+        struct stream *s = &streams[i];
+        if (s->id && (int32_t)(p->seq - s->seq) <= 0) return;
+        if (s->id != p->stream || !n || s->queued + n > AHEAD) flush(s);
+        s->id = p->stream; s->seq = p->seq; s->flags = p->flags;
+        if (!n || !eligible(a, p->flags)) return;
+        if (!s->queued) s->queued = PRIME;
+        for (unsigned k = 0; k < n; k++)
+            memcpy(s->ring[(s->pos + s->queued++) % RING], &p->pcm[k * 2], 4);
+        s->active = 1; s->heard = now;
+        return;
+    }
+}
+static void receive_audio(int fd, uint32_t now) {
+    union { struct audio_header h; struct audio_packet p; struct audio_state state;
+            uint8_t bytes[sizeof(struct audio_packet) + 1]; } m; // catch oversize datagrams
+    for (int guard = 0; guard < 64; guard++) {
+        struct sockaddr_in from; socklen_t len = sizeof from;
+        ssize_t n = recvfrom(fd, &m, sizeof m, MSG_DONTWAIT, (struct sockaddr *)&from, &len);
+        if (n < 0) return;
+        if (n < (ssize_t)sizeof m.h || m.h.version != AUDIO_VERSION ||
+            from.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) continue;
+        int32_t age = now - m.h.ms;
+        if (age < -1) continue;
+        if (m.h.type == AUDIO_STATE && from.sin_port == htons(PH_PORT) && n == sizeof m.state &&
+            age <= 250 && (!state.h.version || (int32_t)(m.h.ms - state.h.ms) >= 0))
+            set_state(&m.state);
+        else if (m.h.type == AUDIO_PCM && m.h.frames <= AUDIO_MAX && age <= 32 &&
+                 n == (ssize_t)(offsetof(struct audio_packet, pcm) + m.h.frames * 4))
+            enqueue(&m.p, from.sin_port, now);
+    }
+}
+static int16_t clip(int sample) {
+    return sample > 32767 ? 32767 : sample < -32768 ? -32768 : sample;
+}
+static int mix(uint32_t now) {
+    int left[AUDIO_BLOCK] = {0}, right[AUDIO_BLOCK] = {0}, mono[AUDIO_BLOCK] = {0};
+    int16_t tv[2 * AUDIO_BLOCK], pad[AUDIO_BLOCK];
+    if (state.h.version && (int32_t)(now - state.h.ms) > 350) set_state(&(struct audio_state){0});
+    for (int i = 0; i < PH_MAXAPPS; i++) {
+        struct stream *s = &streams[i];
+        if (!s->active) continue;
+        if (now - s->heard > 600) { flush(s); continue; }
+        int gain = state.volume * state.apps[i].volume;
+        for (int k = 0; k < AUDIO_BLOCK; k++) {
+            unsigned pos = s->pos;
+            if (s->queued) s->queued--;
+            if (s->flags & PHONE_AUDIO_TV) {
+                const int16_t *v = s->ring[(pos + RING - state.tv_ms * 48) % RING];
+                left[k] += v[0] * gain / 10000; right[k] += v[1] * gain / 10000;
+            }
+            if (s->flags & PHONE_AUDIO_PAD) {
+                const int16_t *v = s->ring[(pos + RING - state.pad_ms * 48) % RING];
+                mono[k] += (v[0] + v[1]) * gain / 20000;
+            }
+            // Past the longest delay. Clear before this slot returns to the jitter buffer.
+            memset(s->ring[(pos + AHEAD) % RING], 0, 4);
+            s->pos = (pos + 1) % RING;
+        }
+    }
+    for (int k = 0; k < AUDIO_BLOCK; k++) {
+        tv[2*k] = clip(left[k]); tv[2*k+1] = clip(right[k]); pad[k] = clip(mono[k]);
+    }
+    return audio_out_write(tv, pad);
+}
+
+int main(void) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons(AUDIO_PORT),
+                                .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    if (fd < 0 || bind(fd, (struct sockaddr *)&addr, sizeof addr) || audio_out_open()) return 1;
+    addr.sin_port = htons(PH_PORT);
+    struct ph_hdr ready = { .type = AUDIO_READY, .ver = PH_VER, .len = sizeof ready, .token = AUDIO_VERSION };
+    uint32_t last = audio_ms() - 250;
+    uint32_t previous = last + 250;
+    for (;;) {
+        uint32_t now = audio_ms();
+        if (now - previous > 32)   // backend stalled: no catch-up playback
+            for (int i = 0; i < PH_MAXAPPS; i++) if (streams[i].active) flush(&streams[i]);
+        previous = now;
+        if (now - last >= 250) {
+            sendto(fd, &ready, sizeof ready, MSG_DONTWAIT, (struct sockaddr *)&addr, sizeof addr);
+            last = now;
+        }
+        receive_audio(fd, now);
+        if (mix(now)) break;
+    }
+    close(fd);
+    return 1;
+}

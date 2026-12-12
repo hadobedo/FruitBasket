@@ -67,7 +67,7 @@ static const struct {
 #endif
 static int g_needs, g_reg, g_live, g_focused, g_shown, g_screen_ok, g_capsknown, g_gameknown, g_game, g_sock, g_evs;
 static unsigned g_unmet, g_tdirty[1];
-static uint32_t g_token = 123, g_caps, g_picture_acks;
+static uint32_t g_token = 123, g_app_id, g_caps, g_picture_acks;
 static double now = 3, g_acked, g_live_retry;
 static struct fb_pad_input g_pad;
 static struct ph_reg registration;
@@ -127,9 +127,10 @@ static void deliver(const void *packet, size_t n) {
     rx();
 }
 static void ack(uint32_t caps, uint32_t pics) {
-    struct ph_ack ack = {.caps = caps, .pics = pics, .live = 1, .have_screen = 1, .shown = !!(caps & PH_CAP_LIVE_VISIBLE)};
+    struct ph_ack ack = {.app_id = 42, .caps = caps, .pics = pics, .live = 1, .have_screen = 1, .shown = !!(caps & PH_CAP_LIVE_VISIBLE)};
     hdr(&ack.h, PH_ACK, sizeof ack);
     deliver(&ack, sizeof ack);
+    assert(g_app_id == 42);
 }
 static void pad(uint32_t sequence, uint16_t held, int active) {
     struct ph_pad p = {.sequence = sequence, .held = held, .active = active};
