@@ -2569,6 +2569,28 @@ static void store_ensure(void) {
     if (!r) fb_put(FB_APPS "/fruitbasket/pending", "", 0);   // a running older copy is replaced as its own update is (pending_live / pending_apply)
 }
 
+// App audio's mixer (sdk/audiod), built into phoned like the FruitBasket app: installed as the payload "audiod" (started
+// once a boot while no game runs, see its app.json). A changed build is swapped live by the payload update code ("stop":
+// "clean"); the speaker service it started stays in SceShellUI and the new copy reconnects to it. A newer one (the
+// store's) is left alone.
+static void audiod_ensure(void) {
+    char ver[16], have[16] = "", sha[65] = "", bsha[65];
+    fb_json_str((const char *)AUDIOD_JSON, "version", ver, sizeof ver);
+    mkdir(FB_APPS "/audiod", 0777);
+    size_t n = 0; char *elf = fb_slurp(FB_APPS "/audiod/app.elf", 16 << 20, &n), *j = fb_slurp(FB_APPS "/audiod/app.json", 8192, NULL);
+    fb_json_str(j, "version", have, sizeof have);
+    sha_hex(AUDIOD_ELF, AUDIOD_ELF_SIZE, bsha);
+    int got = elf && n >= 4 && !memcmp(elf, "\x7f" "ELF", 4);
+    if (got) sha_hex(elf, n, sha);
+    free(elf); free(j);
+    if (got && have[0] && (fb_vercmp(have, ver) > 0 || !strcmp(sha, bsha))) return;
+    char js[AUDIOD_JSON_SIZE + 128]; size_t jn = AUDIOD_JSON_SIZE; while (jn && AUDIOD_JSON[jn - 1] != '}') jn--;
+    if (jn) { jn--; while (jn && (AUDIOD_JSON[jn - 1] == '\n' || AUDIOD_JSON[jn - 1] == ' ')) jn--; }
+    int jl = snprintf(js, sizeof js, "%.*s,\n \"sha256\": \"%s\"\n}\n", (int)jn, (const char *)AUDIOD_JSON, bsha);
+    int r = fb_put(FB_APPS "/audiod/app.elf", AUDIOD_ELF, AUDIOD_ELF_SIZE) || fb_put(FB_APPS "/audiod/app.json", js, (size_t)jl);
+    L("app audio %s -> %s: %s", have[0] ? have : "missing", ver, r ? "install failed" : "installed");
+}
+
 // Until phone dismissal is verified, only count a visible app as proof the phone is up.
 static void audio_tick(double t) {
     static struct audio_state last;
@@ -2631,7 +2653,7 @@ int main(void) {
     g_icons = access(ICON_OFF, F_OK) && errno == ENOENT;
     L("home icons: %s", g_icons ? "enabled" : "disabled, using the old icons");
     ids_load();
-    { struct stat hs; if (!stat(HOSTPKG "/app.elf", &hs) && time(NULL) - hs.st_mtime < 30) { g_store_at = phone_now() + STORE_WAIT; L("just installed: checking the FruitBasket app in %.0f s", STORE_WAIT); } else store_ensure(); }
+    { struct stat hs; if (!stat(HOSTPKG "/app.elf", &hs) && time(NULL) - hs.st_mtime < 30) { g_store_at = phone_now() + STORE_WAIT; L("just installed: checking the FruitBasket app in %.0f s", STORE_WAIT); } else store_ensure(); audiod_ensure(); }
     guard_load();
     char tok[48]; snprintf(tok, sizeof tok, "phoned %d-%.6f", (int)getpid(), phone_now());
     snprintf(ot_owner, sizeof ot_owner, "%s", tok);

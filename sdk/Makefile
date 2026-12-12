@@ -42,9 +42,9 @@ $(B)/files.h: $(LAYOUT_DEPS)
 
 # the FruitBasket app, built into phoned (phoned installs / repairs it)
 STORE := ../apps/fruitbasket
-$(B)/store.h: store-app
+$(B)/store.h: store-app $(B)/audiod.elf audiod/app.json
 	@mkdir -p $(B)
-	python3 tools/embed.py $@.new STORE_ELF=$(STORE)/build/fruitbasket.elf STORE_JSON=$(STORE)/build/app.json
+	python3 tools/embed.py $@.new STORE_ELF=$(STORE)/build/fruitbasket.elf STORE_JSON=$(STORE)/build/app.json AUDIOD_ELF=$(B)/audiod.elf AUDIOD_JSON=audiod/app.json
 	@cmp -s $@.new $@ && rm $@.new || mv $@.new $@
 store-app:
 	$(MAKE) -C $(STORE)

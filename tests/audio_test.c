@@ -28,6 +28,7 @@ static struct app {
 
 static int16_t tv[2 * AUDIO_BLOCK], pad[AUDIO_BLOCK];
 int audio_out_open(void) { assert(0 && "duplicate reached speaker"); return -1; }
+void audio_out_close(void) {}
 int audio_out_write(const int16_t stereo[2 * AUDIO_BLOCK], const int16_t mono[AUDIO_BLOCK]) {
     memcpy(tv, stereo, sizeof tv); memcpy(pad, mono, sizeof pad);
     return 0;

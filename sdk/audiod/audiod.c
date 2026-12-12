@@ -121,6 +121,13 @@ static int mix(uint32_t now) {
 #ifndef AUDIO_DIR
 #define AUDIO_DIR "/data/fruitbasket/audiod"
 #endif
+#define AUDIO_STOP "/data/fruitbasket/apps/audiod/stop"   // phoned's "stop": "clean" (a new build replacing this one)
+static int stop_asked(void) {
+#ifdef __FreeBSD__
+    if (!access(AUDIO_STOP, F_OK)) { unlink(AUDIO_STOP); return 1; }
+#endif
+    return 0;
+}
 static void note(const char *message) {
     FILE *f = fopen(AUDIO_DIR "/audiod.log", "a");
     if (f) { fprintf(f, "[%u ms] %s\n", audio_ms(), message); fclose(f); }
@@ -144,6 +151,7 @@ int main(void) {
     // Resident: a lost speaker service (ShellUI restarted, replaced) is reconnected; apps' sound is dropped meanwhile
     for (int said = 0;; ) {
         if (audio_out_open()) {
+            if (stop_asked()) { note("Stopping (a new build)"); close(fd); return 0; }
             if (!said++) note("Speaker service unavailable, retrying");
             for (uint32_t t = audio_ms(); audio_ms() - t < 2000; ) { receive_audio(fd, audio_ms()); usleep(20000); }
             continue;
@@ -158,6 +166,7 @@ int main(void) {
                 for (int i = 0; i < PH_MAXAPPS; i++) if (streams[i].active) flush(&streams[i]);
             previous = now;
             if (now - last >= 250) {
+                if (stop_asked()) { note("Stopping (a new build)"); audio_out_close(); close(fd); return 0; }
                 sendto(fd, &ready, sizeof ready, MSG_DONTWAIT, (struct sockaddr *)&addr, sizeof addr);
                 last = now;
             }

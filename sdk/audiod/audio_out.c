@@ -74,6 +74,11 @@ fail:
     return -1;
 }
 
+void audio_out_close(void) {
+    if (speaker < 0) return;
+    command(SPK_ROUTE, 0); close(speaker); speaker = -1;
+}
+
 int audio_out_write(const int16_t tv[2 * AUDIO_BLOCK], const int16_t pad[AUDIO_BLOCK]) {
     if (version == 8) {
         int16_t buses[3 * AUDIO_BLOCK];
