@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.7
+
+- **Apps in the store now have a README page!** Open it from an app's page to read its whole README
+- App pages show a longer description and the app's release notes as What's New, with "more" to open long ones
+- Fixed FruitBasket updates sometimes waiting until you opened another app
+- For developers: the store page's text now comes from your README and release notes, no extra work. See [docs/store.md](docs/store.md)
+
 ## 0.2.6
 
 - FruitBasket should now work alongside LeonidaLoader ([#10](https://github.com/hadobedo/FruitBasket/pull/10), thanks Bentley734)

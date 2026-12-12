@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define FB_VERSION  "0.2.6"
+#define FB_VERSION  "0.2.7"
 #ifndef FB_ROOT
 #define FB_ROOT     "/data/fruitbasket"
 #endif

@@ -50,7 +50,7 @@ make release                          # FruitBasket.elf
 ```
 
 Start with [docs/apps.md](docs/apps.md) and `apps/hello`. Also: [pages and tabs](docs/pages.md),
-[payload menus](docs/menus.md), [internals](docs/internals.md).
+[payload menus](docs/menus.md), [the store](docs/store.md), [internals](docs/internals.md).
 
 ## Publish your app
 
@@ -58,10 +58,11 @@ Run `make release` in your app's folder and attach `build/install-<APP>.elf` to 
 installs offline, and the store reads your app from it too. Then PR a line into [`mirrors.json` in FruitBasket-repo](https://github.com/hadobedo/FruitBasket-repo/blob/main/mirrors.json):
 
 ```json
-{"slug": "myapp", "github": "you/myapp", "install": "install-myapp.elf", "author": "Your Name"}
+{"slug": "myapp", "github": "you/myapp", "install": "install-myapp.elf"}
 ```
 
-Payloads without a phone app can ship an installer too, with [`sdk/payload.mk`](docs/apps.md#payloads-in-a-repo).
+That's it: the store page's description comes from your README, What's New from your release notes, and there's a
+README page too. Details, and payloads without a phone app, in [docs/store.md](docs/store.md).
 
 ## Credits
 

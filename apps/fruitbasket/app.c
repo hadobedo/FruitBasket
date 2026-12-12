@@ -46,7 +46,7 @@
 #define BODY_W   784                    // W - 2 * pt(15)
 #define BODY_LINES 10                   // BODY_LINES
 
-struct pkg { char slug[24], name[48], version[16], date[16], desc[96], changes[128], author[32], file[160], sha[65], icon[160], iconsha[65], kind[12], depends[96], start[8], stop[8], restart[12], running[128], update[12]; uint32_t size; int src; };   // kind: "payload" or an app
+struct pkg { char slug[24], name[48], version[16], date[16], desc[96], depict[1024], changes[512], readme[160], author[32], file[160], sha[65], icon[160], iconsha[65], kind[12], depends[96], start[8], stop[8], restart[12], running[128], update[12]; uint32_t size; int src; };   // kind: "payload" or an app
 static void icon_cached(const struct pkg *p, char *o, size_t n) {   // where a package's icon is cached
     if (p->iconsha[0]) snprintf(o, n, ICONS "/%.64s.bc7", p->iconsha); else snprintf(o, n, ICONS "/%s_%s.bc7", p->slug, p->version); }
 struct src { char url[200], shown[200], name[48]; int err; };   // url: what is fetched; shown: as written
@@ -106,16 +106,25 @@ static int field(const char *line, const char *key, char *out, size_t n) {
     line += k + 1; while (*line == ' ') line++;
     size_t m = strcspn(line, "\r\n"); if (m >= n) m = n - 1; memcpy(out, line, m); out[m] = 0; return 1;
 }
+static void more(char *out, size_t n, const char *line) {   // a continuation line: "\n" and its text (" ." an empty line)
+    line += strspn(line, " \t"); size_t m = strcspn(line, "\r\n"); if (m == 1 && *line == '.') m = 0;
+    size_t o = strlen(out); if (o + 1 + m >= n) return;   // (past the field's room: dropped)
+    out[o++] = '\n'; memcpy(out + o, line, m); out[o + m] = 0;
+}
 static int parse_packages(char *text, int src, struct pkg *out, int max) {
-    int n = 0; struct pkg p; memset(&p, 0, sizeof p); char num[24];
+    int n = 0; struct pkg p; memset(&p, 0, sizeof p); char num[24], *last = NULL; size_t lastn = 0;
     for (char *line = text; line && n < max; ) {
         char *nl = strchr(line, '\n'); if (nl) *nl = 0;
         if (!line[strspn(line, " \t\r")]) {     // end of a stanza
             if (p.slug[0] && p.version[0] && p.file[0]) { if (!p.name[0]) copy(p.name, sizeof p.name, p.slug); p.src = src; out[n++] = p; }
-            memset(&p, 0, sizeof p);
-        } else if (field(line, "Package", p.slug, sizeof p.slug) || field(line, "Name", p.name, sizeof p.name) ||
+            memset(&p, 0, sizeof p); last = NULL;
+        } else if (*line == ' ' || *line == '\t') { if (last) more(last, lastn, line); }   // the field before goes on (Depiction, Changes)
+        else if ((last = NULL), field(line, "Depiction", p.depict, sizeof p.depict)) { last = p.depict; lastn = sizeof p.depict; }
+        else if (field(line, "Changes", p.changes, sizeof p.changes)) { last = p.changes; lastn = sizeof p.changes; }
+        else if (field(line, "Readme", p.readme, sizeof p.readme)) ;
+        else if (field(line, "Package", p.slug, sizeof p.slug) || field(line, "Name", p.name, sizeof p.name) ||
                    field(line, "Version", p.version, sizeof p.version) || field(line, "Date", p.date, sizeof p.date) ||
-                   field(line, "Description", p.desc, sizeof p.desc) || field(line, "Changes", p.changes, sizeof p.changes) || field(line, "Author", p.author, sizeof p.author) ||
+                   field(line, "Description", p.desc, sizeof p.desc) || field(line, "Author", p.author, sizeof p.author) ||
                    field(line, "Filename", p.file, sizeof p.file) || field(line, "SHA256", p.sha, sizeof p.sha) ||
                    field(line, "Icon", p.icon, sizeof p.icon) || field(line, "IconSHA256", p.iconsha, sizeof p.iconsha) || field(line, "Kind", p.kind, sizeof p.kind) ||
                    field(line, "Depends", p.depends, sizeof p.depends) || field(line, "Start", p.start, sizeof p.start) || field(line, "Stop", p.stop, sizeof p.stop) || field(line, "Restart", p.restart, sizeof p.restart) ||
@@ -509,7 +518,7 @@ static void kb(char *d, size_t n, uint32_t b) {   // "145 KB", "1.2 MB"
 }
 static int g_resend;   // a page came up: send everything again
 static void text_if_changed(int i, const char *t) {   // (the texts go to the game over UDP: only when they change)
-    static char last[6][512]; if (!g_resend && !strcmp(last[i], t)) return; copy(last[i], sizeof last[i], t); phone_text(i, t);
+    static char last[10][512]; if (!g_resend && !strcmp(last[i], t)) return; copy(last[i], sizeof last[i], t); phone_text(i, t);
 }
 static int g_nopics;   // (diagnostic: <app dir>/nopics - row icons not sent)
 static void picture_if_changed(int slot, int i, const char *path) { if (g_nopics) return;   // an app's icon, else the built-in tile
@@ -572,7 +581,7 @@ static void render_list(void) {
             g_rowpkg[i] = k; const char *slug = p ? p->slug : in->slug, *deps = in ? deps_of(in) : deps_for(p->slug, p->depends);
             int newer = in && p && vercmp(p->version, in->version) > 0, up = in && (newer || dep_outdated(deps)), pct = job_pct(slug);
             copy(l1, sizeof l1, in ? in->name : p->name);
-            copy(l2, sizeof l2, p ? (p->desc[0] ? p->desc : p->changes) : "Not in your sources");
+            copy(l2, sizeof l2, p ? (p->desc[0] ? p->desc : p->changes) : "Not in your sources"); l2[strcspn(l2, "\n")] = 0;   // (one line)
             // versions as \x01 ... \x02 (white on the gray line, as code: code() after fit); its payload's too
             const char *by = p && p->author[0] ? p->author : in ? in->author : "";   // who made it, before the version
             int o0 = by[0] ? snprintf(l3, sizeof l3, "%s \xc2\xb7 ", by) : 0; if (o0 < 0 || o0 >= (int)sizeof l3) o0 = 0;
@@ -624,7 +633,7 @@ static void render_list(void) {
     for (i = 0; i < ROWS; i++) picture_if_changed(slot[i], i, icon[i]);
 }
 
-// ---- pages 4-5: the app a row of Apps / Installed opened (its focus told us which: g_sel) ----
+// ---- page 4: the app a row of Apps / Installed opened (its focus told us which: g_sel) ----
 static char g_sel[24]; static int g_confirm, g_focusrow;
 static const struct pkg *sel_pkg(void) { const struct pkg *p = best(g_sel); return p ? p : newest_any(g_sel); }
 static int detail_bits(void) {   // INT(2) bits 2-3 the main button, 4 removable, 6 confirm the uninstall
@@ -633,7 +642,7 @@ static int detail_bits(void) {   // INT(2) bits 2-3 the main button, 4 removable
     int rem = in && strcmp(g_sel, APP_SLUG) && strcmp(g_sel, "phoned") && !g_rm[0];
     return main << 2 | rem << 4 | (rem && g_confirm) << 6;
 }
-__attribute__((unused)) static int body_lines(const char *b) {   // the lines b takes wrapped at BODY_W (words, as the game wraps; codes left out)
+static int body_lines(const char *b) {   // the lines b takes wrapped at BODY_W (words, as the game wraps; codes left out)
     int lines = 1; double x = 0, sp = 0.3 * BODY_PT * 1.08;
     while (*b) {
         if (!strncmp(b, "~n~", 3)) { lines++; x = 0; b += 3; continue; }
@@ -645,11 +654,71 @@ __attribute__((unused)) static int body_lines(const char *b) {   // the lines b 
     }
     return lines;
 }
+// t onto b (room n, at *o): its lines as ~n~, leaving keep bytes free; cut with "..." at a whole character when full
+static void add_lines(char *b, size_t n, size_t *o, const char *t, size_t keep) {
+    size_t lim = n > keep ? n - keep : 0;
+    while (*t) {
+        unsigned char c = (unsigned char)*t; size_t cl = c < 0x80 ? 1 : c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1;
+        if (c == '\r') { t++; continue; }
+        size_t w = c == '\n' ? 3 : cl;
+        if (*o + w + 4 > lim) { if (*o + 4 <= lim) { memcpy(b + *o, "...", 3); *o += 3; } break; }
+        if (c == '\n') memcpy(b + *o, "~n~", 3); else { for (size_t k = 0; k < cl; k++) if (!t[k]) { cl = k; break; } memcpy(b + *o, t, cl); w = cl; }
+        *o += w; t += c == '\n' ? 1 : (cl ? cl : 1);
+    }
+    b[*o] = 0;
+}
+static char g_more[24], g_morenews[24];   // the app whose description / What's New shows in full ("more"; "less" closes it)
+#define MORE_LINES 3            // lines before "more"
+#define MORE "~COLOR_PHONE_OS_BLUE~more~s~"
+#define LESS "~COLOR_PHONE_OS_BLUE~less~s~"
+// head and t into TEXT(ta): short (MORE_LINES lines, cut at a word with "... more") until Cross on it, in full it goes on
+// in TEXT(tb) past TEXT(ta)'s 511 bytes (at a line), then "less". tail (e.g. DEVELOPER) after it in TEXT(tb), a blank line
+// between ("" for none)
+static void render_more(int ta, int tb, const char *head, const char *t, int full, const char *tail) {
+    char a[512], c[512], tmp[512]; size_t o, oc = 0;
+    o = snprintf(a, sizeof a, "%s", head);
+    size_t h = o; add_lines(a, sizeof a, &o, t, 1);
+    size_t tn = strlen(t); int cut = o >= h + 3 && !strcmp(a + o - 3, "...") && !(tn >= 3 && !strcmp(t + tn - 3, "..."));
+    c[0] = 0;
+    if (!cut && body_lines(a + h) <= MORE_LINES) ;   // nothing to hide
+    else if (!full) {   // the most words that leave "... more" on the last line
+        size_t best = 0, n = strlen(t);
+        for (size_t i = 1; i <= n && i < 400; i++) {   // (MORE_LINES lines never need 400 bytes)
+            if (i < n && t[i] != ' ' && t[i] != '\n') continue;
+            char part[512]; memcpy(part, t, i); part[i] = 0;
+            size_t q = 0; add_lines(tmp, sizeof tmp - 16, &q, part, 1);
+            snprintf(tmp + q, sizeof tmp - q, "... more");
+            if (body_lines(tmp) > MORE_LINES) break;
+            best = i;
+        }
+        while (best && (t[best - 1] == ' ' || t[best - 1] == '\n' || t[best - 1] == '.' || t[best - 1] == ',')) best--;
+        char part[512]; size_t k = best < sizeof part ? best : sizeof part - 1; memcpy(part, t, k); part[k] = 0;
+        o = h; add_lines(a, sizeof a, &o, part, 1);
+        snprintf(a + o, sizeof a - o, "... " MORE);
+    } else {   // in full: whole lines into TEXT(ta) while they fit, the rest into TEXT(tb)
+        o = h; a[o] = 0; const char *r = t;
+        while (*r) {
+            size_t m = strcspn(r, "\n"); char line[512]; size_t k = m < sizeof line ? m : sizeof line - 1; memcpy(line, r, k); line[k] = 0;
+            size_t q = o; add_lines(a, sizeof a, &q, line, 1);
+            if (!strcmp(a + q - 3, "...") && strcmp(line + (k >= 3 ? k - 3 : 0), "...")) { a[o] = 0; break; }   // (doesn't fit whole)
+            o = q; r += m;
+            if (*r == '\n') { r++; if (*r && o + 3 < sizeof a) { memcpy(a + o, "~n~", 4); o += 3; } }
+        }
+        if (o == h) {   // one line longer than TEXT(ta): cut at a word
+            size_t cut2 = sizeof a - h - 8; while (cut2 && r[cut2] != ' ') cut2--; if (!cut2) cut2 = sizeof a - h - 8;
+            char line[512]; memcpy(line, r, cut2); line[cut2] = 0; add_lines(a, sizeof a, &o, line, 1); r += cut2; while (*r == ' ') r++;
+        }
+        while (o >= 3 && !strcmp(a + o - 3, "~n~")) a[o -= 3] = 0;
+        add_lines(c, sizeof c, &oc, r, strlen(LESS) + strlen(tail) + 16);
+        oc += snprintf(c + oc, sizeof c - oc, "%s%s", oc ? "~n~" : "", LESS);
+    }
+    if (tail[0]) snprintf(c + oc, sizeof c - oc, "%s%s", oc ? "~n~~n~" : "~n~", tail);
+    text_if_changed(ta, a); text_if_changed(tb, c);
+}
 static void render_details(void) {
-    const struct pkg *p = sel_pkg(); const struct inst *in = installed(g_sel); char name[96], b[512], t[160], sz[32]; size_t o = 0;
-    if (!p && !in) { text_if_changed(0, " "); text_if_changed(4, " "); text_if_changed(2, " "); text_if_changed(1, " "); return; }
+    const struct pkg *p = sel_pkg(); const struct inst *in = installed(g_sel); char name[96], t[160], sz[32];
+    if (!p && !in) { text_if_changed(0, " "); text_if_changed(4, " "); text_if_changed(6, " "); text_if_changed(7, ""); text_if_changed(8, ""); text_if_changed(9, ""); text_if_changed(2, " "); text_if_changed(1, " "); return; }
     fit(name, sizeof name, in ? in->name : p->name, 2 * NAME_W - NAME_PT * 3, NAME_PT); text_if_changed(0, name);   // (two lines: the label wraps)
-    #define ADD(...) do { int n_ = snprintf(b + o, sizeof b - o, __VA_ARGS__); if (n_ > 0 && o + n_ < sizeof b) o += n_; else b[o] = 0; } while (0)
     // under the name (TEXT(2)): versions, size, source; while it installs or is removed (and a while after), what's going on
     uint32_t size = p ? p->size : in->size; const char *deps = in ? deps_of(in) : deps_for(p->slug, p->depends);
     if (p) payload_line(t, sizeof t, deps, &size, NULL);
@@ -672,14 +741,18 @@ static void render_details(void) {
         snprintf(line, sizeof line, "%s \xc2\xb7 %s", t, why); fit(t, sizeof t, line, 2 * NAME_W - META_PT * 3, META_PT); snprintf(meta, sizeof meta, "~COLOR_PHONE_OS_BLUE~%s", t);
     } else { fit(t, sizeof t, meta, 2 * NAME_W - META_PT * 3, META_PT); copy(meta, sizeof meta, t); }
     text_if_changed(2, meta);
-    // the depiction: DESCRIPTION, WHAT'S NEW (gray headings), a blank line before each
-    ADD("%sDESCRIPTION~s~~n~%s", DIM, p && p->desc[0] ? p->desc : "No description");
-    if ((p && !strcmp(p->kind, "payload")) || (in && in->payload)) ADD("~n~Payload \xc2\xb7 %s \xc2\xb7 %s \xc2\xb7 %s", start_text(p ? p->start : ""), update_text(p ? p->update : "", p ? p->stop : ""), stop_text(p ? p->stop : ""));
-    else if (host_apps() && !(p && !strcmp(p->kind, "host")) && strcmp(g_sel, APP_SLUG)) ADD("~n~Loads at once \xc2\xb7 Updates while you play");
-    if (p && p->changes[0]) ADD("~n~~n~%sWHAT'S NEW IN %s~s~~n~%s", DIM, p->version, p->changes);
-    if (by[0]) ADD("~n~~n~%sDEVELOPER~s~~n~%s", DIM, by);
-    #undef ADD
-    text_if_changed(4, b);   // (its own text: the lists' columns never reach this wrapped label)
+    // DESCRIPTION (TEXT(4)): the depiction (else the one-line description), then how it loads; WHAT'S NEW and DEVELOPER
+    // (TEXT(6)): a text each, as one holds 511 bytes (a long depiction or release notes are cut with "...")
+    char how[160] = "";
+    if ((p && !strcmp(p->kind, "payload")) || (in && in->payload)) snprintf(how, sizeof how, "~n~Payload \xc2\xb7 %s \xc2\xb7 %s \xc2\xb7 %s", start_text(p ? p->start : ""), update_text(p ? p->update : "", p ? p->stop : ""), stop_text(p ? p->stop : ""));
+    else if (host_apps() && !(p && !strcmp(p->kind, "host")) && strcmp(g_sel, APP_SLUG)) copy(how, sizeof how, "~n~Loads at once \xc2\xb7 Updates while you play");
+    char head[48]; snprintf(head, sizeof head, "%sDESCRIPTION~s~~n~", DIM);
+    render_more(4, 7, head, p && p->depict[0] ? p->depict : p && p->desc[0] ? p->desc : "No description", !strcmp(g_more, g_sel), "");
+    text_if_changed(8, how[0] ? how + 3 : "");   // (without its ~n~)
+    // WHAT'S NEW (TEXT(6), the rest in full and DEVELOPER in TEXT(9)), short until Cross on it as the description
+    char dev[96] = ""; if (by[0]) snprintf(dev, sizeof dev, "%sDEVELOPER~s~~n~%s", DIM, by);
+    if (p && p->changes[0]) { snprintf(head, sizeof head, "%sWHAT'S NEW IN %s~s~~n~", DIM, p->version); render_more(6, 9, head, p->changes, !strcmp(g_morenews, g_sel), dev); }
+    else { text_if_changed(6, dev[0] ? dev : " "); text_if_changed(9, ""); }
     // INCLUDES (its first payload): name and version (TEXT(1)), the switch (INT(0): inc_state), then dim its path, when it
     // loads, how it stops (TEXT(5); blue Not installed / Update available instead of the last)
     char inc[128] = "", sub[384] = "";
@@ -711,10 +784,98 @@ static void render_details(void) {
     if (!ip[0] && p) icon_cached(p, ip, sizeof ip);
     picture_if_changed(PIC_DETAIL, ROWS, ip);
 }
+// ---- README (page 6): the store's Readme file (repo.py readme_page: "#" headings, paragraphs, "- " lists, *italic*),
+// fetched as the page opens, cut into sections (a heading and up to RD_MAX bytes of its text) shown RD_N to a page ----
+#define PG_README 5             // layout.py: the README page (the host counts the pages in order: page 5 is the one after 4)
+#define RD_N    4
+#define RD_MAX  480
+static const int RD[RD_N][2] = {{1, 2}, {4, 5}, {6, 7}, {8, 9}};   // layout.py RD: (heading, text) texts
+struct rdsec { char h[128], b[512]; };
+static struct rdsec g_rd[48]; static int g_nrd, g_rdpage;
+static char g_rdslug[24], g_rdwhy[64];   // the app shown; else what's going on ("Loading the README...")
+static char *volatile g_rdgot; static volatile int g_rdfail, g_rdgen, g_rderr; static char g_rdnet[96];   // the fetch thread's result (for fetch g_rdgen only)
+struct rdget { int gen; char url[400]; };
+static void *readme_fetch(void *arg) {
+    struct rdget *q = arg; uint8_t *b = NULL; size_t n = 0; int r = -9;
+    for (int tries = 0; tries < 3 && q->gen == g_rdgen; tries++) {   // (a second try: one failed while the store check ran)
+        r = net_get(q->url, &b, &n, 64 * 1024, NULL); if (!r && b) break;
+        free(b); b = NULL; copy(g_rdnet, sizeof g_rdnet, net_why); usleep(700 * 1000);
+    }
+    int mine = q->gen == g_rdgen; free(q);
+    if (!mine) { free(b); return NULL; }   // (another app's page opened since)
+    if (r || !b) { free(b); g_rderr = r; g_rdfail = 1; return NULL; }
+    char *t = realloc(b, n + 1); if (!t) { free(b); g_rdfail = 1; return NULL; } t[n] = 0;
+    pthread_mutex_lock(&g_mu); free(g_rdgot); g_rdgot = t; pthread_mutex_unlock(&g_mu); return NULL;
+}
+static void rd_line(char *o, size_t n, size_t *k, const char *l) {   // a line: "- " a dot, *x* italic, no ~ (a code)
+    if (!strncmp(l, "- ", 2)) { *k += snprintf(o + *k, n - *k, "\xe2\x80\xa2 "); l += 2; }
+    int ital = 0;
+    for (; *l && *k + 8 < n; l++) {
+        if (*l == '*' && (ital || strchr(l + 1, '*'))) { memcpy(o + *k, "~i~", 3); *k += 3; ital = !ital; continue; }
+        o[(*k)++] = *l == '~' ? '-' : *l;
+    }
+    if (ital && *k + 3 < n) { memcpy(o + *k, "~i~", 3); *k += 3; }
+    o[*k] = 0;
+}
+static void readme_parse(char *t) {   // t into g_rd
+    g_nrd = 0; struct rdsec *s = NULL; size_t k = 0; int blank = 0;
+    for (char *l = t, *nl; l && *l; l = nl) {
+        nl = strchr(l, '\n'); if (nl) *nl++ = 0;
+        size_t ln = strlen(l); while (ln && (l[ln - 1] == '\r' || l[ln - 1] == ' ')) l[--ln] = 0;
+        if (!ln) { blank = 1; continue; }   // a paragraph's end
+        if (l[0] == '#') {   // a heading: a new section
+            if (g_nrd >= (int)(sizeof g_rd / sizeof *g_rd)) break;
+            s = &g_rd[g_nrd++]; k = 0; s->b[0] = 0; blank = 0;
+            const char *h = l + strspn(l, "#"); h += strspn(h, " "); size_t hk = 0; rd_line(s->h, sizeof s->h, &hk, h);
+            continue;
+        }
+        char line[600]; size_t lk = 0; rd_line(line, sizeof line, &lk, l);
+        if (!s || k + (k ? (blank ? 6 : 3) : 0) + lk >= RD_MAX) {   // the text goes on in a section of its own (no heading)
+            if (g_nrd >= (int)(sizeof g_rd / sizeof *g_rd)) break;
+            s = &g_rd[g_nrd++]; s->h[0] = 0; k = 0; s->b[0] = 0;
+        }
+        if (k) k += snprintf(s->b + k, sizeof s->b - k, blank ? "~n~~n~" : "~n~");
+        if (lk > RD_MAX - k) { lk = RD_MAX - k; while (lk && line[lk] != ' ') lk--; line[lk] = 0; strcat(line, "..."); lk = strlen(line); }
+        memcpy(s->b + k, line, lk + 1); k += lk; blank = 0;
+    }
+}
+static void readme_open(void) {   // page 6 opened: fetch the selected app's README (once per app)
+    const struct pkg *p = sel_pkg();
+    if (!strcmp(g_rdslug, g_sel) && (g_nrd || g_rdwhy[0])) { if (!g_rdwhy[0] || strncmp(g_rdwhy, "Couldn't", 8)) return; }
+    copy(g_rdslug, sizeof g_rdslug, g_sel); g_nrd = 0; g_rdpage = 0; g_rdgen++;
+    pthread_mutex_lock(&g_mu); free(g_rdgot); g_rdgot = NULL; pthread_mutex_unlock(&g_mu); g_rdfail = 0;
+    if (!p || !p->readme[0]) { copy(g_rdwhy, sizeof g_rdwhy, "This app has no README in your sources"); return; }
+    struct rdget *q = malloc(sizeof *q); if (!q) return; q->gen = g_rdgen;
+    pthread_mutex_lock(&g_mu); snprintf(q->url, sizeof q->url, "%s%s", p->src < g_nsrc ? g_src[p->src].url : "", p->readme); pthread_mutex_unlock(&g_mu);
+    copy(g_rdwhy, sizeof g_rdwhy, "Loading the README\xe2\x80\xa6");
+    pthread_t th; if (pthread_create(&th, NULL, readme_fetch, q)) { free(q); copy(g_rdwhy, sizeof g_rdwhy, "Couldn't load the README"); return; }
+    pthread_detach(th);
+}
+static void readme_poll(void) {   // (the main loop) the fetch's result
+    pthread_mutex_lock(&g_mu); char *t = g_rdgot; g_rdgot = NULL; pthread_mutex_unlock(&g_mu);
+    if (t) { readme_parse(t); free(t); g_rdwhy[0] = 0; if (!g_nrd) copy(g_rdwhy, sizeof g_rdwhy, "The README is empty"); g_dirty = 1; }
+    if (g_rdfail) { g_rdfail = 0; phone_log("README %s: %d %s", g_rdslug, g_rderr, g_rdnet); copy(g_rdwhy, sizeof g_rdwhy, "Couldn't load the README"); g_dirty = 1; }
+}
+static int rd_pages(void) { return g_nrd ? (g_nrd + RD_N - 1) / RD_N : 1; }
+static void render_readme(void) {
+    char c[64];
+    if (g_rdwhy[0]) c[0] = 0; else snprintf(c, sizeof c, "Page %d of %d", g_rdpage + 1, rd_pages());
+    text_if_changed(0, c);
+    if (g_rdwhy[0]) {   // loading / why there's none: at the top, gray
+        char w[96]; snprintf(w, sizeof w, "%s%s", DIM, g_rdwhy); text_if_changed(RD[0][0], ""); text_if_changed(RD[0][1], w);
+        for (int i = 1; i < RD_N; i++) { text_if_changed(RD[i][0], ""); text_if_changed(RD[i][1], ""); }
+        phone_int(4, 0); return;
+    }
+    for (int i = 0; i < RD_N; i++) {
+        int j = g_rdpage * RD_N + i; const struct rdsec *s = !g_rdwhy[0] && j < g_nrd ? &g_rd[j] : NULL;
+        text_if_changed(RD[i][0], s ? s->h : ""); text_if_changed(RD[i][1], s ? s->b : "");
+    }
+    phone_int(4, (g_rdpage > 0) | (g_rdpage + 1 < rd_pages()) << 1);
+}
 static void render(void) {
     struct stat st_; if (!stat(FB_APPS "/fruitbasket/norender", &st_)) return;   // (diagnostic: no texts / pictures sent)
     if (!stat(FB_APPS "/fruitbasket/nopics", &st_)) g_nopics = 1; else g_nopics = 0;
-    if (g_page >= 1 && g_page <= 3) render_list(); else if (g_page == 4 || g_page == 5) render_details();
+    if (g_page >= 1 && g_page <= 3) render_list(); else if (g_page == 4) render_details(); else if (g_page == PG_README) render_readme();
 }
 static void row_focus(int i) {   // a row got focus: Cross on it opens its app's details (Sources: says what it is)
     g_focusrow = i; int k = g_rowpkg[i];
@@ -818,6 +979,7 @@ void app_tick(double t) {
     rm_tick(t);
     if (t - g_tscan > 5) { g_tscan = t; scan_installed(); g_dirty = 1; }                             // (installs from elsewhere)
     static int pct = -2; int p = job_pct(NULL); if (p != pct) { pct = p; g_dirty = 1; }             // the progress in the row and the bar
+    readme_poll();
     if (g_dirty) { g_dirty = 0; scan_installed(); build_view(); render(); }
     phone_int(2, int2()); phone_int(0, g_page >= 4 && !(int2() & 1) ? inc_state() : (int32_t)(g_got / 1024));   // (details, no download: the switch) phone_int(1, list_page() ? 0 : (int32_t)(g_total / 1024) + 1);
 }
@@ -825,6 +987,7 @@ void app_event(int ev) {
     if (ev >= PHONE_EV_PAGE(0) && ev < PHONE_EV_PAGE(6)) {
         g_page = ev - PHONE_EV_PAGE(0); g_confirm = 0; phone_log("page %d%s%s", g_page, g_page >= 4 ? ": " : "", g_page >= 4 ? g_sel : "");
         if (g_page >= 1 && g_page <= 3) check_soon();
+        if (g_page == PG_README || g_page == 4) readme_open();   // (the details page: fetched already, as you read it)
         g_resend = 1; render(); g_resend = 0; phone_int(2, int2()); phone_int(1, list_page() ? 0 : (int32_t)(g_total / 1024) + 1); return;
     }
     if ((ev & 0x7f) == EV_FB_PAGE) {   // Left / Right on a row: the previous / next ROWS
@@ -841,6 +1004,10 @@ void app_event(int ev) {
     case EV_FB_MAIN: main_button(); break;
     case EV_FB_REMOVE: remove_button(); phone_int(2, int2()); break;
     case EV_FB_INC: payload_toggle(); break;
+    case EV_FB_MORE: if (!strcmp(g_more, g_sel)) g_more[0] = 0; else copy(g_more, sizeof g_more, g_sel); g_dirty = 1; break;
+    case EV_FB_RD_PREV: if (g_rdpage > 0) { g_rdpage--; g_dirty = 1; } break;
+    case EV_FB_RD_NEXT: if (g_rdpage + 1 < rd_pages()) { g_rdpage++; g_dirty = 1; } break;
+    case EV_FB_NEWS: if (!strcmp(g_morenews, g_sel)) g_morenews[0] = 0; else copy(g_morenews, sizeof g_morenews, g_sel); g_dirty = 1; break;
     case EV_FB_DARK: {
         char p[160]; light_path(p, sizeof p); g_light = !g_light;
         if (g_light) { FILE *f = fopen(p, "w"); if (f) fclose(f); } else unlink(p);

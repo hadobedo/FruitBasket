@@ -2571,7 +2571,7 @@ static void pending_live(double t) {
     static double tseen, t0; struct stat st;
     if (!t0) t0 = t;
     if (g_pid <= 0) { if (t - t0 > 2 && !stat(FB_APPS "/" APP_FB "/pending", &st)) pending_apply("the game isn't running"); return; }   // (stop + restart: safe without a game)
-    if (g_active >= 0 && !strcmp(A[g_active].slug, APP_FB)) tseen = t;
+    if (g_active >= 0 && !strcmp(A[g_active].slug, APP_FB) && g_inapp) tseen = t;   // (open: on the home screen it stays the active app)
     if (!g_gridseen) return;   // (just took over: FruitBasket may be open, it isn't known yet. Swapping it under the player left the
                                // phone stuck in it, Circle greyed out: wait for the home grid, else for the game to close)
     if (t - tseen < 3 || g_pid <= 0 || stat(FB_APPS "/" APP_FB "/pending", &st) || !app_find(APP_FB)) return;

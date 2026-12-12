@@ -8,7 +8,8 @@ By default (`App(single=True)`) every page of an app is built into **one** scree
 shown while the page value (`ui.PAGE()`) is its index. Changing page is a value write: no screen load, no flash.
 
 - Page 0 is `@app.screen`; more with `@app.page(n)`. `about=` adds an About page.
-- Pages are indexed densely in file order (`ui.PAGE_MAP`): page 0, then the others by number.
+- Pages are indexed densely in file order (`ui.PAGE_MAP`): page 0, then the others by number. `PHONE_EV_PAGE(n)` and
+  `phone_page(n)` use that index, so skipping a number shifts the ones after it (`@app.page(6)` with no page 5 is index 5).
 - An element that comes out identical on every page (a tab bar, the credits) is kept once and keeps its focus.
   An element shared by some pages (e.g. one list for Apps and Installed) is kept once, shown on those pages. Those
   pages must be a run (1..2, not 1 and 3).
@@ -98,6 +99,12 @@ Down from a selection the player made works.
 - `row_nav()` on a row: Left / Right, wrapping; `restore=True` re-enters on the child used last.
 - Header items go in one full-width navigable so Up from anywhere in the content reaches them.
 - A lone focusable between navigable groups is skipped: wrap it in its own `nav(None)` stack.
+- Two focusable panels in one `nav(None)` column: Down never reaches the second. Give each its own `nav(None)` stack
+  (FruitBasket's description and What's New).
+- Text panels you want to scroll to need `focusable()`: the page only scrolls as far as the focus. Add a highlight
+  rect (`focus_binding()`) when Cross does something there, so players can see it's selectable.
+- Seen once on FruitBasket's details page: a fifth group added to the page's column hid it and everything after it.
+  Putting the groups in two sub-columns fixed it. The cause isn't known (its README page has six and is fine).
 - Focusable elements need names unique on the page (the build checks); the game finds focus targets by name.
 - `adjustable(ev)` on a row sends Left / Right to `app.c`, e.g. to page through a long list.
   In a single-screen app, enable it only on its own pages (bind `BehaviorSet.Behaviors.adjust.Enabled` to `FPAGE()`).

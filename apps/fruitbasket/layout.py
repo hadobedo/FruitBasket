@@ -4,8 +4,9 @@
 on a row of Apps / Installed: its Install / Update / Uninstall buttons). Values (app.c):
   pages 1-3: TEXT(0) the rows' left column (name, then description and version in gray: rich text), TEXT(1) the right
              column (action, size; the range under the rows);
-  pages 4-5: TEXT(0) the app's name, TEXT(4) its depiction (rich text, wrapped; its own: no list text in it);
-  pages 4-5: TEXT(2) the line under the name (version, size, source; what's going on while it installs), INT(0) / INT(1)
+  page 5 (README): TEXT(0) "Page n of m", TEXT(1) / (2), (4) / (5), (6) / (7), (8) / (9) a heading and its text, INT(4) bit 0 / 1
+  Previous / Next there; page 4: TEXT(0) the app's name, TEXT(4) its depiction (rich text, wrapped; its own: no list text in it), TEXT(7) the rest of it in full, TEXT(8) how it loads, TEXT(6) what's new (TEXT(9) the rest in full, its developer);
+  page 4: TEXT(2) the line under the name (version, size, source; what's going on while it installs), INT(0) / INT(1)
   its download (KB); INT(1) is 0 on pages 1-3 (the rows' Left / Right);
   INT(2): bit 0 (lists) checking the sources / (details) its download, 1 dark mode, 5 updates (the Installed badge); bits 2-4 the rows filled (1-3), on 4-5
   bits 2-3 the main button (0 not available, 1 Install, 2 Update, 3 Reinstall), 4 removable, 6 confirm the uninstall."""
@@ -31,8 +32,8 @@ TAB_GRAY = 'COLOR_GRAY_MID'
 globals().update(DARK)
 
 DEFAULT_SOURCE = 'github.com/hadobedo/FruitBasket-repo'   # app.c DEFAULT_SOURCE
-TITLES = {0: 'FruitBasket', 1: 'Apps', 2: 'Installed', 3: 'Sources', 4: 'Details'}
-PARENT = {4: UP}               # details: back to the list it was opened from (Apps or Installed)
+TITLES = {0: 'FruitBasket', 1: 'Apps', 2: 'Installed', 3: 'Sources', 4: 'Details', 5: 'README'}
+PARENT = {4: UP, 5: 4}         # details: back to the list it was opened from (Apps or Installed); its README: to it
 V2 = range(128)                # INT(2)'s values
 INC_ON, INC_OFF = 2000000, 2000001   # INT(0) on the details pages: the INCLUDES switch (app.c)
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -115,7 +116,7 @@ META_PT = pt(13)                 # the line under a details page's name (app.c M
 
 app = App(author=AUTHOR, name='FruitBasket', slug='fruitbasket', glyph='APP_ICON_CRYPTO_SMALL', icon=ICON, title=' ', header_style='WIDGET_HEADER_TEXT', header_color=INK,
           header_bg=CELL, background=lambda n: BG if n == 0 else CELL, header_items=nav_items, footer_items=tab_bar, footer_height=TAB_H,
-          version='0.2.6', description='Get apps for the GTA VI phone', credits=CREDITS, credits_color=GRAY, tab_hotkey=len(TABS),
+          version='0.2.7', description='Get apps for the GTA VI phone', credits=CREDITS, credits_color=GRAY, tab_hotkey=len(TABS),
           parents=PARENT, no_credits=(0,))   # Home has them under its welcome line
 
 LIGHT_ON = False
@@ -274,9 +275,26 @@ def details_page():
                                        ('Confirm', 'COLOR_VALUE_NEGATIVE', lambda v: rem(v) and conf(v)),
                                        ('Uninstall', HAIR, lambda v: not rem(v))]), sep=False))
     # the depiction sized by its text (a fixed height centred the lines in it), then its size and source under the line
-    body = panel('PAN_Body', [rect('RECT_Cell', color=CELL, lp=FILL()),
-        label('TXT_Body', ' ', 'WIDGET_SUBHEADER_TEXT', LP(W - 2 * pt(15), ha='HALIGN_LEFT', m=(pt(15), pt(10), 0, pt(12))),
-              color=INK, size=BODY_PT, binding=bind_text(TEXT(4)), wrap=True, rich=True)], LP(), [focusable()])   # focusable: Down scrolls to it
+    # (two texts: a long one in full goes on in TEXT(7), then how it loads and "less"; Cross: "more" / "less", app.c)
+    # how it loads (TEXT(8)) under it, small and gray
+    body = panel('PAN_Body', [rect('RECT_Cell', color=CELL, lp=FILL()), rect('RECT_Hilite', color=HILITE, lp=FILL(), binding=focus_binding()),
+        stack('STACK_BodyText', [
+        label('TXT_Body', ' ', 'WIDGET_SUBHEADER_TEXT', LP(W - 2 * pt(15), ha='HALIGN_LEFT', m=(pt(15), pt(10), 0, 0)),
+              color=INK, size=BODY_PT, binding=bind_text(TEXT(4)), wrap=True, rich=True),
+        label('TXT_Body2', ' ', 'WIDGET_SUBHEADER_TEXT', LP(W - 2 * pt(15), ha='HALIGN_LEFT', m=(pt(15), 0, 0, 0)),
+              color=INK, size=BODY_PT, binding=bind_text(TEXT(7)), wrap=True, rich=True),
+        label('TXT_How', ' ', 'WIDGET_SUBHEADER_TEXT', LP(W - 2 * pt(15), ha='HALIGN_LEFT', m=(pt(15), pt(8), 0, pt(12))),
+              color=GRAY, size=pt(12), binding=bind_text(TEXT(8)), wrap=True, rich=True)], LP(), padding=0)],
+        LP(), [focusable(), selectable(event('FB_MORE'))])   # focusable: Down scrolls to it
+    # WHAT'S NEW and DEVELOPER under it, a text of their own (TEXT(6)) so the depiction keeps all 511 bytes of TEXT(4)
+    # (long notes: "more" / "less" as the depiction, the rest and DEVELOPER in TEXT(9))
+    news = panel('PAN_News', [rect('RECT_Cell', color=CELL, lp=FILL()), rect('RECT_Hilite', color=HILITE, lp=FILL(), binding=focus_binding()),
+        stack('STACK_NewsText', [
+        label('TXT_News', ' ', 'WIDGET_SUBHEADER_TEXT', LP(W - 2 * pt(15), ha='HALIGN_LEFT', m=(pt(15), pt(10), 0, 0)),
+              color=INK, size=BODY_PT, binding=bind_text(TEXT(6)), wrap=True, rich=True),
+        label('TXT_News2', ' ', 'WIDGET_SUBHEADER_TEXT', LP(W - 2 * pt(15), ha='HALIGN_LEFT', m=(pt(15), 0, 0, pt(12))),
+              color=INK, size=BODY_PT, binding=bind_text(TEXT(9)), wrap=True, rich=True)], LP(), padding=0)],
+        LP(), [focusable(), selectable(event('FB_NEWS'))])
     # INCLUDES (always there, "None" without a payload: shown by a value app.c set as the page opened, it took the focus
     # off Install and left it on a hidden list row): its payload's name and version (TEXT(1)) with an On / Off switch,
     # then smaller and dim its path, when it loads, how it stops (TEXT(5)). Cross on the row: payload_toggle. The switch
@@ -296,12 +314,43 @@ def details_page():
     # its own navigable group beside the depiction's (inside that one, next to the depiction's focusable panel, Down
     # never reached the row: a navigable's children are one kind)
     inc = stack('GRP_Inc', [header('Includes'), hair('RECT_Top'), row, hair('RECT_Bottom')], LP(), padding=0, behaviors=[nav(None)])
-    body = stack('GRP_Body', [hair('RECT_Top'), body, hair('RECT_Bottom')], LP(), padding=0, behaviors=[nav(None)])
-    return stack('STACK_Details', [top, buttons, body, inc], LP(), padding=0)
+    # What's New in a navigable group of its own, as Includes (in the depiction's, Down never reached a second panel)
+    news = stack('GRP_News', [news, hair('RECT_Bottom')], LP(), padding=0, behaviors=[nav(None)])
+    body = stack('GRP_Body', [hair('RECT_Top'), body], LP(), padding=0, behaviors=[nav(None)])
+    # README: a row opening page 5 (app.c says "No README" there when the store has none)
+    readme = group('Readme', [cell('CELL_Readme', 'README', chevron=True, behaviors=[focusable(), open_page(5)], sep=False)])
+    # (4 parts: past 4 children the page's stack showed none of the rest)
+    return stack('STACK_Details', [top, buttons, stack('STACK_Texts', [body, news], LP(), padding=0),
+                                   stack('STACK_More', [readme, inc], LP(), padding=0)], LP(), padding=0)
+
+# ---- README (page 5): the app's README (the store's Readme file), a page of it at a time ----
+RD = [(1, 2), (4, 5), (6, 7), (8, 9)]   # (heading, text) of each section on a page (app.c RD)
+def readme_page():
+    secs = []
+    for i, (h, b) in enumerate(RD):
+        k = [label('TXT_RdHead', ' ', 'WIDGET_HEADER_TEXT', LP(W - 2 * pt(15), ha='HALIGN_LEFT', m=(pt(15), pt(12), 0, 0)),
+                   color=INK, size=pt(19), binding=bind_text(TEXT(h)), wrap=True, rich=True),
+             label('TXT_RdBody', ' ', 'WIDGET_SUBHEADER_TEXT', LP(W - 2 * pt(15), ha='HALIGN_LEFT', m=(pt(15), pt(6), 0, pt(6))),
+                   color=INK, size=BODY_PT, binding=bind_text(TEXT(b)), wrap=True, rich=True)]
+        # focusable, each in a navigable of its own (Down reaches the next one: the page scrolls as far as the focus)
+        secs.append(stack('GRP_Rd%d' % i, [panel('PAN_Rd%d' % i, [stack('STACK_Rd', k, LP(), padding=0)], LP(), [focusable()])],
+                          LP(), padding=0, behaviors=[nav(None)]))
+    # the page of pages (TEXT(0)), Previous / Next (INT(4) bit 0 / 1: there is one)
+    def flip(name, ev, t, bit):
+        k = [rect('RECT_Cell', color=CELL, lp=FILL()), rect('RECT_Hilite', color=HILITE, lp=FILL(), binding=focus_binding()),
+             label('TXT_' + name, t, 'WIDGET_SUBHEADER_TEXT', CENTER(), color=LINK, size=pt(17), binding=bind_alpha(INT(4), {v: 100 for v in range(4) if v & bit}, default=30))]
+        return panel('BTN_' + name, k, LP(HALF - 2, TILE_H, ha='HALIGN_LEFT'), [focusable(), selectable(event(ev))])
+    count = label('TXT_RdCount', ' ', 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_CENTER', m=(0, pt(16), 0, pt(8))), color=GRAY, size=pt(13), binding=bind_text(TEXT(0)))
+    pager = group('Pager', pair('Pager', a=flip('Prev', 'FB_RD_PREV', '\u2039 Previous', 1), b=flip('Next', 'FB_RD_NEXT', 'Next \u203a', 2), sep=False))
+    return stack('STACK_Readme', secs + [count, pager], LP(), padding=0)
 
 @app.page(4)
 def app_details():
     return details_page()
+
+@app.page(5)
+def app_readme():
+    return readme_page()
 
 if __name__ == '__main__':
     app.main()

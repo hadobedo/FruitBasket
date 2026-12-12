@@ -59,6 +59,9 @@ if __name__ == '__main__':
 | `about` | A dict (`by`, `links`, `note`): adds an About page as page 7. |
 | `version` | Version string, default `'0.1'`. In `app.json` and the log. |
 | `author` | Who made it. The store shows it next to the version and on the app's page. |
+| `description` | One line for the store's lists. They show 95 characters. |
+| `depiction` | A few lines about the app for its store page (`'\n'` between lines). Usually not needed: the store uses your README's opening. See [the store](store.md#what-the-store-shows-and-where-it-comes-from). |
+| `changes` | What's new in this version. The store uses your release notes instead, so you usually leave this empty. |
 | `credits` | lines shown small and centred at the end of every page, e.g. `['Created by @me on X']`; `credits_color` sets their color |
 | `requires` | `[(what, where)]`: things the app needs, e.g. `[('MVFG', 'github.com/Swordpdf/ps5-mvfg')]`. While `app.c` reports one missing, the app shows a "Needs" screen listing them. |
 | `keep_circle` | Pages where Circle stays with the app instead of going back, e.g. a game page that reads Circle with `phone_pad_state()`. The app leaves the page itself with `phone_page()` (needs FruitBasket 0.2.5). |
@@ -84,6 +87,19 @@ Behaviors: `row_nav(restore=)` moves Left / Right through a row. `nav(None)` mak
 
 Each element needs a name, unique among its siblings. Focusable elements need names that are unique on the page; the
 build stops otherwise.
+
+Text codes in a `rich=True` label (measured on the phone; others in the game's files did nothing there):
+
+| code | does |
+| --- | --- |
+| `~n~` | a new line |
+| `~COLOR_<name>~` | the game color that follows, e.g. `~COLOR_PHONE_OS_BLUE~`; `~s~` goes back to the label's color |
+| `~t~`, `~f~`, `~o~` | gray, light blue, pink |
+| `~i~` | italic on; the next `~i~` turns it off (`~s~` doesn't) |
+| `~U~` | the **whole** label bold, wherever it is. There's no inline bold, underline or size: use a separate label |
+| `~INPUT_<name>~` | a controller button's glyph |
+
+A `~` that isn't a code breaks the codes after it, so replace stray ones in text you didn't write.
 
 Long text: `label(..., wrap=True)` word-wraps at the label's width, `ellipsis=True` ends a too-long line in "…", `fit=True` shrinks the text until it fits. A left-, right- or centre-aligned label with any of these is stretched to its parent's width and aligns its text instead.
 
@@ -255,7 +271,8 @@ The rest is plain C on the PS5 payload SDK: sockets, files and threads all work.
 ## Limits
 
 - 8 apps at a time
-- 6 ints and 10 texts per app (text 3 belongs to the card app only)
+- 6 ints and 10 texts per app (text 3 belongs to the card app only), each text up to 511 bytes. Long text needs
+  several labels: FruitBasket's README page splits a README into sections and pages (`apps/fruitbasket`)
 - 96 events per app, 16 pages per single-screen app
 - ints 4–6, texts 6–9, events past 32, pages past 8 and `ui.PAGE2()` need FruitBasket 0.2.0. The build lists what
   needs it and adds the requirement: on an older FruitBasket the app shows its Needs screen. `phone_page()` is
@@ -267,72 +284,7 @@ The rest is plain C on the PS5 payload SDK: sockets, files and threads all work.
 - no text input, notifications or sounds yet
 - icons reach the home grid 20–30 frames after the game's own (the grid is patched from the script thread)
 
-## Payloads in a repo
+## Publishing
 
-A payload (an ELF without a phone app) goes in `repo/*.json` (`make repo`; fields in `sdk/tools/repo.py`). An app lists
-it in `depends`; FruitBasket shows it under the app's Includes, with an on/off switch.
-
-For a phone app, run `make release` in its folder and attach only `build/install-<APP>.elf` to its GitHub release.
-That one file works for offline installation and the store: it contains the app ELF, `app.json`, and `icon.bc7` if
-the build has one. In [`mirrors.json` in FruitBasket-repo](https://github.com/hadobedo/FruitBasket-repo/blob/main/mirrors.json), use the installer's exact release asset name (add `"author": "Your Name"` for the store to show who made it):
-
-```json
-{"slug": "myapp", "github": "you/myapp", "install": "install-myapp.elf"}
-```
-
-The mirror reads the installer's `.fruitbasket` section without running it, checks each part's SHA-256 and the
-metadata's slug, and publishes the same app and icon files as a loose-file release. Rebuild older installers with
-this SDK first; they have no package TOC. Existing `"app": "myapp.elf"` entries still work with loose app ELF,
-`app.json` and optional `icon.bc7` assets. `"asset"` still names a payload's ELF without a phone app.
-FruitBasket-repo adds each one's latest release by itself: hourly, or at once when the release sends it a
-`repository_dispatch` of type `release`.
-
-An app that needs a payload (FruityMusic and its radio) can carry it in its own installer, so one file installs
-both. Set these in the app's Makefile, before `include .../sdk/app.mk`:
-
-```make
-INCLUDE_ELF := ../radio.elf      # the payload
-INCLUDE_JSON := ../radio.json    # its app.json, "kind": "payload" (as for payload.mk below)
-```
-
-The installer writes the payload into its own folder first (phoned starts it by its usual rules), then the app.
-In FruitBasket-repo's `mirrors.json`, give both packages the same installer:
-
-```json
-{"slug": "myapp", "github": "you/myapp", "install": "install-myapp.elf"},
-{"slug": "myapp_radio", "github": "you/myapp", "install": "install-myapp.elf"}
-```
-
-To test the installer mirror without GitHub, add `"file": "/path/to/build/install-myapp.elf"` to the install entry
-in a scratch `mirrors.json`, then run `python3 sdk/tools/repo.py /path/to/scratch-repo --mirrors mirrors.json`.
-This reads that local installer and writes normal repo files; it does not send anything to a console.
-
-A non-phone payload can use the same `install` mirror entry. Put its `slug`, `name`, `version`, `kind: "payload"`
-and the fields below in a JSON file (plus optional `description`, `changes`, `homepage`, `restart`, `depends`).
-After the payload's own build rules, include:
-
-```make
-PAYLOAD_ELF := radio.elf
-PAYLOAD_JSON := radio.json
-include /path/to/FruitBasket/sdk/payload.mk
-```
-
-`make release` builds `build/install-radio.elf`, with the payload and that JSON in the same version 1 TOC.
-Publish just the installer. The mirror takes launch metadata from its JSON, not from `mirrors.json` or the release
-title. Keep the JSON version in step with the phone app and release tag.
-
-The payload installer needs FruitBasket running to start it. It writes `app.elf` and `app.json` into the payload's
-own folder, then leaves phoned to apply `start`, `stop`, `running` and `update`. It never sends the payload directly
-to the loader or changes its on/off state. Allow about 10 seconds for phoned to notice an install. Existing
-`disabled`, `stop`, `started` and `booted` files stay in place, so reinstalls keep the host's launch history.
-Phone installers still start their app immediately; they don't fetch dependencies offline. Carry the payload the
-app needs in its installer (`INCLUDE_ELF` / `INCLUDE_JSON` above), or send its own installer first.
-
-| Field | |
-|---|---|
-| `start` | `boot`: before the game (from the next boot); `game`: with each game session; else at install |
-| `stop` | `clean`: it watches `/data/fruitbasket/apps/<slug>/stop` and exits; `kill`: FruitBasket ends it by its `running` name (off, uninstall); else it runs until a restart |
-| `update` | When a new build replaces a running copy. Default: once the game is closed (the user gets a PS5 notice to close it), phoned ends the old one per `stop` and sends the new one (no `stop`: it starts the next time it is sent). `takeover`: the same wait, but phoned just sends the new build and it replaces the old one itself (ps5-mvfg). `live`: at once, even mid-game - per `stop` if it has one, else the new build takes over itself. Only mark a payload `live` if it is fine being swapped while the game runs. FruitBasket shows which on the package page |
-| `running` | How to tell it already runs, so it is never sent twice (sent by hand, or before FruitBasket): `name <process>` (a payload that names its thread), `udp <port>` / `tcp <port>` (its single-instance port on 127.0.0.1, tested by binding), `lock <file>` (`<pid> [<start µs>]`). `;` between; any one is enough |
-
-Give a payload a single-instance check of its own and declare it in `running`.
+Run `make release` and attach `build/install-<APP>.elf` to a GitHub release. [Putting your app in the store](store.md)
+covers the rest: the one line for FruitBasket-repo, where the store page's text comes from, payloads and hand-made repos.

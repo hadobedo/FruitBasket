@@ -133,14 +133,18 @@ def needs_text(reqs):
 class App:
     def __init__(self, name, slug, glyph, card=False, card_art=None, card_controls=False, header_color='COLOR_THEME_ACCENT_PRIMARY',
                  background='COLOR_BACKGROUND_XDARK', icon=None, icon_corner=0.5, title=None, header_style=None, header_bg=None, header_text_color=None, header_items=None, footer_items=None, footer_height=0, about=None, about_label='About',
-                 version='0.1', requires=(), description='', changes='', credits=(), credits_color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', credits_bg=None, tab_hotkey=False, depends=(), bar_items=None, bar_height=0, parents=None, single=True, no_credits=(), header=True, keep_circle=(), author=''):
+                 version='0.1', requires=(), description='', depiction='', changes='', credits=(), credits_color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', credits_bg=None, tab_hotkey=False, depends=(), bar_items=None, bar_height=0, parents=None, single=True, no_credits=(), header=True, keep_circle=(), author=''):
         """name: shown under the grid entry and in the header (up to 47 bytes); slug: short id ([a-z0-9_], up to 23
         chars: payload name, /data/fruitbasket/apps/<slug>); glyph: the icon, one of framework.GLYPHS (texture names);
         card: show the home-screen card for this app (one app at a time has it: the first that asks). It shows the app's
         text 0 / text 1 and int 0 of int 1 as a progress bar; card_art: a GLYPHS texture as its picture (else the glyph);
         card_controls: the card also has |< play/pause >| buttons (play/pause shows bit 0 of int 2 as playing; they call
         app_event(PHONE_EV_CARD_PREV / _PLAYPAUSE / _NEXT)); version: the app's version (app.json, the log);
-        description: one line for stores; changes: what's new in this version (one line); author: who made it (stores show it);
+        description: one line for stores (the lists show 95 characters); depiction: what the app is, for its page in a
+        store (a few lines, '\n' between them; FruitBasket-repo uses the README's opening or "## Description" over it,
+        so it's only needed without a README); changes: what's new in this
+        version (stores that pick the app up from a GitHub release show the release's notes instead); author: who made
+        it (stores show it);
         requires: [(what, where)], e.g. [('Jellyfin FM radio', 'github.com/user/repo')]: while app.c reports one of
         them missing (phone_require(i, 0)), the app shows a "Needs" screen listing them instead of its own;
         credits: a slim line pinned above the footer on every page: texts and (logo, text) pairs, logo one of
@@ -180,7 +184,8 @@ class App:
         self.depends = list(depends)   # stores install these packages first (e.g. the payload this app controls)
         assert version and len(version) < 16 and '"' not in version, version
         self.version, self.requires = version, [tuple(r) for r in requires]
-        self.description, self.changes = description, changes
+        self.description, self.depiction, self.changes = description, depiction, changes
+        if len(description) > 95: print('warning: description is %d characters, stores show 95 (put the rest in depiction)' % len(description))
         self.author = author   # who made it (app.json: stores show it next to the version)
         assert len(self.requires) <= 8 and all(len(r) == 2 for r in self.requires), requires
         self.root_tag = ''   # build(): '_<hash of the default layout>' - each build's screens get their own root name
@@ -535,7 +540,7 @@ class App:
         return bs
     def _app_json(self, path):
         json.dump({'name': self.name, 'slug': self.slug, 'version': self.version, 'fruitbasket': FB_VERSION,
-                   'description': self.description, 'changes': self.changes, **({'author': self.author} if self.author else {}),
+                   'description': self.description, **({'depiction': self.depiction} if self.depiction else {}), 'changes': self.changes, **({'author': self.author} if self.author else {}),
                    'requires': [{'name': a, 'url': b} for a, b in self.requires], 'depends': self.depends}, open(path, 'w'), indent=1)
 
     # ---- build ----
