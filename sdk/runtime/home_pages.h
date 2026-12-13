@@ -14,6 +14,9 @@
 #define HP_CAP_MAX 32
 #define HP_NVAL 10           // values: page, focus, then the 8 tiles' icons (PhoneHome, PhoneTiles0..3: two ints each)
 #define HP_FOCUS_NONE 127    // the focus value at rest: every setFocus's index past its children (nothing to take)
+#define HP_FOCUS_P1 0        // after a page change (framework PG_F1 / PG_F2): the grid's focus to that page's panel, the
+#define HP_FOCUS_P2 64       // panel's to its first icon
+static inline int hp_focus_value(int page) { return page == 2 ? HP_FOCUS_P2 : HP_FOCUS_P1; }
 
 // How many of our n apps stay on page 1: the rest (at most HP_SLOTS) go to page 2. game = the game's own apps in the
 // list (0: not known yet: no split), cap = icons page 1 holds.

@@ -267,6 +267,8 @@ PG_SLOTS = 8
 PG_FOCUS_EV = ['PHONE_PG_%d' % i for i in range(PG_SLOTS)]
 PG_TAB = 'HOME_TAB'
 PG_FOCUS_NONE = 127
+PG_F1, PG_F2 = 0, 64   # the focus value after a page change to page 1 / 2 (home_pages.h HP_FOCUS_P1 / _P2)
+GRID_LIST, GRID_P2 = 4, 9   # the home grid's children: the game's 7 (WPAN_AppList is 4), the card, our name, page 2
 PG_PAINTED = len(GLYPHS) + 1   # a tile's int for an app's painted icon r (after glyph + 1): phoned's NGLYPHS + 1 + r
 def PG_PAGE(): return PG_MODEL + '._widgetHeaderText'
 def PG_FOCUS(): return PG_MODEL + '._widgetSubheaderText'
@@ -302,10 +304,12 @@ def _pages(t, grid, scr, lr):
     # game's list. Last in the grid, after the card: the game's scripts index the grid's children. Not hidden by default
     # (a container laid out while hidden keeps a stale rect): its binding hides it.
     wp = t.named('WPAN_AppList')
+    def fmap(m, member='BehaviorSet.Behaviors.setFocus.FocusIndex'):   # setFocus <- the focus value mapped (others pass on)
+        return kids(kid(ui.bind_map(member, focus, m), 'LinkRequests'), 'Item')[0]
     p2 = wp.clone(); p2.kid('Name').set_text('WPAN_Custom_Page2'); p2.drop('BindingSet')
     p2.behaviors().append(ui.ITEM('uiSetFocusOnNavigableBehavior', ui.V('Name', 'setFocus')))
     p2.insert_before('SpecializedLayoutParams', ui.S('BindingSet', ui.S('LinkRequests', bool_link('Visible', page, 2),
-                                                                       ui._link('BehaviorSet.Behaviors.setFocus.FocusIndex', focus))))
+                                                                       fmap({PG_F2: 0, PG_F1: PG_FOCUS_NONE}))))
     p2.append(ui.CHILDREN(*[_pg_tile(i) for i in range(PG_SLOTS)]))
     # (the game's list moves its focus with D-pad through the items it makes; our own tiles need moving by position)
     p2.beh('navigable').append(ui.S('NavData', ui.V('Flags', 'NAV_FLAGS_RAYCAST')))
@@ -314,7 +318,10 @@ def _pages(t, grid, scr, lr):
     wp.behaviors().append(ui.ITEM('uiSetFocusOnNavigableBehavior', ui.V('Name', 'setFocus')))
     wlr = wp.kid('BindingSet').kid('LinkRequests')
     wlr.append(bool_link('Visible', page, 1, op='LESS_EQUAL'))
-    wlr.append(ui._link('BehaviorSet.Behaviors.setFocus.FocusIndex', focus))
+    wlr.append(fmap({PG_F1: 0}))
+    # the grid's own setFocus (the game's: its _focusedIndex) also takes the shown page's panel: a page's first icon
+    # alone kept the D-pad on the card (hiding the other page gave the card the focus; the grid still pointed there)
+    grid.kid('BindingSet').kid('LinkRequests').append(fmap({PG_F1: GRID_LIST, PG_F2: GRID_P2}))
     # the game's page dots, on our page value: shown with a page 2, dot 1 / 2 lit on page 1 / 2 (dots 3..8: never)
     def rebind(link, path, was):
         p_ = link.kid('BindingSetup').kid('Path'); p_.check_text(was); p_.set_text(path)

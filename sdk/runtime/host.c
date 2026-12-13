@@ -1283,6 +1283,8 @@ static uint64_t g_pgent[PG_NOBJ]; static double g_pgt;
 static int g_pgrun, g_pgcap = HP_CAP;   // phoned/pages (and no no_pages); the icons page 1 holds
 static int g_pgpage = 1, g_pgn2, g_pgslot[HP_SLOTS] = {-1, -1, -1, -1, -1, -1, -1, -1}, g_pggame;   // page shown; page 2's apps (A index)
 static uint32_t g_pgval[HP_NVAL], g_pggen, g_pgcnt; static int g_pgsent;   // the values written, their generation; GCNT seen
+#define PG_FOCUS_WAIT 0.3   // s after a page change before its first icon takes the focus: hiding the other page drops its
+                            // focus and the game gives it to the card; sooner, that came after ours (seen on the console)
 static int g_pgfocus = HP_FOCUS_NONE, g_pgfst; static double g_pgft;   // after a page change: focus 0 for a moment (its first icon)
 static void pages_save(void) {
     char b[200]; int n = snprintf(b, sizeof b, "%08x %d", rdw(SESSION), g_pglayout);
@@ -1394,8 +1396,9 @@ static void pages_tick(double t) {
     uint32_t game = rdw(GGAME), c = rdw(GCNT);
     if ((int)game != g_pggame && game > 0 && game <= 64) { g_pggame = (int)game; g_gdirty = 1; }   // (the story changes the game's apps)
     if (c != g_pgcnt) { g_pgcnt = c; if (g_pgpage != 1) { g_pgpage = 1; g_pgfst = 0; g_pgfocus = HP_FOCUS_NONE; L("pages: the home screen's list was made again: page 1"); } }
-    if (g_pgfst == 1 && pages_applied() && t >= g_pgft) { g_pgfocus = 0; g_pgfst = 2; g_pgft = t + 0.05; }   // the page is in: its first icon
-    else if (g_pgfst == 2 && g_pgval[1] == 0 && pages_applied() && t >= g_pgft) { g_pgfocus = HP_FOCUS_NONE; g_pgfst = 0; }
+    if (g_pgfst == 1 && pages_applied() && t >= g_pgft) { g_pgfocus = hp_focus_value(g_pgpage); g_pgfst = 2; g_pgft = t + 0.05; }   // the page is in: its first icon
+    else if (g_pgfst == 2 && g_pgval[1] == (uint32_t)g_pgfocus && pages_applied()) g_pgfst = 0;   // (the value stays 0 till the next page change: going
+                                    // back to none right away left the D-pad dead on page 2 until the focus left the page)
     pages_sync();
 }
 
@@ -2817,7 +2820,7 @@ static int pages_event(uint32_t e4[4]) {   // home screen pages: a page-2 tile's
     int d = hp_tab(e4, PG_TAB_HASH, TAB_L1, TAB_R1);
     if (d) { kdup = e4[1]; tdup = phone_now(); }
     if (!d || !g_pgrun || g_pgn2 <= 0) return d != 0;   // (no page 2: nothing to flip; ours are never an app's tab keys)
-    g_pgpage = hp_flip(g_pgpage); g_pgfst = 1; g_pgft = phone_now() + 0.05; g_pgfocus = HP_FOCUS_NONE;
+    g_pgpage = hp_flip(g_pgpage); g_pgfst = 1; g_pgft = phone_now() + PG_FOCUS_WAIT; g_pgfocus = HP_FOCUS_NONE;
     L("pages: %s -> page %d [%08x %08x %08x]", d > 0 ? "R1" : "L1", g_pgpage, e4[1], e4[2], e4[3]);
     return 1;
 }
