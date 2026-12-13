@@ -355,6 +355,22 @@ phone_help_text("Press Cross to start");            // the help box at the top l
 They show with the phone open or closed. Use UTF-8, up to 255 bytes each (longer text is cut at a character). A toast
 can have an empty title or body, not both. One goes through every 2 seconds, for all apps together.
 
+The game shows two lines of a toast's body and cuts the rest with "…", so keep it short. Toasts posted close together
+show one after another.
+
+**Which one to use:**
+
+- **Toast** (top right, title and body): something happened that the player should know about, even if they're not
+  looking at your app. An app installed or updated, an update that needs a game restart, a download or a long job
+  finished, a new high score. Put your app's name in the title.
+- **Help text** (top left, text only): a short hint about what the player is doing right now, the way GTA uses it for
+  controls. "Press Options to pause", "Hold L3 to switch back", "Saved to slot 1", "Couldn't reach the server". It
+  doesn't say which app it's from, so only use it while your app is the one in use.
+- **`phone_notify`** (the PS5's own popup): for things that have to show up even when game toasts are off or on an
+  older FruitBasket.
+
+Don't post more than you need: the game shows one at a time, and toasts from all apps share the same 2-second limit.
+
 Both return at once. `0` means FruitBasket has it and the game should show it within a few frames. If the game isn't
 in play yet (still loading), it's dropped after 5 seconds. Otherwise you get one of these:
 
