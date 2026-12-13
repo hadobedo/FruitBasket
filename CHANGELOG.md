@@ -6,6 +6,7 @@
 - The first time you open the phone in a game, our apps should show up quicker and all at once with their own icons, instead of popping in one by one
 - FruitBasket and app logs no longer fill up your drive
 - For developers: apps can show [GTA's own popups](docs/apps.md#the-games-own-toasts-and-help-text), with your app's icon, and its help text box
+- For developers: apps can open the [PS5 keyboard](docs/apps.md#text-input) over the game to let players type
 - For developers: apps can show [PS5 popups](docs/apps.md#notifications) over the game
 - For developers: apps can read and write the game's memory from any thread without freezing the console, and say which game version they're made for. See [The game's memory](docs/apps.md#the-games-memory)
 - For developers: apps can call the game's natives without getting in each other's way, and look up game addresses that FruitBasket checks against your game version. See [Native calls](docs/apps.md#native-calls) and [Game addresses](docs/apps.md#game-addresses)

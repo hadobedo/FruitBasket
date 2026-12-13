@@ -95,3 +95,9 @@ FEED_TOAST_VTABLE                  0xa4fb3d0   @0x24dbaa2   8d0528f901084c897b18
 FEED_TOAST_VTABLE2                 0xa4e36d0   @0x24dbad3   8d15f77b0008488bbde0fcffffb97c4e
 FEED_HELP_VTABLE                   0xa4e5e90   @0x25cb1c5   8d05c5acf107488d0d9eabf1074c89f7
 FEED_HELP_VTABLE2                  0xa4e5d70   @0x25cb1cc   8d0d9eabf1074c89f7be96c739fe4889
+
+# ---- the PS5 keyboard (phone_text_input): the game's own sceImeDialog import stubs ----
+IME_DIALOG_GET_STATUS              0x9367420                ff25a233480168f3000000e9b0f0ffff
+IME_DIALOG_GET_RESULT              0x9367430                ff259a33480168f4000000e9a0f0ffff
+IME_DIALOG_TERM                    0x9367440                ff259233480168f5000000e990f0ffff
+IME_DIALOG_INIT                    0x9367460                ff258233480168f7000000e970f0ffff

@@ -169,4 +169,16 @@ void phone_list_row(int list, int row, int icon, const char *title, const char *
 void phone_list_value(int list, int row, int32_t v);   // the row's value (ui.list_view(value=...): a number, m:ss, a bar)
 void phone_list_focus(int list, int row);  // move the selector to the row (while the list has it)
 int phone_lists_supported(void);           // 1: the host shows lists (PH_CAP_ROWS); 0: older, or lists are off there
+// ---- text input (FruitBasket 0.2.9): the PS5 keyboard at the bottom of the screen, over the game. One at a time.
+#define PHONE_TEXT_MAX       255   // UTF-16 units (most characters are one)
+#define PHONE_EV_TEXT        0xF9  // event: the keyboard closed; phone_text_input_result() says how
+#define PHONE_TEXT_OK        0     // accepted: the text is in out
+#define PHONE_TEXT_CANCELLED 1     // the player backed out (Circle, or Cancel)
+#define PHONE_TEXT_PENDING   2     // still open
+#define PHONE_TEXT_BUSY      (-1)  // a keyboard is already open (this app's, or the system's)
+#define PHONE_TEXT_NOGAME    (-2)  // no game, or not a game build FruitBasket knows the keyboard for
+#define PHONE_TEXT_FAILED    (-3)  // it didn't open (no game memory for it, an older FruitBasket) or broke
+int phone_text_input(const char *title, const char *initial, unsigned max_chars);   // open it: 0, then PHONE_EV_TEXT
+                                           // later; or PHONE_TEXT_BUSY / _FAILED at once. max_chars 0: PHONE_TEXT_MAX
+int phone_text_input_result(char *out, unsigned size);   // the last keyboard's PHONE_TEXT_*; out: the typed UTF-8 ("" unless OK)
 // triggers the client handles: <dir>/stop (leave the phone and exit)

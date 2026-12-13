@@ -233,6 +233,7 @@ static uint32_t g_caps; static int g_capsknown;   // (tentative: defined with th
 _Static_assert(PHONE_NATIVE_OK == PH_NATIVE_OK && PHONE_NATIVE_BUSY == PH_NATIVE_BUSY && PHONE_NATIVE_TIMEOUT == PH_NATIVE_TIMEOUT && PHONE_NATIVE_NOGAME == PH_NATIVE_NOGAME &&
                PHONE_NATIVE_BAD == PH_NATIVE_BAD && PHONE_NATIVE_OLDHOST == PH_NATIVE_OLDHOST && PHONE_NATIVE_WRONG_GAME > PH_NATIVE_NOHOST &&
                PHONE_NATIVE_ANY_TIME == PH_NATIVE_ANY_TIME && PHONE_NATIVE_WAIT(9) == PH_NATIVE_WAIT(9) && PHONE_NATIVE_SCRIPT(9) == PH_NATIVE_SCRIPT(9), "phone.h / proto.h");
+static __thread int g_native_quiet;   // text input's status polls: their timeouts while the keyboard is up aren't errors
 int phone_native(uint64_t fn, const uint64_t *args, int argc, uint64_t ret[3], unsigned flags) {   // (any thread: blocks it)
 #ifdef APP_GAME
     if (phone_game_supported() != 1) return g_game ? PHONE_NATIVE_WRONG_GAME : PHONE_NATIVE_NOGAME;   // as phone_game_write
@@ -241,7 +242,7 @@ int phone_native(uint64_t fn, const uint64_t *args, int argc, uint64_t ret[3], u
     if (!(g_caps & PH_CAP_NATIVE)) return PHONE_NATIVE_OLDHOST;
     int st = fb_native_ex(APP_SLUG, fn, args, argc, ret, flags, 0, NULL, NULL);
     if (st == PH_NATIVE_NOHOST) st = PHONE_NATIVE_NOGAME;   // (phoned stopped)
-    if (st) phone_log("native call %#lx: %s", (unsigned long)fn, fb_native_err(st));
+    if (st && !(g_native_quiet && st == PHONE_NATIVE_TIMEOUT)) phone_log("native call %#lx: %s", (unsigned long)fn, fb_native_err(st));
     return st;
 }
 
@@ -586,6 +587,7 @@ static void send_rows(int all) {        // (all: every row set, again now and th
         tx(&m, sizeof m); g_ldirty = 0; }
 }
 int sceUserServiceInitialize(void *); int sceSystemServiceLaunchWebBrowser(const char *uri, void *);
+#include "text_input.h"
 int phone_open_url(const char *url) {
     static int init; if (!init) { init = 1; sceUserServiceInitialize(0); }
     int r = sceSystemServiceLaunchWebBrowser(url, 0); L("browser %s: %#x", url, r); return r;
@@ -669,7 +671,7 @@ int main(void) {
           due -= phone_now(); if (due < 0) due = 0; if (due > 0.1) due = 0.1;
           fd_set rs; FD_ZERO(&rs); FD_SET(g_sock, &rs); struct timeval w = {0, (int)(due * 1e6)}; select(g_sock + 1, &rs, NULL, NULL, &w); }
         double t = phone_now();
-        rx();
+        rx(); if (ti_tick()) g_evs++;
         if (g_reg && t - tping > (phone_live_picture_supported() ? LIVE_PING_S : 1)) {
             tping = t; struct ph_hdr p; hdr(&p, PH_PING, sizeof p); tx(&p, sizeof p);
         }

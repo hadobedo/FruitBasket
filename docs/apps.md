@@ -191,6 +191,34 @@ screen. To show something else there, use `list_view(..., required=False)` and c
 
 `apps/listdemo` is a full example. Preview it with `python3 sdk/tools/render.py apps/listdemo --rows 8`.
 
+A known quirk: the game's D-pad only jumps to rows that are on screen, so wrapping from the top to the bottom of a long
+list can land a row or so short of the last one.
+
+### Text input
+
+`phone_text_input(title, initial, max_chars)` opens the PS5 keyboard at the bottom of the screen, over the game. The
+player types, then presses Done or backs out. Call it from `app_tick` or `app_event`. It returns at once; when the
+keyboard closes you get `PHONE_EV_TEXT`:
+
+```c
+phone_text_input("Search songs", "", 64);           // 0: it's opening
+
+void app_event(int ev) {
+    if (ev == PHONE_EV_TEXT) {
+        char text[PHONE_TEXT_MAX * 3 + 1];
+        if (phone_text_input_result(text, sizeof text) == PHONE_TEXT_OK) search(text);   // UTF-8
+    }
+}
+```
+
+`initial` fills the box to start with (pass the last search to let the player edit it). `max_chars` is up to 255
+(0 means 255). The result is `PHONE_TEXT_OK`, `PHONE_TEXT_CANCELLED`, or an error: `PHONE_TEXT_BUSY` (a keyboard is
+already open), `PHONE_TEXT_NOGAME` (no game, or a game build FruitBasket doesn't know) or `PHONE_TEXT_FAILED`.
+
+One keyboard at a time. It works with the phone open or closed. The game pauses its scripts while the keyboard is up,
+so your app's native calls wait until it closes. It needs FruitBasket 0.2.9.
+[apps/imetest](../apps/imetest) is a small test app.
+
 ### Pages
 
 Page 0 is `@app.screen`. Add up to 15 more with `@app.page(n)` (more than 7: FruitBasket 0.2.0). All pages are built into one screen and switched by a
@@ -560,8 +588,8 @@ its bytes from the game's eboot. Payloads use `fb_sym(pid, name)` from [fbgame.h
 - Elements stay in place at runtime. Images keep their aspect ratio by default. For movement, draw inside the picture.
 - one home-screen card
 - each of the eight apps can have its own home icon. Other pictures share the borrowed pool
-- no text input or entries in the phone's own message list yet. Sound needs FruitBasket 0.2.8 (see [App audio](#app-audio)).
-  Game toasts need 0.2.9 (see [Notifications](#notifications))
+- no entries in the phone's own message list yet. Sound needs FruitBasket 0.2.8 (see [App audio](#app-audio)).
+  Game toasts and the keyboard need 0.2.9 (see [Notifications](#notifications), [Text input](#text-input))
 - icons reach the home grid 20–30 frames after the game's own (the grid is patched from the script thread)
 
 ## Publishing
