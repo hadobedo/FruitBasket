@@ -196,7 +196,7 @@ static void ot_show(int k, int show) {
     if (!a->fallback) return;
     uint32_t id = show && g_icon_tile ? ICON_BASE + k : a->fallback;
     if (id == a->id) return;
-    a->id = id; g_gdirty = 1;
+    a->id = id; g_gdirty = 1; a->icon_t = id == a->fallback ? 0 : phone_now();
     OT_LOG("%s: tile=%x (%s)", a->slug, id, show && g_icon_tile ? ICONS[k].name : "glyph");
 }
 static void ot_recheck(void) {

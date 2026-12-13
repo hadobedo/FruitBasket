@@ -385,6 +385,8 @@ struct app {
     uint8_t *own; uint32_t osize; int onp; uint32_t opoff[PH_MAXPAGES], opsz[PH_MAXPAGES];   // (stale: its own screen, back for the next game)
     uint8_t live_picture, live_page, live_visible, live_pad, legacy_page;
     uint32_t fallback;   // original tile id while the owned icon isn't ready
+    double icon_t;       // when its owned icon came in (owntex ot_show; 0: none): page 2 shows it only if it was in before
+                         // the home screen was built (an image looked up before its texture exists stays blank)
     int npics; struct pic {
         uint32_t crc; uint8_t icon, legacy;   // static home icon: no borrowed texture when key is zero
         uint8_t *still;   // live page: the registered image while data holds frames (orig is the game's)
@@ -966,9 +968,10 @@ static void card_update(void) {            // the card shows the first ready app
 static uint64_t g_gobj, g_goff, g_gity, g_gbty;
 struct gobj { uint32_t id; uint64_t item_e, box_e; };
 static struct gobj GO[32]; static int g_ngo;
+static double g_home_t;   // when this phone open's home screen (its app list) was first seen
 static void grid_seen(uint64_t o, uint64_t off) {
     if (!heap(o) || off > 0x400 || (o == g_gobj && off == g_goff)) return;
-    g_gobj = o; g_goff = off; L("grid: app list on %lx +%lx", (unsigned long)o, (unsigned long)off);
+    g_gobj = o; g_goff = off; g_home_t = phone_now(); L("grid: app list on %lx +%lx", (unsigned long)o, (unsigned long)off);
     uint64_t go[3] = {o, off + 8, rq(o)}; dw(GOBJ, go, sizeof go);
 }
 #define GAME_MAX 32           // the game's own apps change through the story: g.asm counts them in each list (GGAME, CTL+0x764)
@@ -1345,7 +1348,8 @@ static void pages_alloc(double t) {   // one object at a time, through the model
 static int pages_applied(void) { return (int32_t)(rdw(PGDONE) - g_pggen) >= 0; }
 static void pages_sync(void) {     // the values, when they changed: one generation for the G cave
     int icon[HP_SLOTS]; uint32_t v[HP_NVAL];
-    for (int i = 0; i < HP_SLOTS; i++) { int k = g_pgslot[i]; icon[i] = k < 0 || !A[k].used ? 0 : A[k].id == ICON_BASE + (uint32_t)k ? NGLYPHS + 1 + k : A[k].glyph + 1; }   // (its painted icon, as on page 1)
+    for (int i = 0; i < HP_SLOTS; i++) { int k = g_pgslot[i]; icon[i] = k < 0 || !A[k].used ? 0 : A[k].id == ICON_BASE + (uint32_t)k && A[k].icon_t && A[k].icon_t < g_home_t ? NGLYPHS + 1 + k : A[k].glyph + 1; }
+    // (its painted icon, as on page 1, if it came in before this home screen was built: else its glyph till the next open)
     hp_values(v, hp_page_value(g_pgrun && g_pgn2 > 0, g_pgpage), g_pgfocus, icon);
     if (g_pgsent && !memcmp(v, g_pgval, sizeof v)) return;
     uint64_t ty = g_htype; if (!ty) return;
@@ -1408,6 +1412,7 @@ static void wk_poll(uint32_t *seen) {
     static double tw, tl; static uint32_t lost; double t = phone_now();
     if (t - tw > 1) { tw = t; uint32_t want = g_htype != 0; if (rdw(WHINT) != want) w32(WHINT, want); }   // (a new game, or a phoned that took over: learnt again)
     uint32_t wi = rdw(WIDX);
+    if ((int32_t)(wi - *seen) < 0) *seen = wi;   // (a new game's control block starts again at 0)
     if (wi - *seen > 16) { lost += wi - *seen - 16; *seen = wi - 16; }
     if (lost && t - tl > 5) { tl = t; L("walker: %u hits lost (the ring filled before they were read)", lost); lost = 0; }
     for (; *seen != wi; (*seen)++) {
