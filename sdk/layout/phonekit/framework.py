@@ -270,7 +270,7 @@ PG_FOCUS_NONE = 127
 PG_DOTS_H = 64.0   # the bottom grid row (16 px without pages) with the page dots in it: lifts the name pill (it runs
                    # ~16 px past its rows) and leaves the dots room under it (28 px: the dot sat under the pill)
 PG_F1, PG_F2 = 0, 64   # the focus value after a page change to page 1 / 2 (home_pages.h HP_FOCUS_P1 / _P2)
-GRID_LIST, GRID_P2 = 4, 9   # the home grid's children: the game's 7 (WPAN_AppList is 4), the card, our name, page 2
+GRID_REST, GRID_LIST, GRID_P2 = 0, 4, 9   # (0: RECT_HomeScreenBG) the home grid's children: the game's 7 (WPAN_AppList is 4), the card, our name, page 2
 PG_PAINTED = len(GLYPHS) + 1   # a tile's int for an app's painted icon r (after glyph + 1): phoned's NGLYPHS + 1 + r
 def PG_PAGE(): return PG_MODEL + '._widgetHeaderText'
 def PG_FOCUS(): return PG_MODEL + '._widgetSubheaderText'
@@ -324,10 +324,11 @@ def _pages(t, grid, scr, lr):
     # the grid's own setFocus (the game's: its _focusedIndex) also takes the shown page's panel: a page's first icon
     # alone kept the D-pad on the card (hiding the other page gave the card the focus; the grid still pointed there)
     # The game's own value for it (_focusedIndex) is GRID_LIST (4) on every open (-1 closed): page 1 sets the same.
-    # Never PG_FOCUS_NONE through: at rest between page changes the grid gets GRID_LIST - 1 (the widgets), so each page
-    # change is still a change (3 -> 4 / 9) and the game's own value never sees 127 (with 127 its Cross opened the card
-    # app; without page 1's the list's new items left the D-pad on the card)
-    grid.kid('BindingSet').kid('LinkRequests').append(fmap({PG_FOCUS_NONE: GRID_LIST - 1, PG_F1: GRID_LIST, PG_F2: GRID_P2}))
+    # Never PG_FOCUS_NONE through: at rest between page changes the grid gets GRID_REST (the background, a value the
+    # game sets too), so each page change is still a change (0 -> 4 / 9) and the game's own value never sees 127 (with
+    # 127 its Cross opened the card app; without page 1's the list's new items left the D-pad on the card). Not 3, the
+    # widgets: a widget it reached stayed lit next to the icons and took Cross (0.2.9 test)
+    grid.kid('BindingSet').kid('LinkRequests').append(fmap({PG_FOCUS_NONE: GRID_REST, PG_F1: GRID_LIST, PG_F2: GRID_P2}))
     # the game's page dots, on our page value: shown with a page 2, dot 1 / 2 lit on page 1 / 2 (dots 3..8: never)
     def rebind(link, path, was):
         p_ = link.kid('BindingSetup').kid('Path'); p_.check_text(was); p_.set_text(path)
