@@ -252,7 +252,7 @@ def _card(t, grid, rows):
     a = lm.clone(); a.rename('topMargin'); a.set_raw(struct.pack('<d', 16.0))
     t.named('WPAN_AppList').kid('LayoutParams').insert(0, a)
 
-# ---- home screen pages (0.2.9; phoned serves this version of homescreen_main only while phoned/pages exists) ----
+# ---- home screen pages (0.2.9; phoned serves this version of homescreen_main unless phoned/no_pages exists) ----
 # Page 1 is the game's own app list (its apps, then as many of ours as fit). Ours past that go to page 2: a copy of the
 # list's wrap panel holding PG_SLOTS tiles of our own, each showing the icon phoned puts in its slot. L1 / R1 switch
 # (our tab control, on while there is a page 2) and the game's page dots show the page. All values are phoned's, in
@@ -433,7 +433,7 @@ def build(out):
     L.append('static const uint32_t CARD_EV_HASH[3] = {%s};   // the card controls (CARD_EVENTS)' % ','.join('0x%08xu' % joaat(e.lower()) for e in CARD_EVENTS))
     L.append('#define CARD_CONTROLS 0x%x\n#define CARD_PLAYING 0x%x\n#define CARD_HOTKEY 0x%x' % (CARD_CONTROLS, CARD_PLAYING, CARD_HOTKEY))
     L.append('#define CARD_OPEN_HASH 0x%08xu' % joaat(CARD_OPEN.lower()))
-    prog = home(pages=True).bytes()   # homescreen_main with pages (phoned/pages)
+    prog = home(pages=True).bytes()   # homescreen_main with pages (unless phoned/no_pages)
     L.append('static const uint8_t PROG_home_pages[] = {%s};' % ','.join(map(str, prog)))
     L.append('static const char *const PG_NAMES[%d] = {%s};   // the page models (PhoneHome, PhoneTiles<k>)' % (1 + len(PG_TILE_MODELS), ','.join(map(_cstr, [PG_MODEL] + PG_TILE_MODELS))))
     L.append('static const uint32_t PG_FOCUS_HASH[%d] = {%s};   // page-2 tiles\' focus (PG_FOCUS_EV)' % (PG_SLOTS, ','.join('0x%08xu' % joaat(e.lower()) for e in PG_FOCUS_EV)))

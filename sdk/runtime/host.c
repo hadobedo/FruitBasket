@@ -771,7 +771,7 @@ static void edit_poll(void) {
         if (os > ORIG_MAX || dr(op, orig, os)) { L("%s: the original (%u bytes) could not be read", FILES[i].name, os); w32(te + 0x20, 2); continue; }
         if (rdw(te + 0x20) != 4 || rdw(te + 0x1c) != req) { L("%s: the load gave up while it was read", FILES[i].name); continue; }   // copy not trusted
         int icons = g_icons && !strcmp(FILES[i].name, "app_tile");
-        int pages = !strcmp(FILES[i].name, "homescreen_main") && pages_want();   // (phoned/pages: the home screen with pages)
+        int pages = !strcmp(FILES[i].name, "homescreen_main") && pages_want();   // (the home screen with pages unless phoned/no_pages)
         int n = pages ? edit_run(PROG_home_pages, sizeof PROG_home_pages, orig, os, out, EDIT_CAP, work, EDIT_WORK) :
                 edit_run(icons ? PROG_tile_icons : FILES[i].prog, icons ? sizeof PROG_tile_icons : FILES[i].proglen, orig, os, out, EDIT_CAP, work, EDIT_WORK);
         if (n < 0) { L("%s: not edited (%s): the game keeps its own", FILES[i].name, edit_why()); w32(te + 0x20, 2); continue; }
@@ -1290,14 +1290,14 @@ static int rows_event(const uint32_t e4[4]) {   // a list row's Cross or focus: 
     return 1;
 }
 
-// ---- home screen pages (0.2.9, off unless phoned/pages exists): our apps past what page 1 holds go to page 2 ----
+// ---- home screen pages (0.2.9, on unless phoned/no_pages exists): our apps past what page 1 holds go to page 2 ----
 // Page 1 is the game's list as always (its apps, then as many of ours as fit: pages_take). Page 2 is the framework's
 // own tiles (framework.py _pages), bound to five objects of the models' class that phoned makes and names: PhoneHome
 // (the page, the focus) and PhoneTiles0..3 (two tiles' icons each). The G cave writes their values (g.asm pgsvc), checked
 // against our class first. L1 / R1 (our tab control) switch; the game's page dots follow PhoneHome. Nothing of the game's
 // own (its list, _tabCount, _currentTab) is written. The probe (phoned/pages_probe) only reads.
 #include "home_pages.h"
-#define PG_ON    PDIR "/pages"         // on (for testing); a number in it: the icons page 1 holds (default HP_CAP)
+#define PG_ON    PDIR "/pages"         // (on by default since 0.2.9) a number in it: the icons page 1 holds (else HP_CAP / _NOCARD)
 #define PG_OFF   PDIR "/no_pages"      // off, whatever else says (no page 2; the next game gets the game's own home screen)
 #define PG_PROBE PDIR "/pages_probe"   // log the game's own _tabCount, _currentTab, _focusedIndex and the tab events
 #define PG_STATE PDIR "/pages.state"   // "<session> <layout> <entries>": a phoned taking over in the same game keeps them
@@ -1312,7 +1312,7 @@ static int rows_event(const uint32_t e4[4]) {   // a list row's Cross or focus: 
 static int g_pglayout, g_pgloaded, g_pgcheck;   // this game's home screen has the page edits; pages.state read; its entries to check
 static int g_pgst;              // our objects: 0 make the next (or adopt), 1 + i object i requested, 6 ready, 9 none this game
 static uint64_t g_pgent[PG_NOBJ]; static double g_pgt;
-static int g_pgrun, g_pgcap = HP_CAP;   // phoned/pages (and no no_pages); the icons page 1 holds
+static int g_pgrun, g_pgcap = HP_CAP;   // on (no phoned/no_pages); the icons page 1 holds
 static int g_pgpage = 1, g_pgn2, g_pgslot[HP_SLOTS] = {-1, -1, -1, -1, -1, -1, -1, -1}, g_pggame;   // page shown; page 2's apps (A index)
 static uint32_t g_pgval[HP_NVAL], g_pggen, g_pgcnt; static int g_pgsent;   // the values written, their generation; GCNT seen
 #define PG_FOCUS_WAIT 0.3   // s after a page change before its first icon takes the focus: hiding the other page drops its
@@ -1334,11 +1334,11 @@ static void pages_load(void) {     // (entries are checked once the models' clas
     if (lay) L("pages: this game's home screen has pages (pages.state)");
 }
 static int pages_want(void) {      // serve the home screen with pages? (when the game loads it: once a game)
-    return !access(PG_ON, F_OK) && access(PG_OFF, F_OK);
+    return access(PG_OFF, F_OK) != 0;   // on unless phoned/no_pages
 }
 static void pages_served(void) {
     if (!g_pgloaded) pages_load();
-    g_pglayout = 1; pages_save(); L("pages: the home screen has pages (phoned/pages); page 1 holds %d icons", g_pgcap);
+    g_pglayout = 1; pages_save(); L("pages: the home screen has pages; page 1 holds %d icons", g_pgcap);
 }
 static void pages_lost(int game) { // the models went (a loading change), or the game: ours with them
     memset(g_pgent, 0, sizeof g_pgent); g_pgst = g_pgsent = g_pgn2 = g_pgfst = g_pgcheck = 0; g_pgpage = 1; g_pgfocus = HP_FOCUS_NONE;
@@ -1437,7 +1437,7 @@ static void pages_tick(double t) {
     if (!g_pgloaded) pages_load();
     pages_probe(t);
     if (t - tf > 1) { tf = t;   // the switch files (and page 1's size), once a second
-        char *c = fb_slurp(PG_ON, 32, NULL); int run = c && access(PG_OFF, F_OK), cap = hp_cap(c, g_card >= 0 ? HP_CAP : HP_CAP_NOCARD); free(c);   // (the card takes ~1.5 icon rows)
+        char *c = fb_slurp(PG_ON, 32, NULL); int run = access(PG_OFF, F_OK) != 0, cap = hp_cap(c, g_card >= 0 ? HP_CAP : HP_CAP_NOCARD); free(c);   // (the card takes ~1.5 icon rows)
         if (run != g_pgrun || cap != g_pgcap) { if (run != g_pgrun) L("pages: %s", run ? "on" : "off"); g_pgrun = run; g_pgcap = cap; g_gdirty = 1; } }
     if (!g_pglayout || g_pgst == 9) return;
     if (g_pgcheck && live() && g_htype) {   // a phoned before us made them: they must still be ours (names can't be made twice)
@@ -3487,7 +3487,7 @@ int main(void) {
         if (state == 2) edit_poll();      // first: a load is waiting on it
         if (g_warm.fn && gm_prepare(g_warm.slot) < 0) g_warm.retry = t + 5;
         wk_poll(&wseen); PROF(4); model_tick(t); ui_tick(t); nc_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); gwant_tick(t); gfocus_tick(t); rows_tick(t); PROF(6); pics_tick(t); PROF(7);
-        pages_tick(t);   // home screen pages (phoned/pages)
+        pages_tick(t);   // home screen pages
         fo_seen(&g_ffast, rdw(AREQ), t);   // (the setup chain moving: 1 ms polls, first_open.h)
         { static double tf; if (t - tf > 1) { tf = t; int o = !access(FASTOFF, F_OK);
             if (o != g_fastoff) { g_fastoff = o; L("first open: %s", o ? "no_fast_setup: the lazy setup (lists as each step is done)" : "fast setup on"); } } }

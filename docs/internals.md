@@ -143,7 +143,7 @@ cave was fast enough to find the list with 1 of the game's 14 apps and put ours 
 `GWANT` (`CTL+0x76c`) of the game's apps: the count phoned knows (grid_learn's, then `GGAME`). When the open phone's
 list stays short of it for 3 s (the story took an app away), phoned lowers it, so ours never wait for good.
 
-## Home screen pages (0.2.9, a test: off unless `phoned/pages` exists)
+## Home screen pages (0.2.9, on unless `phoned/no_pages` exists)
 
 Page 1 holds 16 icons (4 rows of 4) under the card, 20 when no app has the card (it's about 1.5 icon rows tall). A
 5th row under the card sat under the name pill and the page dots on the console. With more, our apps past that go to a second page:

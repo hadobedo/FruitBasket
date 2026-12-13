@@ -2,7 +2,7 @@
 
 ## 0.2.9
 
-- **The home screen has pages!** When there are too many apps for one screen, the extra ones should go to a second page, switch with L1 / R1 (off for now while it's tested)
+- **The home screen has pages!** When there are too many apps for one screen, the extra ones should go to a second page, switch with L1 / R1
 - The first time you open the phone in a game, our apps should show up quicker and all at once with their own icons, instead of popping in one by one
 - FruitBasket and app logs no longer fill up your drive
 - For developers: apps can show [PS5 popups](docs/apps.md#notifications) over the game
