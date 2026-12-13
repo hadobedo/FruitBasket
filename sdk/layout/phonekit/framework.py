@@ -323,7 +323,9 @@ def _pages(t, grid, scr, lr):
     wlr.append(fmap({PG_F1: 0}))
     # the grid's own setFocus (the game's: its _focusedIndex) also takes the shown page's panel: a page's first icon
     # alone kept the D-pad on the card (hiding the other page gave the card the focus; the grid still pointed there)
-    grid.kid('BindingSet').kid('LinkRequests').append(fmap({PG_F1: GRID_LIST, PG_F2: GRID_P2}))
+    # (page 2 only: on page 1 the grid's focus is the game's - its setFocus is bound to the game's _focusedIndex, and
+    # our GRID_LIST there made the game's Cross open the card app instead of the focused icon, 0.2.9 test)
+    grid.kid('BindingSet').kid('LinkRequests').append(fmap({PG_F2: GRID_P2}))
     # the game's page dots, on our page value: shown with a page 2, dot 1 / 2 lit on page 1 / 2 (dots 3..8: never)
     def rebind(link, path, was):
         p_ = link.kid('BindingSetup').kid('Path'); p_.check_text(was); p_.set_text(path)
