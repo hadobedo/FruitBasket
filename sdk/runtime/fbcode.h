@@ -11,7 +11,7 @@
 // - near: a rel32 hook site (call/jmp cave from there); 0 when the block is reached through absolute pointers.
 // - Code must run at any address: rel32 to game code is fixed up when writing (target - (insn_end)), or absolute.
 // - Execute-only memory: never read data from the block (it faults); data goes in the game's writable memory.
-// Header-only: copy fbcode.h + proto.h into a payload; the FruitBasket SDK's apps have phone_code_alloc (phone.h).
+// Header-only: add -I<FruitBasket>/sdk/runtime to use the submodule directly. Apps have phone_code_alloc (phone.h).
 #pragma once
 #include <stdint.h>
 #include <string.h>

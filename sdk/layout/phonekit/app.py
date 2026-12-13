@@ -10,7 +10,10 @@ from .game import (game_nodes, load, original, kid, kids, text, attr, set_text, 
 from .framework import GLYPHS, MODELS
 from . import picture
 import re
-FB_VERSION = re.search(r'#define FB_VERSION\s+"([^"]+)"', open(os.path.join(os.path.dirname(__file__), '../../runtime/proto.h')).read()).group(1)
+with open(os.path.join(os.path.dirname(__file__), '../../runtime/proto.h')) as f:
+    proto = f.read()
+FB_VERSION = re.search(r'#define FB_VERSION\s+"([^"]+)"', proto).group(1)
+FB_SDK_VERSION = re.search(r'#define FB_SDK_VERSION\s+"([^"]+)"', proto).group(1)
 
 BACK_ENABLED = True   # Circle: per-page behaviors (page 0: exit; others: their parent)
 MAX_BINDINGS = 32
@@ -545,7 +548,7 @@ class App:
             open(os.path.join(out, 'rbf', 'screen%s%s.rbf' % (suffix, '' if n == 0 else '_p%d' % n)), 'wb').write(b)
         return bs
     def _app_json(self, path):
-        json.dump({'name': self.name, 'slug': self.slug, 'version': self.version, 'fruitbasket': FB_VERSION,
+        json.dump({'name': self.name, 'slug': self.slug, 'version': self.version, 'fruitbasket': FB_VERSION, 'sdk': FB_SDK_VERSION,
                    'description': self.description, **({'depiction': self.depiction} if self.depiction else {}), 'changes': self.changes, **({'author': self.author} if self.author else {}),
                    'requires': [{'name': a, 'url': b} for a, b in self.requires], 'depends': self.depends, **({'game': self.game} if self.game else {})}, open(path, 'w'), indent=1)
 

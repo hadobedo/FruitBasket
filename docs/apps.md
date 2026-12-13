@@ -23,6 +23,12 @@ An installed app lives in `/data/fruitbasket/apps/<slug>/`: `app.elf`, `app.json
 optional `icon.bc7`, its log and its own files. `phoned` starts every installed app when it starts and restarts an app that dies (up to
 3 times). An app that stops itself (`stop` trigger) stays stopped. A file named `disabled` in the folder skips it.
 
+### SDK version
+
+The app's start log and `app.json` (`"sdk"`) show which SDK built it (`FB_SDK_VERSION` in `proto.h`).
+For a separate payload, add `-I<FruitBasket>/sdk/runtime` to your compiler flags, replacing `<FruitBasket>` with
+the path to your FruitBasket submodule. Include `fbcode.h`, `proto.h` or `fbgame.h` directly. No copies needed.
+
 ## layout.py
 
 ```python

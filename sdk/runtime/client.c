@@ -544,7 +544,7 @@ int main(void) {
     mkdir(FB_ROOT, 0777); mkdir(FB_APPS, 0777); mkdir(DIR, 0777);
     log_open(); unlink(DIR "/stop");
     struct timeval tv; gettimeofday(&tv, NULL); g_token = (uint32_t)(tv.tv_sec * 1000003u ^ tv.tv_usec ^ (getpid() << 16));
-    L("---- %s %s start (FruitBasket %s, screen %u bytes, %d events)", APP_NAME, APP_VERSION, FB_VERSION, (unsigned)sizeof APP_SCREEN, APP_NEVENTS);
+    L("---- %s %s start (FruitBasket %s, SDK %s, screen %u bytes, %d events)", APP_NAME, APP_VERSION, FB_VERSION, FB_SDK_VERSION, (unsigned)sizeof APP_SCREEN, APP_NEVENTS);
     char tok[32]; snprintf(tok, sizeof tok, "%08x", g_token);
     { FILE *o = fopen(DIR "/owner", "w"); if (o) { fputs(tok, o); fclose(o); } }   // the newest run of this app wins
     { FILE *o = fopen("/data/gta6-fm/" APP_SLUG "/owner", "r+"); if (o) { fputs(tok, o); fclose(o); } }   // a pre-0.1 run: exits
