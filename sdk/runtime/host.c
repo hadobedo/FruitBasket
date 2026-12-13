@@ -3643,6 +3643,51 @@ static void pending_apply(const char *why) {
 
 #include "owntex.c"
 
+// First run of a new version: test leftovers and the logs of apps that are gone. Once per FruitBasket version
+// (phoned/cleaned). Never an app's own data: an app folder goes only when it has no app.elf and nothing but the files a
+// run leaves (logs, owner, started, booted, triggers); temporary install files only once they're 10 minutes old.
+#define CLEANED PDIR "/cleaned"
+static int clean_byproduct(const char *slug, const char *n) {
+    static const char *const K[] = {"owner", "started", "booted", "stop", "disabled", "install.log", "install.log.1"};
+    for (size_t i = 0; i < sizeof K / sizeof *K; i++) if (!strcmp(n, K[i])) return 1;
+    size_t l = strlen(slug);
+    return !strncmp(n, slug, l) && (!strcmp(n + l, ".log") || !strcmp(n + l, ".log.1"));
+}
+static void cleanup_once(void) {
+    char *was = fb_slurp(CLEANED, 32, NULL); int done = was && !strncmp(was, FB_VERSION "\n", strlen(FB_VERSION) + 1); free(was);
+    if (done) return;
+    static const char *const OLD[] = {"candidate", "writer", "flipms", "logsync", "dbg_noguard", "toasts_test", "toast_pic",
+        "pages_probe", "killfg.log", "codetest.log", "codewtest.log", "rodtest.log", "vmmap.txt"};
+    int files = 0, dirs = 0; char p[512];
+    for (size_t i = 0; i < sizeof OLD / sizeof *OLD; i++) { snprintf(p, sizeof p, PDIR "/%s", OLD[i]); if (!unlink(p)) files++; }
+    g_logsync = 0;
+    DIR *d = opendir(FB_APPS); struct dirent *e;
+    while (d && (e = readdir(d))) {
+        if (e->d_name[0] == '.' || strlen(e->d_name) > 64) continue;
+        char dir[256]; snprintf(dir, sizeof dir, FB_APPS "/%s", e->d_name);
+        struct stat st; if (stat(dir, &st) || !S_ISDIR(st.st_mode)) continue;
+        snprintf(p, sizeof p, "%s/app.elf", dir); int installed = !stat(p, &st), other = 0;
+        DIR *a = opendir(dir); struct dirent *f;
+        while (a && (f = readdir(a))) {
+            if (!strcmp(f->d_name, ".") || !strcmp(f->d_name, "..")) continue;
+            snprintf(p, sizeof p, "%s/%s", dir, f->d_name); size_t n = strlen(f->d_name);
+            int tmp = (f->d_name[0] == '.' && n > 4 && !strcmp(f->d_name + n - 4, ".tmp")) || !strcmp(f->d_name, "app.json.tmp");
+            if (tmp && !stat(p, &st) && S_ISREG(st.st_mode) && time(NULL) - st.st_mtime > 600) { if (!unlink(p)) files++; continue; }
+            if (installed || !clean_byproduct(e->d_name, f->d_name)) other = 1;
+        }
+        if (a) closedir(a);
+        if (installed || other) continue;
+        a = opendir(dir);
+        while (a && (f = readdir(a))) { if (f->d_name[0] == '.' && (!f->d_name[1] || !strcmp(f->d_name, ".."))) continue;
+            snprintf(p, sizeof p, "%s/%s", dir, f->d_name); if (!unlink(p)) files++; }
+        if (a) closedir(a);
+        if (!rmdir(dir)) dirs++;
+    }
+    if (d) closedir(d);
+    L("cleanup (first run of %s): %d old files, %d folders of apps that are gone", FB_VERSION, files, dirs);
+    fb_put(CLEANED, FB_VERSION "\n", strlen(FB_VERSION) + 1);
+}
+
 int main(void) {
     mkdir(ROOT, 0777); mkdir(PDIR, 0777); mkdir(FB_APPS, 0777);
     struct stat ls; g_logsync = !stat(PDIR "/logsync", &ls);
@@ -3651,6 +3696,7 @@ int main(void) {
     L("---- FruitBasket %s phoned %s start (protocol %d, %d framework files, %u bytes)", FB_VERSION, PHONED_VERSION, PH_VER, NFILES, TOTAL + APPAREA);
     if (g_logsync) L("logsync on: every log line goes to the drive at once (remove 'logsync' to stop)");
     if (handoff("start")) { log_close(); return 0; }   // a newer phoned is installed: it runs instead
+    cleanup_once();
     fb_put(PDIR "/version", PHONED_VERSION " hot apps nc code data live\n", strlen(PHONED_VERSION " hot apps nc code data live\n"));   // (FruitBasket shows it: Installed; "hot": a newer phoned with these springboards takes over while the game runs; "apps": app updates show at once (PH_REG_TAGGED), FruitBasket's own once you leave it; "nc": native calls with the phone closed (NCREQ 4, pp.asm))
     unlink(PDIR "/stale");
     { char c[64]; int n = snprintf(c, sizeof c, "ctl %#llx %08x\n", (unsigned long long)CTL, CTL_LAYOUT); fb_put(FB_CTL_FILE, c, (size_t)n); }   // (apps: fbutil.h fb_ctl)

@@ -570,6 +570,7 @@ its bytes from the game's eboot. Payloads use `fb_sym(pid, name)` from [fbgame.h
   the first eight loads per game, FruitBasket's swaps and failures. Delete the file and restart the host to turn it off
 - Chasing a console crash: create an empty `/data/fruitbasket/phoned/logsync` and restart the host. Each log line then
   goes to the drive at once, so the end of the log survives. It writes a lot, so delete the file when you're done
+  (a new FruitBasket version deletes it on its first start)
 - Lists acting up: create an empty `/data/fruitbasket/phoned/no_rows` and restart the host. Lists are then off, and
   apps with a list show their Needs screen. Delete the file and restart the host to turn them back on
 - Stop an app: create the file `/data/fruitbasket/apps/<slug>/stop`. Stop the host: `/data/fruitbasket/phoned/stop`

@@ -18,6 +18,8 @@ a control block (CTL) in free memory. Apps talk to the host over UDP.
 ```
 /data/fruitbasket/
   phoned/         phoned.log, owner (newest host wins), triggers: stop, killgame
+                  cleaned: the version whose first-run cleanup ran (cleanup_once: test leftovers, logsync,
+                  the folders of apps that are gone when they hold only logs and run files)
                   switches (kept, not consumed): pages (page 1's icon count), no_pages, no_options,
                   no_fast_setup (the first phone open's setup as before 0.2.9), logsync (crash hunting),
                   no_toasts (game toasts off)

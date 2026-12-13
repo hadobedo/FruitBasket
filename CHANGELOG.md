@@ -2,18 +2,22 @@
 
 ## 0.2.9
 
-- **The home screen has pages!** When there are too many apps for one screen, the extra ones should go to a second page, switch with L1 / R1
-- The first time you open the phone in a game, our apps should show up quicker and all at once with their own icons, instead of popping in one by one
-- FruitBasket and app logs no longer fill up your drive
-- For developers: apps can show [GTA's own popups](docs/apps.md#the-games-own-toasts-and-help-text), with your app's icon, and its help text box
-- For developers: apps can open the [PS5 keyboard](docs/apps.md#text-input) over the game to let players type
-- For developers: apps can show [PS5 popups](docs/apps.md#notifications) over the game
-- For developers: apps can read and write the game's memory from any thread without freezing the console, and say which game version they're made for. See [The game's memory](docs/apps.md#the-games-memory)
-- For developers: apps can call the game's natives without getting in each other's way, and look up game addresses that FruitBasket checks against your game version. See [Native calls](docs/apps.md#native-calls) and [Game addresses](docs/apps.md#game-addresses)
-- For developers: let FruitBasket put the jump at your hook site in the game's code, so two mods can't trip over the same site. See [Hook sites](docs/apps.md#hook-sites)
-- For developers: apps can [save settings](docs/apps.md#settings) with a few lines of code
-- For developers: apps can show a real list of up to 32 rows with icons and values, filled from C. See [Lists](docs/apps.md#lists)
-- For developers: check which [SDK version](docs/apps.md#sdk-version) built an app in its log or `app.json`
+- **The home screen has pages!** When there are too many apps for one screen, the extra ones go to a second page. Switch with L1 / R1, or keep going with the D-pad past the last icon
+- The first time you open the phone in a game, our apps should come in with their own icons instead of plain ones. They still take a moment to show up
+- Options can work as Start in apps that support it, like [Digamma](https://github.com/Bentley734/Digamma) by Bentley734, instead of pausing GTA
+- FruitBasket and app logs no longer fill up your drive, and the first start of 0.2.9 clears out old leftover files
+
+**For developers**
+
+- Apps can show [GTA's own popups](docs/apps.md#the-games-own-toasts-and-help-text) with your app's icon, GTA's help text box, and [PS5 popups](docs/apps.md#notifications)
+- Apps can open the [PS5 keyboard](docs/apps.md#text-input) over the game to let players type
+- Apps can show a real list of up to 32 rows with icons and values, filled from C. See [Lists](docs/apps.md#lists)
+- Apps can [save settings](docs/apps.md#settings) with a few lines of code
+- Live pages can take [Options as Start](docs/apps.md#options-as-start)
+- Apps can read and write the game's memory from any thread without freezing the console, and say which game version they're made for. See [The game's memory](docs/apps.md#the-games-memory)
+- Apps can call the game's natives without getting in each other's way, and look up game addresses that FruitBasket checks against your game version. See [Native calls](docs/apps.md#native-calls) and [Game addresses](docs/apps.md#game-addresses)
+- Let FruitBasket put the jump at your hook site in the game's code, so two mods can't trip over the same site. See [Hook sites](docs/apps.md#hook-sites)
+- Check which [SDK version](docs/apps.md#sdk-version) built an app in its log or `app.json`
 
 ## 0.2.8
 
