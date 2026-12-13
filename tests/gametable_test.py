@@ -41,6 +41,8 @@ static int prw(uint64_t va, void *b, size_t n, int w) {   /* the game's code: 0x
 /* phoned's hook ledger (host.c hk_*): a mod's jump at a table entry, with the game's bytes it replaced */
 static struct { char tag[32]; uint64_t at; uint32_t n; uint8_t orig[16]; } g_hk[4]; static int g_hkn;
 static void hk_load(void) {}
+#define TX_LO 0x1000ull   /* the made-up game's own code */
+#define TX_HI 0x1100ull
 /*@HOST@*/
 static void put(const char *name, const char *text) {
     char p[512]; snprintf(p, sizeof p, "%s/%s", DIR, name); FILE *f = fopen(p, "w"); fputs(text, f); fclose(f); }
@@ -74,6 +76,19 @@ int main(void) {
     g_pid = 10; sym_tick(t += 1); CHECK(fb_sym(10, "CODE_A") == 0x1010);
     g_hkn = 0; g_pid = 11; sym_tick(t += 1); CHECK(fb_syms_ready(11) && !fb_sym(11, "CODE_A"));   /* without it: not this build */
     code[0x12] = 0x12; code[0x13] = 0x13;
+    /* another mod's jump at CODE_A, written by itself (out of the game's code, nops after it), and a mod chained to it
+       through the hook sites (the ledger's bytes are that jump): checked past it */
+    { int32_t rel = 0x7000 - (0x1010 + 5); code[0x10] = 0xe9; memcpy(code + 0x11, &rel, 4); code[0x15] = code[0x16] = 0x90; }
+    g_pid = 12; sym_tick(t += 1); CHECK(fb_sym(12, "CODE_A") == 0x1010);
+    uint8_t own[8]; memcpy(own, code + 0x10, 8); memcpy(g_hk[0].orig, own, 8); g_hkn = 1; g_hk[0].at = 0x1010; g_hk[0].n = 8;
+    { int32_t rel = 0x9000 - (0x1010 + 5); memcpy(code + 0x11, &rel, 4); }
+    g_pid = 13; sym_tick(t += 1); CHECK(fb_sym(13, "CODE_A") == 0x1010);
+    g_hkn = 0; memcpy(code + 0x10, own, 8);
+    code[0x1e] ^= 0xff; g_pid = 14; sym_tick(t += 1); CHECK(fb_syms_ready(14) && !fb_sym(14, "CODE_A"));   /* the rest differs: not this build */
+    code[0x1e] ^= 0xff;
+    { int32_t rel = 0x1080 - (0x1010 + 5); memcpy(code + 0x11, &rel, 4); }   /* a jump into the game's own code: compared as it is */
+    g_pid = 15; sym_tick(t += 1); CHECK(fb_syms_ready(15) && !fb_sym(15, "CODE_A"));
+    for (int i = 0x10; i < 0x18; i++) code[i] = (uint8_t)i;
     g_pid = -1; sym_tick(t += 1); CHECK(!fb_syms_ready(9) && !fb_sym(9, "CODE_A"));   /* the game closed */
     puts("game table ok");
     return 0;

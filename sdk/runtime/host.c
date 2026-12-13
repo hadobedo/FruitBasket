@@ -2945,16 +2945,28 @@ static int sym_matched(const char *name, uint64_t addr) {   // 1: this game's ta
     return 0;
 }
 static int sym_done(void) { return g_sympid > 0 && g_sympid == g_pid; }   // this game's addresses are checked
-static int sym_check(const struct gsym *t, int n, uint8_t *ok, int *unread) {   // matches; ok[i] per entry
+// A mod's jump that didn't go through phoned (it writes game code itself) at an entry's start: jmp rel32 out of the
+// game's own code (to the padding after it, the code space, a payload's memory), then the nops that fill the
+// instruction it cut. The bytes after it are compared instead (8 at least). A jump into the game's own code is the
+// game's: compared as usual. Its target, 0: not one.
+static uint64_t sym_modjump(const uint8_t b[16], uint64_t at, const uint8_t want[16]) {
+    if (b[0] != 0xe9 || want[0] == 0xe9) return 0;
+    int32_t rel; memcpy(&rel, b + 1, 4); uint64_t to = at + 5 + (int64_t)rel;
+    if (to >= TX_LO && to < TX_HI) return 0;
+    int k = 5; while (k < 8 && b[k] == 0x90 && want[k] != 0x90) k++;
+    return memcmp(b + k, want + k, 16 - k) ? 0 : to;
+}
+static int sym_check(const struct gsym *t, int n, uint8_t *ok, int *unread) {   // matches; ok[i] per entry (2: past a mod's jump)
     int m = 0; *unread = 0;
     for (int i = 0; i < n; i++) {
         uint8_t b[16]; ok[i] = 0;
         uint64_t at = t[i].site ? t[i].site : t[i].addr;
         if (prw(at, b, sizeof b, 0)) { (*unread)++; continue; }
-        hk_load();   // a mod's jump phoned wrote there (fb_hook_write): compared as the game's own bytes, kept in the ledger
+        hk_load();   // a mod's jump phoned wrote there (fb_hook_write): compared as the bytes it replaced, kept in the ledger
         for (int h = 0; h < g_hkn; h++) for (uint32_t k = 0; k < g_hk[h].n; k++) {
             uint64_t x = g_hk[h].at + k; if (x >= at && x < at + sizeof b) b[x - at] = g_hk[h].orig[k]; }
         if (!memcmp(b, t[i].b, sizeof b)) { ok[i] = 1; m++; }
+        else if (sym_modjump(b, at, t[i].b)) { ok[i] = 2; m++; }   // (those bytes were another mod's jump: FruityMusic chains to one)
     }
     return m;
 }
@@ -2978,6 +2990,7 @@ static void sym_tick(double t) {
     o += snprintf(b + o, cap - o, "game %d %s\n", (int)g_pid, best >= 0 ? GSYM_TABLES[best].version : v[0] ? v : "unknown");
     for (int i = 0; best >= 0 && i < GSYM_TABLES[best].n; i++) {
         const struct gsym *e = &GSYM_TABLES[best].t[i];
+        if (ok[i] == 2) L("game addresses: %s (%#lx) has another mod's jump at its start: checked past it", e->name, (unsigned long)e->addr);
         if (ok[i]) n++, o += snprintf(b + o, cap - o, "%s %#lx\n", e->name, (unsigned long)e->addr);
         else { o += snprintf(b + o, cap - o, "# left out: %s\n", e->name);
                if (i - n < 8) L("game addresses: %s (%#lx) isn't this build's: left out", e->name, (unsigned long)e->addr); }   // (the rest: in the file)
