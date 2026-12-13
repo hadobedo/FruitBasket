@@ -27,6 +27,14 @@ NEWARR equ 0x139aa30
 GIN   equ CTL+0x768          ; u32 1 while gappend runs: its notice can bring the script back into it (no nesting)
 GGAME equ CTL+0x764          ; u32 the game's own apps at the start of the list (before the first of ours)
 NEW_LEN   equ 32
+; home screen pages (host.c pages_*): the values of our page models (PhoneHome, PhoneTiles0..3: objects of the
+; hint-widget class, two 8-byte ints at +8 / +0x18), applied when the host's generation PGREQ isn't PGDONE yet
+PGREQ  equ CTL+0x770         ; u32 the host's generation
+PGDONE equ CTL+0x774         ; u32 the generation applied in full
+PGTY   equ CTL+0x778         ; u64 the objects' class (each is checked against it before a write)
+PGENT  equ CTL+0x780         ; 5 x u64 handle-table entries (0: no object, skipped)
+PGVAL  equ CTL+0x7a8         ; 10 x u32: value 2i -> object i +8, 2i + 1 -> +0x18 (to 0x7d0)
+PG_NVAL equ 10
 %include "ntsyms.inc"
 %include "spring.inc"
 ORG G_BODY
@@ -40,6 +48,7 @@ gappend:
     cmp dword [GIN], 0
     jne .gnest                   ; called again from our own notice: the outer run is finishing
     mov dword [GIN], 1
+    call pgsvc                   ; (inside GIN: its notices can bring the script back in here)
     mov dword [GDIAG], 1
     mov r13d, [GN]
     cmp r13d, 8
@@ -147,6 +156,46 @@ gappend:
     pop r14
     pop r13
     call restore
+    add rsp, 8
+    ret
+
+pgsvc:                           ; the page values: write the ones that differ (+ notice); uses rax, rcx, rdx, r12, r13, r14
+    sub rsp, 8                   ; (called from gappend at a 16-aligned rsp: notice wants one again)
+    mov eax, [PGREQ]
+    cmp eax, [PGDONE]
+    je .px
+    mov r14d, eax                ; the generation being applied
+    xor r13d, r13d               ; value 0..PG_NVAL-1
+.pn:
+    mov ecx, r13d
+    shr ecx, 1
+    lea rax, [PGENT]
+    mov rax, [rax+rcx*8]
+    test rax, rax
+    jz .pnext                    ; (no object: nothing to write)
+    mov rcx, [PGTY]
+    call hobj                    ; r12 = the object, live and of our class
+    jne .pmiss
+    mov edx, r13d
+    and edx, 1
+    shl edx, 4
+    add edx, 8                   ; +8 / +0x18
+    lea rax, [PGVAL]
+    mov eax, [rax+r13*4]         ; (zero-extended: the field is 8 bytes)
+    cmp [r12+rdx], rax
+    je .pnext
+    mov [r12+rdx], rax           ; an int: no write barrier
+    lea rax, [r12+rdx]
+    call notice
+    jmp .pnext
+.pmiss:
+    mov r14d, [PGDONE]           ; not all in: the generation stays pending (the next run tries again)
+.pnext:
+    inc r13d
+    cmp r13d, PG_NVAL
+    jb .pn
+    mov [PGDONE], r14d
+.px:
     add rsp, 8
     ret
 
