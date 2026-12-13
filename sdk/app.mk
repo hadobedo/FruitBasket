@@ -27,7 +27,7 @@ include $(SDK_DIR)/kwrap.mk   # every kernel_* call in the app behind one lock (
 
 all: $(B)/$(APP).elf
 
-$(B)/$(APP).elf: app.c $(APP_SRCS) $(RT)/client.c $(RT)/phone.h $(RT)/proto.h $(RT)/audio_proto.h $(RT)/pad_input.h $(RT)/fbgame.h $(FB_KWRAP_SRC) $(B)/screen.h $(B)/app_gen.h $(B)/pictures.h
+$(B)/$(APP).elf: app.c $(APP_SRCS) $(RT)/client.c $(RT)/fblog.h $(RT)/phone.h $(RT)/proto.h $(RT)/audio_proto.h $(RT)/pad_input.h $(RT)/fbgame.h $(FB_KWRAP_SRC) $(B)/screen.h $(B)/app_gen.h $(B)/pictures.h
 	$(CC) $(CFLAGS) -o $@ $(RT)/client.c $(FB_KWRAP_SRC) app.c $(APP_SRCS) $(APP_LIBS) $(FB_KWRAP_LDFLAGS) -lSceSystemService -lSceUserService -lpthread
 
 $(B)/screen.h $(B)/app_gen.h $(B)/pictures.h $(B)/app.json &: layout.py $(LAYOUT_DEPS) $(RT)/proto.h

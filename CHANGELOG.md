@@ -2,6 +2,7 @@
 
 ## 0.2.9
 
+- FruitBasket and app logs no longer fill up your drive
 - For developers: apps can read and write the game's memory from any thread without freezing the console, and say which game version they're made for. See [The game's memory](docs/apps.md#the-games-memory)
 
 ## 0.2.8

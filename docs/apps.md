@@ -338,6 +338,9 @@ A payload without the phone (no `client.c`) gets the same from [fbgame.h](../sdk
 - Preview a screen on your PC: `python3 sdk/tools/render.py apps/<app>` (add `--debug` to outline every element;
   `--int PhoneNav._widgetHeaderText=0` shows page 0 only, `--int <path>=N` applies an int's Visible / Alpha bindings)
 - Host log: `/data/fruitbasket/phoned/phoned.log`. App log: `/data/fruitbasket/apps/<slug>/<slug>.log`
+  Each log rolls over at 2 MB. The previous one ends in `.log.1`
+- For every UI file load, create an empty `/data/fruitbasket/phoned/logloads` and restart the host. Otherwise you get
+  the first eight loads per game, FruitBasket's swaps and failures. Delete the file and restart the host to turn it off
 - Chasing a console crash: create an empty `/data/fruitbasket/phoned/logsync` and restart the host. Each log line then
   goes to the drive at once, so the end of the log survives. It writes a lot, so delete the file when you're done
 - Stop an app: create the file `/data/fruitbasket/apps/<slug>/stop`. Stop the host: `/data/fruitbasket/phoned/stop`

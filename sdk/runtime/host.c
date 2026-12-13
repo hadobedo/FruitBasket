@@ -162,15 +162,11 @@ static const uint8_t PORIG[8] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56}
 static int heap(uint64_t p) { return p >= HEAP_LO && p < HEAP_HI; }
 
 int sceKernelGetAppInfo(int pid, void *info);
-static FILE *g_f;
-static int g_logsync;   // PDIR/logsync at start (a developer switch): each line goes to the drive at once, so a console
-                        // crash can't eat the end of the log. Off: lines go to the system only (lost if the kernel dies)
+#define FB_LOG_PATH PDIR "/phoned.log"
+#include "fblog.h"
 static double phone_now(void) { struct timeval tv; gettimeofday(&tv, NULL); return tv.tv_sec + tv.tv_usec / 1e6; }
 static void phone_log(const char *fmt, ...) {
-    if (!g_f) return; time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
-    fprintf(g_f, "%02d:%02d:%02d ", tm.tm_hour, tm.tm_min, tm.tm_sec);
-    va_list a; va_start(a, fmt); vfprintf(g_f, fmt, a); va_end(a); fputc('\n', g_f); fflush(g_f);
-    if (g_logsync) fsync(fileno(g_f));
+    va_list ap; va_start(ap, fmt); log_line(fmt, ap); va_end(ap);
 }
 #define L phone_log
 static int phone_trigger(const char *name) {
@@ -2648,10 +2644,12 @@ static void pending_apply(const char *why) {
 
 int main(void) {
     mkdir(ROOT, 0777); mkdir(PDIR, 0777); mkdir(FB_APPS, 0777);
-    { struct stat ls; g_logsync = !stat(PDIR "/logsync", &ls); } g_f = fopen(PDIR "/phoned.log", "a"); unlink(PDIR "/stop");
+    struct stat ls; g_logsync = !stat(PDIR "/logsync", &ls);
+    int logloads = !stat(PDIR "/logloads", &ls); uint32_t li = 0xffffffffu; int samples = 8;
+    log_open(); unlink(PDIR "/stop");
     L("---- FruitBasket %s phoned %s start (protocol %d, %d framework files, %u bytes)", FB_VERSION, PHONED_VERSION, PH_VER, NFILES, TOTAL + APPAREA);
     if (g_logsync) L("logsync on: every log line goes to the drive at once (remove 'logsync' to stop)");
-    if (handoff("start")) { if (g_f) fclose(g_f); return 0; }   // a newer phoned is installed: it runs instead
+    if (handoff("start")) { log_close(); return 0; }   // a newer phoned is installed: it runs instead
     fb_put(PDIR "/version", PHONED_VERSION " hot apps nc code data live\n", strlen(PHONED_VERSION " hot apps nc code data live\n"));   // (FruitBasket shows it: Installed; "hot": a newer phoned with these springboards takes over while the game runs; "apps": app updates show at once (PH_REG_TAGGED), FruitBasket's own once you leave it; "nc": native calls with the phone closed (NCREQ 4, pp.asm))
     unlink(PDIR "/stale");
     { char c[64]; int n = snprintf(c, sizeof c, "ctl %#llx %08x\n", (unsigned long long)CTL, CTL_LAYOUT); fb_put(FB_CTL_FILE, c, (size_t)n); }   // (apps: fbutil.h fb_ctl)
@@ -2692,7 +2690,7 @@ int main(void) {
         if (t - towner > 1.0) { FILE *fm = fopen(PDIR "/flipms", "r"); double v = 0; if (fm) { if (fscanf(fm, "%lf", &v) != 1) v = 0; fclose(fm); }
             if (v != g_flipms) { L("rim flip offset %.1f ms (flipms)", v); g_flipms = v; } }
         if (t - towner > 1.0) { towner = t; FILE *o = fopen(OWNER, "r"); char b[48] = {0}; if (o) { fread(b, 1, sizeof b - 1, o); fclose(o); }
-            if (b[0] && strcmp(b, tok)) { ot_handoff(); live_end_all("a newer host took over"); L("---- superseded by a newer host (%s), exiting and leaving the hooks to it", b); if (g_f) fclose(g_f); return 0; } }
+            if (b[0] && strcmp(b, tok)) { ot_handoff(); live_end_all("a newer host took over"); L("---- superseded by a newer host (%s), exiting and leaving the hooks to it", b); log_close(); return 0; } }
         if (g_mlost && g_pid > 0) {   // the game freed our models (a session / loading change): models, grid objects and values again
             ot_recheck();
             g_mlost = 0; g_mstate = g_mreg = g_gstate = 0; memset(g_ust, 0, sizeof g_ust);
@@ -2709,6 +2707,7 @@ int main(void) {
                 if (g_pid > 0) { L("game %d gone", (int)g_pid); if (g_twatch) g_twatch = time(NULL) + 10; }   // a crash's dump can come later
                 g_gpend = 0;   // a pending refresh belongs to the previous game process
                 ot_game_gone();
+                li = 0xffffffffu; samples = 8;
                 g_pid = p; state = 0; g_mstate = g_mreg = g_gstate = 0; memset(g_ust, 0, sizeof g_ust);
                 g_warm.fn = 0; g_warm.retry = 0;
                 live_forget();
@@ -2771,9 +2770,10 @@ int main(void) {
               uint32_t n = rdw(TAB + 0x40 * i + 0x28);
               if (n > late[i]) L("%s: a load stopped waiting for its edit (%u time(s)): that load kept the game's own", FILES[i].name, n);
               late[i] = n; } }
-        { static uint32_t li = 0xffffffffu; uint32_t n = rdw(LIDX);   // diagnostics: every file the game loads (size,
+        if (logloads || samples) { uint32_t n = rdw(LIDX);   // diagnostics: every file the game loads (size,
           if (li == 0xffffffffu || n - li > 8) li = n > 8 ? n - 8 : 0; // head, tail: tools name them from the extract)
-          for (; li != n; li++) { uint8_t r[0x20]; if (dr(LRING + (li & 7) * 0x20, r, sizeof r)) break;
+          for (; li != n && (logloads || samples); li++) { uint8_t r[0x20]; if (dr(LRING + (li & 7) * 0x20, r, sizeof r)) break;
+              if (!logloads) samples--;
               L("load %u %016lx%016lx %016lx", *(uint32_t *)r, (unsigned long)__builtin_bswap64(*(uint64_t *)(r + 8)),
                 (unsigned long)__builtin_bswap64(*(uint64_t *)(r + 16)), (unsigned long)__builtin_bswap64(*(uint64_t *)(r + 24))); } }
         if (t - tlog > 60) { tlog = t; uint32_t c = rdw(CALLS); L("alive: %u file loads (+%u), grid appends %u (arrays grown %u)", c, c >= lastcalls ? c - lastcalls : c, rdw(GCNT), rdw(GROWN)); lastcalls = c; }
@@ -2793,6 +2793,6 @@ int main(void) {
     ot_stop();
     for (int k = 0; k < PH_MAXAPPS; k++) if (A[k].used) { reply(&A[k], &A[k].addr, PH_RESET, A[k].slug, A[k].token); pics_release(&A[k]); }
     if (g_pid > 0 && state >= 1 && state != 4) uninstall();
-    L("---- phoned stop"); if (g_f) fclose(g_f);
+    L("---- phoned stop"); log_close();
     return 0;
 }

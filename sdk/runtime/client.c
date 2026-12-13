@@ -57,7 +57,8 @@ _Static_assert(PHONE_LIVE_PAGE == -1 || APP_NPICS > 1, "the home icon cannot be 
 #endif
 _Static_assert(PHONE_LIVE_PAGE == -1 || (APP_SINGLE != 0 && APP_NPICS > 0 && PHONE_LIVE_PAGE >= 0 && PHONE_LIVE_PAGE < PH_VPAGES), "live pictures require a slot and a single-screen page");
 
-static FILE *g_f;
+#define FB_LOG_PATH DIR "/" APP_SLUG ".log"
+#include "fblog.h"
 #ifndef PHONE_REPEAT_S
 #define PHONE_REPEAT_S 0.35
 #endif
@@ -66,9 +67,7 @@ int phone_repeat(void) { return g_rep; }
 static void note_repeat(int ev) { double t = phone_now(); g_rep = ev == g_rep_ev && t - g_rep_t < PHONE_REPEAT_S ? g_rep + 1 : 0; g_rep_ev = ev; g_rep_t = t; }
 double phone_now(void) { struct timeval tv; gettimeofday(&tv, NULL); return tv.tv_sec + tv.tv_usec / 1e6; }
 void phone_log(const char *fmt, ...) {
-    if (!g_f) return; time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
-    fprintf(g_f, "%02d:%02d:%02d ", tm.tm_hour, tm.tm_min, tm.tm_sec);
-    va_list ap; va_start(ap, fmt); vfprintf(g_f, fmt, ap); va_end(ap); fputc('\n', g_f); fflush(g_f);
+    va_list ap; va_start(ap, fmt); log_line(fmt, ap); va_end(ap);
 }
 #define L phone_log
 const char *phone_dir(void) { return DIR; }
@@ -458,7 +457,7 @@ static void rx(void) {
 int main(void) {
     kwrap_enable();   // before any thread: every kernel_* call behind one lock from here on (kwrap.c)
     mkdir(FB_ROOT, 0777); mkdir(FB_APPS, 0777); mkdir(DIR, 0777);
-    g_f = fopen(DIR "/" APP_SLUG ".log", "a"); unlink(DIR "/stop");
+    log_open(); unlink(DIR "/stop");
     struct timeval tv; gettimeofday(&tv, NULL); g_token = (uint32_t)(tv.tv_sec * 1000003u ^ tv.tv_usec ^ (getpid() << 16));
     L("---- %s %s start (FruitBasket %s, screen %u bytes, %d events)", APP_NAME, APP_VERSION, FB_VERSION, (unsigned)sizeof APP_SCREEN, APP_NEVENTS);
     char tok[32]; snprintf(tok, sizeof tok, "%08x", g_token);
@@ -495,7 +494,7 @@ int main(void) {
         ttick = tlive = t; g_evs = 0;
         if (phone_trigger("stop")) break;
         if (t - towner > 1) { towner = t; FILE *o = fopen(DIR "/owner", "r"); char b[32] = {0}; if (o) { fread(b, 1, sizeof b - 1, o); fclose(o); }
-            if (b[0] && strcmp(b, tok)) { L("---- superseded by a newer run (%s), exiting", b); if (g_f) fclose(g_f); return 0; } }
+            if (b[0] && strcmp(b, tok)) { L("---- superseded by a newer run (%s), exiting", b); log_close(); return 0; } }
         if (g_reg && t - g_acked > PH_TIMEOUT) { L("host silent: registering again"); g_reg = g_live = g_focused = g_screen_ok = 0; reset_live_state(); shown_set(0); }
         if (!g_reg) { if (t - treg > 1) { treg = t; send_reg(); } }
         app_tick(t);   // then its values go out in the same tick, not the next one
@@ -503,6 +502,6 @@ int main(void) {
         game_tick(t); needs_tick(t); screen_tick(t); pics_tick(t);
     }
     struct ph_hdr b; hdr(&b, PH_BYE, sizeof b); tx(&b, sizeof b);
-    L("---- %s stop", APP_NAME); if (g_f) fclose(g_f);
+    L("---- %s stop", APP_NAME); log_close();
     return 0;
 }
