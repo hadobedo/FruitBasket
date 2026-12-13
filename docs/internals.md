@@ -300,7 +300,10 @@ as the game loads), checked at an instruction that refers to them. `sdk/tools/ga
 Once per game process (`sym_tick`) phoned picks the table of the game's version (not readable: the one that matches
 best), reads each entry's 16 bytes through its page tables and writes `/data/fruitbasket/phoned/syms`: `game <pid>
 <version>`, then `NAME 0x<address>` for each match (`# left out: NAME` for the others; the first 8 also go to its
-log). No game: `game 0`. A file rather than a message: apps read it from any thread, even while phoned is busy, and
+log). A mod's jump there doesn't make a mismatch: a hook-site write's bytes are compared as the ones it replaced
+(the ledger), and a `jmp rel32` at the start that leaves the game's code (`0x400000`-`0x93692dc`), with the nops
+after it, is skipped and the rest compared (8 bytes at least). FruityMusic chains to another mod's jump like that at
+`RADIO_STATION_TRACK`, so its ledger bytes are that mod's jump. No game: `game 0`. A file rather than a message: apps read it from any thread, even while phoned is busy, and
 `fb_sym` checks the pid, so an address from an older game process is never handed out.
 
 The 01.002.001 table's bytes come from the unpacked eboot.bin (all `PPSA38500-v*.originals` copies are the same file;
