@@ -24,5 +24,6 @@ WK_BODY   equ 0x805af600
 SPRING2 equ 0x805ae100       ; 1 entry of 0x40 (sb2.asm): GET_ENTITY_COORDS 0x6f5d2e0
 SBIN2   equ CTL+0xe98        ; u32 threads inside the always-on hook's code
 SBEN2   equ CTL+0xe9c        ; u32 1 = run it
-PP_BODY equ 0x805af700       ; its code (pp.asm, up to 0x1c0 bytes); 0x805af8c0..0x805afc00: room to grow
+PP_BODY equ 0x805af700       ; its code (pp.asm, up to 0x1c0 bytes); 0x805af8c0..0x805afa00: room to grow
+FS_BODY equ 0x805afa00       ; game toasts / help text (fs.asm, up to 0x200 bytes), called by the always-on hook (written with it)
 R_BODY  equ 0x805afc00       ; list rows (r.asm, up to 0x300 bytes), called by the always-on hook (written with it)

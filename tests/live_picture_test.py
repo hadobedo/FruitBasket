@@ -28,6 +28,7 @@ static uint8_t memory[0x50400], *pixels = memory + ADDRESS;
 static double now = 10;
 static int live(void) { return 1; }
 static int rows_cap(void) { return 0; }   /* (list rows: not this test's) */
+static int ft_cap(void) { return 0; }     /* (game toasts: not this test's) */
 static void tex_probe(void) {}
 static double phone_now(void) { return now; }
 static int pic_shared(uint64_t key) { return key == 2; }

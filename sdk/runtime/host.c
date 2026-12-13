@@ -92,6 +92,8 @@ _Static_assert(NFILES == 3, "framework files: launcher, home, tile");
 #define PCAVE 0x805af700ull
 #define RCAVE 0x805afc00ull   // list rows (r.asm), called by the always-on hook: written and compared with it
 #define R_MAX 0x300
+#define FCAVE 0x805afa00ull   // game toasts / help text (fs.asm), called by the always-on hook: written and compared with it
+#define F_MAX 0x200
 static const uint8_t ORIG[8]  = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56};
 static const uint8_t EORIG[8] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56};
 static const uint8_t WORIG[8] = {0xc6, 0x85, 0x5b, 0xfd, 0xff, 0xff, 0x01, 0xc7};
@@ -319,6 +321,7 @@ static const struct hook { const char *name; uint64_t site; const uint8_t *orig;
     { "always-on", PSITE, PORIG, 1, PCAVE, 0x1c0, PP_HEX, (const char *const[]){ 0 } } };
 static uint8_t g_hc[NHOOK][0x770], g_gc[G_MAX], g_sb[SB_N], g_sb2[SB2_N]; static int g_hn[NHOOK], g_gn;   // this build's code
 static uint8_t g_rc[R_MAX]; static int g_rn;   // the list rows' code (r.asm)
+static uint8_t g_fc[F_MAX]; static int g_fn;   // the game toasts' code (fs.asm)
 static unsigned g_hmask = HCORE;   // the hooks this phoned runs (H_PP: once its site is ours, with this build's springboard)
 static uint64_t sbin(int h) { return h == H_PP ? SBIN2 : SBIN + 4 * h; }
 static uint64_t sben(int h) { return h == H_PP ? SBEN2 : SBEN + 4 * h; }
@@ -331,6 +334,7 @@ static int hooks_decode(void) {
     for (int h = 0; h < NHOOK; h++) if ((g_hn[h] = hexb(HK[h].hex, g_hc[h], HK[h].max)) < 0) { L("%s code too big for its area", HK[h].name); return -1; }
     if ((g_gn = hexb(G_HEX, g_gc, G_MAX)) < 0) { L("grid code too big for its area"); return -1; }
     memset(g_rc, 0, sizeof g_rc); if ((g_rn = hexb(R_HEX, g_rc, R_MAX)) < 0) { L("list rows code too big for its area"); return -1; }
+    memset(g_fc, 0, sizeof g_fc); if ((g_fn = hexb(FS_HEX, g_fc, F_MAX)) < 0) { L("game toasts code too big for its area"); return -1; }
     return 0;
 }
 static uint64_t sb_entry(int h) { return h == H_PP ? SPRING2 : SPRING + 0x40ull * h; }
@@ -340,6 +344,7 @@ static int hook_same(int h) {   // 1: the game has this build's code for hook h 
     uint8_t cur[0x770]; if (prw(HK[h].code, cur, HK[h].max, 0) || memcmp(cur, g_hc[h], HK[h].max)) return 0;
     if (h == H_NT) { uint8_t g[G_MAX]; if (prw(GCAVE, g, G_MAX, 0) || memcmp(g, g_gc, G_MAX)) return 0; }
     if (h == H_PP) { uint8_t r[R_MAX]; if (prw(RCAVE, r, R_MAX, 0) || memcmp(r, g_rc, R_MAX)) return 0; }   // (the code it calls)
+    if (h == H_PP) { uint8_t f[F_MAX]; if (prw(FCAVE, f, F_MAX, 0) || memcmp(f, g_fc, F_MAX)) return 0; }
     return 1;
 }
 static int area_free(uint64_t a, int n, const uint8_t *mine, const char *const *old) {   // zero, or our code (this or an earlier build)
@@ -364,7 +369,7 @@ static int hooks_drain(unsigned mask) {   // the hooks in mask off, then wait (<
 static int hooks_on(unsigned mask) { int e = 0; for (int h = 0; h < NHOOK; h++) if (mask >> h & 1) e |= w32(sben(h), 1); return e; }
 static int hook_write(int h) {   // only while hook h is off and drained, or not reachable yet (the whole area: see hook_same)
     if (h == H_NT && prw(GCAVE, g_gc, G_MAX, 1)) return -1;
-    if (h == H_PP && prw(RCAVE, g_rc, R_MAX, 1)) return -1;   // (before the hook that calls it)
+    if (h == H_PP && (prw(RCAVE, g_rc, R_MAX, 1) || prw(FCAVE, g_fc, F_MAX, 1))) return -1;   // (before the hook that calls them)
     return prw(HK[h].code, g_hc[h], HK[h].max, 1);
 }
 static uint32_t session_new(void) { uint32_t v = (uint32_t)(phone_now() * 1000.0) ^ ((uint32_t)getpid() << 16); return v ? v : 1; }
@@ -523,6 +528,7 @@ static int pp_add(void) {   // its site is the game's own (unreachable code and 
     if (prw(SPRING2, cur, SB2_N, 0) || !(allz(cur, SB2_N) || !memcmp(cur, g_sb2, SB2_N))) { L("always-on hook: springboard area not free: off"); return -1; }
     if (!area_free(PCAVE, g_hn[H_PP], g_hc[H_PP], HK[H_PP].old)) { L("always-on hook: code area not free: off"); return -1; }
     if (!area_free(RCAVE, g_rn, g_rc, (const char *const[]){ 0 })) { L("always-on hook: list rows code area not free: off"); return -1; }
+    if (!area_free(FCAVE, g_fn, g_fc, (const char *const[]){ 0 })) { L("always-on hook: game toasts code area not free: off"); return -1; }
     if (w32(SBEN2, 0) || w32(SBIN2, 0) || hook_write(H_PP)) { L("always-on hook: code write failed: off"); return -1; }
     if (prw(SPRING2, g_sb2, SB2_N, 1) || prw(SPRING2, cur, SB2_N, 0) || memcmp(cur, g_sb2, SB2_N)) { L("always-on hook: springboard write failed: off"); return -1; }
     jmp_at(j, PORIG, PSITE, SPRING2, HK[H_PP].nops);
@@ -1578,12 +1584,14 @@ static int live_page_visible(const struct app *a) {
            g_active >= 0 && a == &A[g_active] && g_vpage == a->live_page;
 }
 static double audio_until;
+static int ft_cap(void);   // (game toasts, below)
 static void reply(struct app *a, const struct sockaddr_in *to, int type, const char *slug, uint32_t token) {
     struct ph_ack m; memset(&m, 0, sizeof m);
     m.h.type = type; m.h.ver = PH_VER; m.h.len = sizeof m; m.h.token = token; strncpy(m.h.slug, slug, sizeof m.h.slug - 1);
     m.caps = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE | PH_CAP_COMMIT | PH_CAP_COMMIT_64K | PH_CAP_NATIVE | PH_CAP_HOOKW; m.game = g_pid > 0 ? g_pid : 0;
     if (audio_until > phone_now()) m.caps |= PH_CAP_AUDIO;
     if (rows_cap()) m.caps |= PH_CAP_ROWS;
+    if (ft_cap()) m.caps |= PH_CAP_TOAST;
     if (a) { m.app_id = a->id; m.have_screen = a->ready; for (int i = 0; i < a->npics; i++) if (a->pic[i].done) m.pics |= 1u << i; m.live = live() && gobj_of(a->id) != NULL; m.focused = g_focus == 1 && g_active == (int)(a - A); m.shown = (uint8_t)a->shown; }
     if (a && a->legacy_page) {   // #9 builds read bits 2/4/8 as page/visible/pad, not shown/live/commit
         m.caps = PH_CAP_EXT | (a->live_picture ? 2 : 0) | (live_page_visible(a) ? 4 : 0) | (a->live_pad ? 8 : 0);
@@ -2692,6 +2700,7 @@ static void commit_flip(struct app *a, double t) {
     if (phone_now() - a->since > 1.0 / 60) g_late++;
     a->flip = 0;
 }
+static void ft_request(const struct ph_toast *q, ssize_t n, const struct sockaddr_in *from, double t);   // (game toasts, below)
 static void net_poll(double t) {
     union { struct ph_hdr h; struct ph_reg r; struct ph_scr s; struct ph_pic p; struct ph_commit tick; struct ph_int i; struct ph_text x; struct ph_code c; struct ph_codew w; struct ph_rodataw ro; struct ph_hookw hw; uint8_t b[sizeof(struct ph_pic) + 64]; } m;
     struct sockaddr_in from; socklen_t fl;
@@ -2706,6 +2715,7 @@ static void net_poll(double t) {
         m.h.slug[sizeof m.h.slug - 1] = 0;
         if (m.h.type == PH_CODE || m.h.type == PH_DATA || m.h.type == PH_CODEW || m.h.type == PH_RODATAW || m.h.type == PH_HOOKW) { if (n >= (ssize_t)sizeof(struct ph_code) || m.h.type == PH_CODEW || m.h.type == PH_RODATAW || m.h.type == PH_HOOKW) cp_request(&m.c, n, &from); continue; }   // (any payload: no registration)
         if (m.h.type == PH_NATIVE) { nq_request((const struct ph_native *)&m, n, &from); continue; }   // (any payload too)
+        if (m.h.type == PH_TOAST) { ft_request((const struct ph_toast *)&m, n, &from, t); continue; }   // (any payload too)
         struct app *a = app_find(m.h.slug);
         if (m.h.type == PH_REG && n >= (ssize_t)PH_REG_V3) {
             if (a && a->token == m.h.token) { a->heard = t; a->addr = from; reply(a, &from, PH_ACK, a->slug, a->token); continue; }
@@ -2928,6 +2938,13 @@ static void vpage_force(void) { g_iset[8] = g_iset[10] = 0; set_int(8, g_vpage);
 // the rest are left out (and logged). No game: the file says "game 0". A table is picked by the game's version (not
 // readable: the table that matches best).
 static pid_t g_sympid = -1, g_symchk; static double g_symt, g_symfrom;   // the game the file is for, the one being checked
+static const struct gsym *g_symtab; static int g_symn; static uint8_t g_symok[512];   // the table picked for g_sympid, per entry: matched
+static int sym_matched(const char *name, uint64_t addr) {   // 1: this game's table has name at addr and its bytes matched
+    if (g_sympid <= 0 || g_sympid != g_pid || !g_symtab) return 0;
+    for (int i = 0; i < g_symn; i++) if (!strcmp(g_symtab[i].name, name)) return g_symok[i] && g_symtab[i].addr == addr;
+    return 0;
+}
+static int sym_done(void) { return g_sympid > 0 && g_sympid == g_pid; }   // this game's addresses are checked
 static int sym_check(const struct gsym *t, int n, uint8_t *ok, int *unread) {   // matches; ok[i] per entry
     int m = 0; *unread = 0;
     for (int i = 0; i < n; i++) {
@@ -2966,6 +2983,7 @@ static void sym_tick(double t) {
                if (i - n < 8) L("game addresses: %s (%#lx) isn't this build's: left out", e->name, (unsigned long)e->addr); }   // (the rest: in the file)
     }
     fb_put(FB_SYMS_FILE, b, o); free(b); g_sympid = g_pid;
+    g_symtab = best >= 0 ? GSYM_TABLES[best].t : NULL; g_symn = best >= 0 ? GSYM_TABLES[best].n : 0; if (best >= 0) memcpy(g_symok, ok, (size_t)g_symn);
     if (best < 0) L("game addresses: no table for game version %s", v[0] ? v : "(not readable)");
     else L("game addresses: %d of %d of the %s table match", n, GSYM_TABLES[best].n, GSYM_TABLES[best].version);
 }
@@ -2977,6 +2995,154 @@ static void nc_tick(double t) {
     if (rate > 0 && !said++) L("always-on hook live: %.0f calls/s", rate);
     char b[200]; int n = snprintf(b, sizeof b, "%.0f %u %u %u %u %u %u %u %u %u %u %u\n", rate, v[3], v[1], v[2], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11]);
     fb_put(PDIR "/nc", b, (size_t)n);
+}
+// ---- game toasts (PH_TOAST): the game's own top-right notification and its help text box, for apps ----
+// fs.asm builds one feed item the way the game's natives do and posts it (FEED_POST, the feed owns it from there); the
+// always-on hook runs it while FREQ is 1. phoned is the only writer of the feed block: one request at a time, at most one
+// per FT_GAP across every app, only while the game is in play (live() for NC_SETTLE_S, as apps' native calls), and only
+// once this game's checks passed: the address table (sym_matched: every function and vtable fs.asm uses), the game's
+// own callers of them (FT_SITES: the rel32 calls and leas in 16 bytes each), the feed manager (the static object, a sane
+// ring). Until the console test, posting is off unless phoned/toasts_test exists; phoned/no_toasts turns it off. The
+// manager's address is logged once per game (read only) whatever the switches say.
+#define NOTOASTS    PDIR "/no_toasts"
+#define TOASTS_TEST PDIR "/toasts_test"
+#define FREQ  (CTL + 0x1800)   // u32 1 = post (fs.asm: 2 busy, 0 done)
+#define FKIND (CTL + 0x1804)   // u32 12 toast, 4 help text
+#define FRES  (CTL + 0x1808)   // u32 (cave) the item's id, 0 refused
+#define FDONE (CTL + 0x180c)   // u32 (cave) requests done
+#define FID   (CTL + 0x1810)   // u32 HOST_ID: the block is phoned's
+#define FBAD  (CTL + 0x1814)   // u32 (cave) refused before the game saw it
+#define FMGR  (CTL + 0x1818)   // u64 the manager phoned checked
+#define FDUR  (CTL + 0x1820)   // u32 float seconds
+#define FCAT  (CTL + 0x1824)   // u32 toast category
+#define FTXT  (CTL + 0x1900)   // 2 x 0x100 texts
+#define FBLK_N 0x300           // the feed block: CTL + 0x1800 .. + 0x1b00 (past the rows, in the same free mapping: ctl.inc)
+#define FEED_MGRP 0xc71f9c0ull // the game's pointer to its feed manager (01.002.001; FEED_MGR in sdk/game)
+#define FEED_OBJ  0xb38e960ull // ... a static object in the eboot
+#define FT_CAT_GENERAL 0x33104e7cu   // Toast_FeedCat_General
+#define FT_GAP  2.0            // seconds between two accepted posts (every app together)
+#define FT_WAIT 5.0            // accepted and not written by then (the game not in play): dropped
+#define FT_TAKE 2.0            // written and not taken by the always-on hook by then: withdrawn
+#define FT_SETTLE 0.5          // after a withdrawal: a hook that took it just before still finishes it
+static int sym_matched(const char *name, uint64_t addr), sym_done(void);   // (game addresses, below)
+static const struct { const char *name; uint64_t addr; } FT_SYMS[] = {   // what fs.asm calls and stores (sdk/game/01.002.001.txt)
+    { "FEED_POST", 0x25cc510 }, { "FEED_BASE_CTOR", 0x25cb260 }, { "GAME_NEW", 0x46b700 }, { "GAME_STR_ASSIGN", 0x25fe9b0 },
+    { "FEED_MGR", FEED_MGRP }, { "FEED_TOAST_VTABLE", 0xa4fb3d0 }, { "FEED_TOAST_VTABLE2", 0xa4e36d0 },
+    { "FEED_HELP_VTABLE", 0xa4e5e90 }, { "FEED_HELP_VTABLE2", 0xa4e5d70 } };
+static const struct { uint64_t at; const char b[17]; } FT_SITES[] = {   // the game's own toast / help natives, using the same
+    { 0x25cc76e, "\x4c\x8b\x3d\x4b\x32\x15\x0a\x48\x89\x03\x4c\x8b\x37\xbf\xc0\x00" },   // mov r15, [FEED_MGRP]
+    { 0x25cc77b, "\xbf\xc0\x00\x00\x00\xe8\x7b\xef\xe9\xfd\x48\x89\xc7\x48\x89\xde" },   // new(0xc0): GAME_NEW
+    { 0x25cc7a1, "\x41\xc7\x44\x24\x40\x0c\x00\x00\x00\xe8\x61\xfd\xff\xff\x49\x8b" },   // channel 12, FEED_POST
+    { 0x25cc8a0, "\xe8\xbb\xe9\xff\xff\x48\x8d\x05\x24\xeb\xf2\x07\xc5\xf8\x57\xc0" },   // FEED_BASE_CTOR, toast vtable
+    { 0x25cc8bb, "\x48\x8d\x05\x0e\x6e\xf1\x07\x48\x89\x43\x10\x31\xc0\xc5\xf8\x11" },   // toast vtable 2
+    { 0x25cca58, "\x48\x89\xc6\x4c\x89\xe7\xe8\x4d\x1f\x03\x00\xe9\xd3\xfe\xff\xff" },   // GAME_STR_ASSIGN (TitleRaw)
+    { 0x25cb1bf, "\xe8\x9c\x00\x00\x00\x48\x8d\x05\xc5\xac\xf1\x07\x48\x8d\x0d\x9e" },   // help: FEED_BASE_CTOR, help vtable
+    { 0x25cb1cb, "\x48\x8d\x0d\x9e\xab\xf1\x07\x4c\x89\xf7\xbe\x96\xc7\x39\xfe\x48" } }; // help vtable 2
+enum { FT_FREE, FT_WAIT_, FT_RUN, FT_SETTLE_ };
+static struct ftq { int st; struct ph_toast q; struct sockaddr_in from; double t, wt; uint32_t done0, bad0; pid_t pid; } g_ft;
+static int g_ftok;             // this game's checks: 0 not yet, 1 passed, -1 failed (no PH_CAP_TOAST)
+static pid_t g_ftpid;          // the game g_ftok is for
+static double g_ftlast = -1e9, g_ftchk;   // the last accepted post; the last check
+static int g_ftblk;            // the feed block this game: 0 not checked, 1 ours, -1 not usable
+static uint64_t g_ftmgr;       // the manager pointer last logged
+static double g_ftswt = -1e9;  // the last time ft_tick looked for the switch files (once a second: phoned's loop can run every ms)
+static int ft_switch(void) { return !access(TOASTS_TEST, F_OK) && access(NOTOASTS, F_OK); }   // (checked when asked: cheap, and a test flips it live)
+static int ft_cap(void) { return g_ftok > 0 && g_ftblk >= 0 && g_ftpid == g_pid && g_pid > 0 && g_nt && (g_hmask >> H_PP & 1) && ft_switch(); }
+static void ft_send(const struct ph_toast *q, const struct sockaddr_in *to, int st) {
+    struct ph_toastack a; memset(&a, 0, sizeof a);
+    a.h.type = PH_TOASTACK; a.h.ver = PH_VER; a.h.len = sizeof a; a.h.token = q->h.token; memcpy(a.h.slug, q->h.slug, sizeof a.h.slug);
+    a.id = q->id; a.status = st; a.game = g_pid > 0 ? g_pid : 0;
+    sendto(g_sock, &a, sizeof a, 0, (const struct sockaddr *)to, sizeof *to);
+}
+static int ft_block(void) {    // the feed block, checked once a game: zero or ours (FID)
+    if (!g_ftblk) {
+        static uint8_t b[FBLK_N];
+        if (ctl_vm_writable(FREQ, FBLK_N) == 0 || dr(FREQ, b, FBLK_N)) { L("game toasts: the feed block %#llx isn't writable game memory: off this game", (unsigned long long)FREQ); return g_ftblk = -1; }
+        uint32_t id; memcpy(&id, b + (FID - FREQ), 4);
+        if (id != HOST_ID && !allz(b, FBLK_N)) { L("game toasts: the feed block isn't zero and isn't ours: off this game"); return g_ftblk = -1; }
+        if (id == HOST_ID && rdw(FREQ) == 1) w32(FREQ, 0);   // (an earlier phoned's request: dropped)
+        if (w32(FID, HOST_ID)) return 0;
+        g_ftblk = 1;
+    }
+    return g_ftblk;
+}
+static int ft_check(double t) {   // this game's checks (read only): 1 passed, 0 not yet (asked again), -1 failed for this game
+    int i, n = (int)(sizeof FT_SYMS / sizeof *FT_SYMS);
+    for (i = 0; i < n; i++) if (!sym_matched(FT_SYMS[i].name, FT_SYMS[i].addr)) break;
+    if (i < n) { if (!sym_done()) return 0; L("game toasts: %s isn't this game's (address table): off this game", FT_SYMS[i].name); return -1; }
+    for (i = 0; i < (int)(sizeof FT_SITES / sizeof *FT_SITES); i++) { uint8_t b[16];
+        if (prw(FT_SITES[i].at, b, 16, 0)) return 0;
+        if (memcmp(b, FT_SITES[i].b, 16)) { L("game toasts: the game's own toast code differs at %#lx: off this game", (unsigned long)FT_SITES[i].at); return -1; } }
+    uint64_t m = rq(FEED_MGRP); uint32_t ring[3] = {0}; uint64_t p[3] = {0};
+    if (m != FEED_OBJ) { if (t - g_ftchk > 60 && m) { L("game toasts: feed manager %#lx isn't %#lx: off this game", (unsigned long)m, (unsigned long)FEED_OBJ); return -1; } return 0; }
+    if (dr(m + 0x1488, ring, sizeof ring) || dr(m + 0x1498, p, 16) || dr(m + 0x14b8, p + 2, 8)) return 0;
+    if (!ring[0] || ring[0] > 1024 || (ring[0] & (ring[0] - 1)) || !p[0] || !p[1] || !p[2]) {
+        if (t - g_ftchk > 60) { L("game toasts: the feed manager isn't set up (ring %u, %#lx %#lx %#lx): off this game", ring[0], (unsigned long)p[0], (unsigned long)p[1], (unsigned long)p[2]); return -1; }
+        return 0; }
+    return 1;
+}
+static void ft_log_mgr(void) {   // read only, once per value per game: the manager pointer and its ring
+    uint64_t m = rq(FEED_MGRP); if (m == g_ftmgr) return;
+    g_ftmgr = m; uint32_t r[3] = {0}, ids = 0;
+    if (m) { dr(m + 0x1488, r, sizeof r); dr(m + 0x14c0, &ids, 4); }
+    L("game toasts: feed manager %#lx (%s; ring %u, %u/%u read/written, %u ids)%s", (unsigned long)m, m == FEED_OBJ ? "the expected object" : m ? "NOT the expected object" : "not set yet",
+      r[0], r[1], r[2], ids, ft_switch() ? "" : ": posting off (phoned/toasts_test)");
+}
+static void ft_finish(int shown, const char *why) {   // the request is over (its answer went out when phoned took it)
+    const char *k = g_ft.q.flags & PH_TOAST_HELP ? "help text" : "toast";
+    if (shown) L("game toasts: %s for %s posted (id %u)", k, g_ft.q.h.slug, rdw(FRES));
+    else L("game toasts: %s for %s not shown: %s", k, g_ft.q.h.slug, why);
+    g_ft.st = FT_FREE;
+}
+static void ft_request(const struct ph_toast *q, ssize_t n, const struct sockaddr_in *from, double t) {   // an app's PH_TOAST
+    if (n < (ssize_t)sizeof *q) { struct ph_toast z; memset(&z, 0, sizeof z); memcpy(&z.h, &q->h, sizeof z.h); ft_send(&z, from, PH_TOAST_BAD); return; }
+    if (g_ft.st != FT_FREE && g_ft.q.h.token == q->h.token && g_ft.q.id == q->id && g_ft.from.sin_port == from->sin_port) { ft_send(q, from, PH_TOAST_OK); return; }   // (asked again)
+    struct ph_toast c = *q; c.text[0][PH_TOASTLEN - 1] = c.text[1][PH_TOASTLEN - 1] = 0;
+    int help = (c.flags & PH_TOAST_HELP) != 0;
+    if (help ? !c.text[0][0] : !c.text[0][0] && !c.text[1][0]) { ft_send(q, from, PH_TOAST_BAD); return; }
+    if (!ft_switch()) { ft_send(q, from, PH_TOAST_OFF); return; }
+    if (g_pid <= 0 || !g_nt || !(g_hmask >> H_PP & 1)) { ft_send(q, from, PH_TOAST_NOGAME); return; }
+    if (g_ftpid == g_pid && (g_ftok < 0 || g_ftblk < 0)) { ft_send(q, from, PH_TOAST_OFF); return; }   // (failed for this game)
+    if (g_ft.st != FT_FREE) { ft_send(q, from, PH_TOAST_BUSY); return; }
+    if (t - g_ftlast < FT_GAP) { ft_send(q, from, PH_TOAST_LIMITED); return; }
+    memset(&g_ft, 0, sizeof g_ft); g_ft.q = c; g_ft.from = *from; g_ft.t = t; g_ft.pid = g_pid; g_ft.st = FT_WAIT_; g_ftlast = t;
+    ft_send(q, from, PH_TOAST_OK);
+}
+static void ft_tick(double t) {
+    if (g_pid <= 0 || !g_cr3) { if (g_ft.st) ft_finish(0, "the game went away"); g_ftpid = 0; g_ftok = 0; g_ftblk = 0; g_ftmgr = 0; return; }
+    if (g_ftpid != g_pid) { g_ftpid = g_pid; g_ftok = 0; g_ftblk = 0; g_ftmgr = 0; g_ftchk = t; g_ftswt = -1e9; }
+    static double tl; if (t - tl >= 5) { tl = t; ft_log_mgr(); }
+    if (!g_ftok && t - g_ftswt >= 1 && (g_ftswt = t, ft_switch())) { g_ftok = ft_check(t); if (g_ftok > 0) L("game toasts: checks passed (feed manager %#lx): on", (unsigned long)FEED_OBJ); }
+    if (g_ft.st == FT_FREE) return;
+    if (g_ft.pid != g_pid) { ft_finish(0, "the game changed"); return; }
+    if (g_ft.st == FT_WAIT_) {
+        int ready = g_ftok > 0 && g_nt && (g_hmask >> H_PP & 1) && live() && g_nclive_on && t - g_nclive >= NC_SETTLE_S && ft_switch();
+        if (!ready || ft_block() != 1 || rdw(FREQ)) {
+            if (t - g_ft.t > FT_WAIT) ft_finish(0, g_ftok < 0 ? "off this game" : !ft_switch() ? "turned off" : "the game isn't in play (its phone not ready for 10 s)");
+            else if (g_ftblk < 0 || g_ftok < 0) ft_finish(0, "off this game");
+            return;
+        }
+        float dur = g_ft.q.duration_ms ? g_ft.q.duration_ms / 1000.0f : 5.0f; if (dur > 30) dur = 30;
+        uint32_t fd; memcpy(&fd, &dur, 4); uint8_t txt[0x200]; memset(txt, 0, sizeof txt);
+        int help = (g_ft.q.flags & PH_TOAST_HELP) != 0;
+        memcpy(txt, g_ft.q.text[0], PH_TOASTLEN - 1); if (!help) memcpy(txt + 0x100, g_ft.q.text[1], PH_TOASTLEN - 1);
+        g_ft.done0 = rdw(FDONE); g_ft.bad0 = rdw(FBAD);
+        if (w32(FKIND, help ? 4 : 12) || w32(FDUR, fd) || w32(FCAT, help ? 0 : FT_CAT_GENERAL) || w64(FMGR, FEED_OBJ) || w32(FRES, 0) ||
+            dw(FTXT, txt, sizeof txt) || w32(FREQ, 1)) { ft_finish(0, "writing the request failed"); return; }
+        g_ft.st = FT_RUN; g_ft.wt = t; return;
+    }
+    uint32_t q = rdw(FREQ), done = rdw(FDONE);
+    if (g_ft.st == FT_RUN) {
+        if (q == 0 && done != g_ft.done0) { uint32_t id = rdw(FRES);
+            ft_finish(id != 0, rdw(FBAD) != g_ft.bad0 ? "refused before the game saw it (the feed manager changed, or no memory)" : "the game's feed refused it"); return; }
+        if (q == 1 && t - g_ft.wt > FT_TAKE) { w32(FREQ, 0); g_ft.st = FT_SETTLE_; g_ft.wt = t; return; }   // (withdrawn: the hook may have just taken it)
+        if (q != 1 && t - g_ft.wt > 10) { static double said; if (t - said > 60) { said = t; L("game toasts: the always-on hook has held a request for %.0f s", t - g_ft.wt); } }
+        return;
+    }
+    if (g_ft.st == FT_SETTLE_ && t - g_ft.wt > FT_SETTLE && q == 0) {
+        if (done != g_ft.done0) ft_finish(rdw(FRES) != 0, "the game's feed refused it");
+        else ft_finish(0, "the always-on hook didn't take it in time");
+    }
 }
 static void fpage_tick(double t) {   // two writes: FPAGE_NONE, then (once that one went out) the page
     if (g_ftime < 0 || t < g_ftime) return;
@@ -3499,6 +3665,7 @@ int main(void) {
     g_icons = access(ICON_OFF, F_OK) && errno == ENOENT;
     L("home icons: %s", g_icons ? "enabled" : "disabled, using the old icons");
     g_rows_off = !access(NOROWS, F_OK); if (g_rows_off) L("list rows: off (%s): apps with a list show their Needs screen", NOROWS);
+    L("game toasts: %s", !access(NOTOASTS, F_OK) ? "off (" NOTOASTS ")" : !access(TOASTS_TEST, F_OK) ? "on for testing (" TOASTS_TEST ")" : "off until console-tested (create " TOASTS_TEST " to try them)");
     ids_load();
     { struct stat hs; if (!stat(HOSTPKG "/app.elf", &hs) && time(NULL) - hs.st_mtime < 30) { g_store_at = phone_now() + STORE_WAIT; L("just installed: checking the FruitBasket app in %.0f s", STORE_WAIT); } else store_ensure(); audiod_ensure(); }
     guard_load();
@@ -3598,7 +3765,7 @@ int main(void) {
         if (phone_trigger("killgame")) { L("killgame: ending game process %d (rc %d)", (int)g_pid, kill(g_pid, SIGKILL)); continue; }
         if (state == 2) edit_poll();      // first: a load is waiting on it
         if (g_warm.fn && gm_prepare(g_warm.slot) < 0) g_warm.retry = t + 5;
-        wk_poll(&wseen); PROF(4); model_tick(t); ui_tick(t); nc_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); gwant_tick(t); gfocus_tick(t); rows_tick(t); PROF(6); pics_tick(t); PROF(7);
+        wk_poll(&wseen); PROF(4); model_tick(t); ui_tick(t); nc_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); gwant_tick(t); gfocus_tick(t); rows_tick(t); ft_tick(t); PROF(6); pics_tick(t); PROF(7);
         pages_tick(t);   // home screen pages
         fo_seen(&g_ffast, rdw(AREQ), t);   // (the setup chain moving: 1 ms polls, first_open.h)
         { static double tf; if (t - tf > 1) { tf = t; int o = !access(FASTOFF, F_OK);

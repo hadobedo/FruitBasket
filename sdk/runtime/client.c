@@ -245,6 +245,26 @@ int phone_native(uint64_t fn, const uint64_t *args, int argc, uint64_t ret[3], u
     return st;
 }
 
+// ---- the game's own toasts (PH_TOAST): phoned says at once whether it has it (fbcode.h fb_toast_ex) ----
+_Static_assert(PHONE_TOAST_LIMITED == -(PH_TOAST_LIMITED + 1) && PHONE_TOAST_BUSY == -(PH_TOAST_BUSY + 1) && PHONE_TOAST_OFF == -(PH_TOAST_OFF + 1) &&
+               PHONE_TOAST_NOGAME == -(PH_TOAST_NOGAME + 1) && PHONE_TOAST_BAD == -(PH_TOAST_BAD + 1), "phone.h / proto.h");
+int phone_toasts_supported(void) { return !!(g_caps & PH_CAP_TOAST); }
+static int toast_status(int st) {   // fb_toast_ex's answer -> PHONE_TOAST_*
+    if (st == PH_TOAST_OK) return 0;
+    if (st > 0 && st <= PH_TOAST_BAD) return -(st + 1);
+    return st == FB_TOAST_OLDHOST ? PHONE_TOAST_OFF : PHONE_TOAST_NOHOST;
+}
+static int toast_send(unsigned flags, const char *a, const char *b) {
+    if ((!a || !*a) && (!b || !*b)) return PHONE_TOAST_BAD;
+    if (!g_capsknown || !(g_caps & PH_CAP_TOAST)) return PHONE_TOAST_OFF;
+    int st = toast_status(fb_toast_ex(APP_SLUG, flags, a, b, 0));
+    if (st) L("game %s not shown: %s", flags & PH_TOAST_HELP ? "help text" : "toast", st == PHONE_TOAST_LIMITED ? "one per 2 seconds" :
+              st == PHONE_TOAST_BUSY ? "another one is on its way" : st == PHONE_TOAST_OFF ? "off in phoned" : st == PHONE_TOAST_NOGAME ? "no game" : "phoned didn't answer");
+    return st;
+}
+int phone_toast(const char *title, const char *body) { return toast_send(0, title, body); }
+int phone_help_text(const char *text) { return text && *text ? toast_send(PH_TOAST_HELP, text, NULL) : PHONE_TOAST_BAD; }
+
 uint64_t phone_sym(const char *name) { return g_game ? fb_sym(g_game, name) : 0; }   // (fbgame.h; any thread)
 int phone_syms_ready(void) { return g_game && fb_syms_ready(g_game); }
 

@@ -19,7 +19,8 @@ a control block (CTL) in free memory. Apps talk to the host over UDP.
 /data/fruitbasket/
   phoned/         phoned.log, owner (newest host wins), triggers: stop, killgame
                   switches (kept, not consumed): pages (home screen pages, a test), no_pages, pages_probe,
-                  no_fast_setup (the first phone open's setup as before 0.2.9)
+                  no_fast_setup (the first phone open's setup as before 0.2.9),
+                  toasts_test (game toasts on: a test until console-checked), no_toasts (game toasts off)
   apps/<slug>/    app.elf, app.json, <slug>.log, install.log, owner (newest run wins), triggers: stop
                   disabled: phoned doesn't start it
 ```
@@ -142,6 +143,56 @@ cave was fast enough to find the list with 1 of the game's 14 apps and put ours 
 (and the page split, counting 1 game app, put nothing on page 2). The cave now only fills a fresh list once it has
 `GWANT` (`CTL+0x76c`) of the game's apps: the count phoned knows (grid_learn's, then `GGAME`). When the open phone's
 list stays short of it for 3 s (the story took an app away), phoned lowers it, so ours never wait for good.
+
+## Game toasts (0.2.9: off unless `phoned/toasts_test` exists)
+
+Apps can show the game's own notification at the top right (a toast: title and body) and its help text box at the top
+left (`phone_toast`, `phone_help_text`; payloads `fb_toast`, `fb_help_text` in `fbcode.h`). Both are C++ feed items,
+not script models: no GC, RawText or notice is involved. Checked offline in the 01.002.001 eboot (file offset
+`0x4000` = `0x400000`) and a live snapshot taken at the title screen; not yet on a console.
+
+How the game does it (the script natives `0xDEC439A6D9502CAB` / `0x808D0C83BECE7ACE`, handlers `0x7152980` / `0x71528a0`):
+
+| step | toast (`0x25cc710`) | help text (`0x25cc430`) |
+| --- | --- | --- |
+| allocate | `0x46b700(0xc0)`: the game's operator new (the thread's allocator, `fs:[0] - 0x140`, or the default one) | `0x46b700(0x58)` |
+| base constructor | `0x25cb260(item, 12, &data, class)`: zeroes, base vtables, `+0x40` channel, `+0x44` duration 0, `+0x4a` 1; field lookups only with a class (it reads one qword at `rdx` either way) | `0x25cb260(item, 4, ...)` |
+| own part | vtables `0xa4fb3d0` / `0xa4e36d0`, `+0x50..+0xc0` zero, `+0x7d` 1, `+0x80` `0x0fffffff`; TitleRaw `+0x90`, DescriptionRaw `+0xa0` | vtables `0xa4e5e90` / `0xa4e5d70`, `+0x4c` 0, BodyRaw `+0x50` |
+| texts | `0x25fe9b0(&field, str)`: strlen, the same allocator, copy (frees the old one) | the same |
+| post | `0x25cc510(*(u64 *)0xc71f9c0, 12, item)`: the item's id, or 0 | channel 4 |
+
+The feed owns the item from the post on: a refused one (the category filter at `mgr + 0x14b8`) or one that doesn't fit
+the ring (`mgr + 0x1488` slots, 32 at the title screen) is deleted by the feed itself, and the item's deleting
+destructor (vtable `+8`: `0x33a9e20` toast, `0x25c65a0` help) frees both strings. The game's own C++ posters (stunt
+jumps, `0x4e3d3a0`) build the same item and post it without any script object. The manager pointer holds the static
+object `0xb38e960`.
+
+The FS cave (`fs.asm`, at `0x805afa00`, called by the always-on hook while FREQ is 1) does those steps with the class
+0, the category `Toast_FeedCat_General` (`0x33104e7c`, toasts) and the duration phoned gives (5 s), and puts the post's
+answer in FRES. It allocates nothing unless the game's manager pointer equals FMGR (the one phoned checked) and the
+kind is 12 or 4 (FBAD counts those). An empty text leaves its field 0, as the game does for a missing one. The native
+also takes the lock `0xeab6f10` around its work; the C++ posters don't, and the post itself is lock-free, so the cave
+doesn't either.
+
+phoned (`host.c` "game toasts") is the only writer of the feed block:
+
+- `PH_TOAST` from any payload (like `PH_NATIVE`), answered at once by `PH_TOASTACK`: taken, or LIMITED (one per 2 s
+  across every app), BUSY (one at a time), OFF, NOGAME, BAD. The same token and id again is the same request.
+- It writes the request only while the game is in play (`live()` for `NC_SETTLE_S`, as apps' native calls), and drops
+  it after 5 s otherwise. One the hook doesn't take in 2 s is withdrawn; 0.5 s later FDONE says whether it ran after all.
+- Once per game, before anything is written: every address the cave uses is in the game address table and matched
+  (`FEED_POST`, `FEED_BASE_CTOR`, `GAME_NEW`, `GAME_STR_ASSIGN`, `FEED_MGR`, the four vtables), 16 bytes at each of 8
+  places in the game's own natives that call or load them (`FT_SITES`: the rel32 calls and leas pin the targets), the
+  manager pointer is `0xb38e960`, and its ring looks set up. Any mismatch: off for that game (no `PH_CAP_TOAST`).
+- The feed block must be zero or ours (FID) the first time, like the row block.
+- `phoned/toasts_test` turns posting on (checked on every request, so it can be flipped while the game runs);
+  `phoned/no_toasts` wins over it. Whatever the switches say, phoned logs the manager pointer and its ring once per
+  value per game (read only).
+- `tests/game_toast_test.py` runs the real cave against stand-ins mapped at the game's addresses (stack alignment,
+  every field, the fail-safe paths) and phoned's section against a fake game.
+
+Not known yet (needs the console): whether the HUD hides toasts while the phone is up, what a help text's duration 0
+means, how many toasts stack, and the HUD font's glyphs past ASCII.
 
 ## Home screen pages (0.2.9, on unless `phoned/no_pages` exists)
 
@@ -441,13 +492,15 @@ second. `fpage_tick` waits for VDONE (`applied()`), not for the write.
 | `0xee0–0xf00` | springboards: SBIN, SBEN (4 × u32 each: nt, load, ev, wk) |
 | `0xf00–0x1080` | notices, model requests |
 | `0x1100–0x1800` | list rows, past CTL_N in the same free page: RREQ, RDONE, RMISS, RID; RDST (16 entries), RENT (33 handle entries), RTXT (8 × 0x80). phoned checks it once a game: zero or ours (RID) |
+| `0x1800–0x1b00` | game toasts (`fs.asm`): FREQ, FKIND, FRES, FDONE, FID, FBAD at `0x1800–0x1818`, FMGR (u64) `0x1818`, FDUR `0x1820`, FCAT `0x1824`, FTXT (2 × 0x100) `0x1900`. phoned checks it once a game: zero or ours (FID) |
 
 A 0.2.0 host keeps 0x3d0–0x420 across a layout reset. An older host taking over in the same game session keeps only
 0x3d0–0x400 and zeroes PhoneExt's and PhoneExt2's GC root slots: going back to an older phoned needs a game restart.
 
 Caves: phoned's code is in the top 8 KB of the code space below (`spring.inc`): springboards `0x805ae000`, always-on
 springboard `0x805ae100`, NT `0x805ae200`, G `0x805aea00`, LOAD `0x805af100`, EV `0x805af500`, WK `0x805af600`, PP
-`0x805af700` (to `0x805af8c0`; up to `0x805afc00` is room to grow), R `0x805afc00` (list rows, to `0x805aff00`). The host only writes a cave whose area is free or already
+`0x805af700` (to `0x805af8c0`; up to `0x805afa00` is room to grow), FS `0x805afa00` (game toasts, to `0x805afc00`), R
+`0x805afc00` (list rows, to `0x805aff00`). R and FS are written and compared with the always-on hook that calls them. The host only writes a cave whose area is free or already
 holds our code, and only when that module is the known build. Before 0.2.0 phoned's code was in the eboot's code
 padding (`0x9369b00`–`0x936bbc0`; the eboot is mapped at `0x400000`, its padding is `0x93692dc`–`0x936c000`), which is
 also where VI-Patch, GTAVI Unlock FPS and frame generation put theirs (their lists use eboot-relative addresses:

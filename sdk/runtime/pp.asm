@@ -30,6 +30,7 @@ VS2    equ CTL+0x424         ; (nt.asm: the values)
 VDONE  equ CTL+0x428
 TREQ   equ CTL+0x500
 RREQ   equ CTL+0x1100        ; (r.asm: list rows waiting)
+FREQ   equ CTL+0x1800        ; (fs.asm: a game toast / help text waiting)
 ORG PP_BODY
     inc dword [NCBEAT]           ; (not locked: a liveness count)
     mov r11, [fs:0]              ; r10 / r11 only until a request: the handler's argument registers stay as they came
@@ -58,6 +59,12 @@ ORG PP_BODY
     call R_BODY
     pop r11
 .vals:
+    cmp dword [FREQ], 1          ; a game toast / help text (fs.asm; served only here)
+    jne .vals2
+    push r11
+    call FS_BODY
+    pop r11
+.vals2:
     mov r10d, [VS2]              ; changed values (nt.asm vsvc)
     cmp r10d, [VDONE]
     jne .svc

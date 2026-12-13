@@ -80,6 +80,19 @@ int phone_repeat(void);                    // in app_event(): how many times the
                                            // before this one, each within PHONE_REPEAT_S (0.35 s): 0 = a fresh press,
                                            // rising while the button is held or tapped fast. Fine steps at 0, coarse later
 int phone_notify(const char *message);   // PS5 popup. 0 submitted, -2 rate limited (one per 3 seconds), other errors nonzero
+// The game's own notifications (FruitBasket 0.2.9 hosts with PH_CAP_TOAST; off until console-tested): a toast at the top
+// right (title and body, ~5 s) or the help text box at the top left. One per 2 seconds across every app. UTF-8, up to
+// 255 bytes each (cut at a character). Returns at once: 0 = phoned has it and shows it within a few frames (or drops it
+// when the game isn't in play within 5 s), else PHONE_TOAST_*.
+#define PHONE_TOAST_LIMITED (-2)   // one per 2 seconds (every app together)
+#define PHONE_TOAST_BUSY    (-3)   // another app's is on its way
+#define PHONE_TOAST_OFF     (-4)   // this FruitBasket doesn't show game toasts (older, turned off, or another game build)
+#define PHONE_TOAST_NOGAME  (-5)   // no game, or its hooks aren't in
+#define PHONE_TOAST_BAD     (-6)   // no text
+#define PHONE_TOAST_NOHOST  (-7)   // phoned didn't answer
+int phone_toast(const char *title, const char *body);   // the game's top-right toast (either text may be empty, not both)
+int phone_help_text(const char *text);     // the game's help text box (top left)
+int phone_toasts_supported(void);          // 1: the host shows game toasts now (PH_CAP_TOAST)
 void phone_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   // -> <dir>/<slug>.log
 const char *phone_dir(void);               // /data/fruitbasket/apps/<slug>: the app's files, log + triggers
 
