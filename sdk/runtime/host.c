@@ -2608,7 +2608,7 @@ static void audio_tick(double t) {
     for (int k = 0; k < PH_MAXAPPS; k++) {
         struct app *a = &A[k];
         if (!a->used || !a->ready) continue;
-        s.apps[k] = (struct audio_app){ a->id, a->token, a->addr.sin_port, a->shown, audio_find(&prefs, a->slug) >= 0, 100 };
+        s.apps[k] = (struct audio_app){ a->id, a->token, a->addr.sin_port, a->shown, 100 };
         if (a->shown) s.phone = 1;
     }
     if (t - sent < 0.1 && !memcmp(&s, &last, sizeof s)) return;

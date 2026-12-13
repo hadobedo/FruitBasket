@@ -260,26 +260,17 @@ The rest is plain C on the PS5 payload SDK: sockets, files and threads all work.
 
 ### App audio
 
-Open **FruitBasket → Credits & Settings → App audio**. App sound starts on.
-Use Left and Right to adjust the TV (100%) and controller (30%) in 5% steps.
-Controller delay starts at 220 ms. Adjust it from 0 to 500 ms in 10 ms steps.
-[FruityMusic](https://github.com/hadobedo/FruityMusic) has its own controls.
-
-**Plays** starts at **While it's open**. Choose **While the phone is out** to
-let sound continue in other FruitBasket apps. The phone home screen doesn't count.
-
-Under **Keep playing with the phone away**, press Cross on an app to let it
-keep playing if it asks. Each app starts off. Use Left and Right on **Apps**
-to change pages.
+Players set the TV and controller volume and the controller delay in
+**FruitBasket → Credits & Settings → App audio**. When your app plays is up to you.
 
 Call `phone_audio_open(flags)` after registration in `app_tick`. Keep the positive
 handle. Each app gets one stream. A return of `-1` means invalid flags, an open
 stream already, an older host or no ready audio service. Let the app work silently.
 
 - Choose `PHONE_AUDIO_TV`, `PHONE_AUDIO_PAD` or both with `|`. Add at most one
-  visibility flag with `|`. Use `PHONE_AUDIO_APP_SHOWN` (default) for sounds tied
-  to your screen, `PHONE_AUDIO_PHONE_SHOWN` for the phone, or
-  `PHONE_AUDIO_BACKGROUND` to request playback after the phone goes away.
+  flag for when it plays: `PHONE_AUDIO_APP_SHOWN` (default) while your screen is
+  up, `PHONE_AUDIO_PHONE_SHOWN` while the phone is out, or `PHONE_AUDIO_BACKGROUND`
+  any time your app runs, phone away too. To stop, pause or close the stream.
 - `phone_audio_write(h, pcm, frames)` takes 48 kHz signed 16-bit stereo samples,
   left then right. It returns frames sent (up to 512), 0 if paused or unavailable,
   or -1 for bad input. Sending doesn't guarantee playback. Pace continuous sound

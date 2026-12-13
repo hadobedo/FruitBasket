@@ -54,38 +54,28 @@ static void check_settings(int host, int fd) {
     unlink(AUDIO_SETTINGS);
     audio_tick(1); receive_audio(fd, audio_ms());
     assert(state.h.version == AUDIO_VERSION && state.tv_volume == 100 && state.pad_volume == 30 && state.phone);
-    assert(!state.tv_ms && state.pad_ms == 220 && !state.when && !state.apps[0].background);
-    assert(!eligible(state.apps, PHONE_AUDIO_PHONE_SHOWN) && eligible(state.apps + 1, PHONE_AUDIO_APP_SHOWN));
-    struct {
-        uint8_t version, enabled, when, volume;
-        uint16_t tv_ms, pad_ms;
-        char allowed[AUDIO_GRANTS][24];
-    } old = {1, 1, 2, 35, 15, 50, {"music"}};
-    FILE *legacy = fopen(AUDIO_SETTINGS, "wb");
-    assert(legacy && fwrite(&old, sizeof old, 1, legacy) && !fclose(legacy));
+    assert(!state.tv_ms && state.pad_ms == 220);
+    // The app's own flags decide: its screen, the phone being out, or any time.
+    assert(!eligible(state.apps, PHONE_AUDIO_APP_SHOWN) && eligible(state.apps + 1, PHONE_AUDIO_APP_SHOWN));
+    assert(eligible(state.apps, PHONE_AUDIO_PHONE_SHOWN) && eligible(state.apps, PHONE_AUDIO_BACKGROUND));
+    A[1].shown = 0;
+    audio_tick(1.5); receive_audio(fd, audio_ms());
+    assert(!state.phone && !eligible(state.apps, PHONE_AUDIO_PHONE_SHOWN) && !eligible(state.apps + 1, PHONE_AUDIO_APP_SHOWN));
+    assert(eligible(state.apps, PHONE_AUDIO_BACKGROUND) && eligible(state.apps + 1, PHONE_AUDIO_BACKGROUND));
+    A[1].shown = 1;
     struct audio_settings prefs = audio_load();
-    assert(prefs.version == 2 && prefs.enabled && prefs.when == 1 && prefs.pad_volume == 30);
-    assert(prefs.tv_volume == 35 && prefs.tv_ms == 15 && prefs.pad_ms == 50 && audio_find(&prefs, "music") == 0);
-    prefs.pad_volume = 65;
-    for (int mode = 0; mode <= 1; mode++) {
-        prefs.when = mode;
-        FILE *f = fopen(AUDIO_SETTINGS, "wb");
-        assert(f && fwrite(&prefs, sizeof prefs, 1, f) && !fclose(f));
-        audio_tick(2 + mode * 2); receive_audio(fd, audio_ms());
-        assert(state.tv_volume == 35 && state.pad_volume == 65 && state.tv_ms == 15 && state.pad_ms == 50);
-        assert(state.apps[0].background && !state.apps[1].background);
-        assert(!eligible(state.apps, PHONE_AUDIO_APP_SHOWN));
-        assert(eligible(state.apps, PHONE_AUDIO_PHONE_SHOWN) == mode && eligible(state.apps, PHONE_AUDIO_BACKGROUND));
-        A[1].shown = 0;
-        audio_tick(2 + mode * 2 + 0.1); receive_audio(fd, audio_ms());
-        assert(!state.phone && !eligible(state.apps, PHONE_AUDIO_PHONE_SHOWN));
-        assert(eligible(state.apps, PHONE_AUDIO_BACKGROUND));
-        assert(!eligible(state.apps + 1, PHONE_AUDIO_BACKGROUND));
-        A[1].shown = 1;
-    }
-    streams[0].active = 1; streams[0].queued = 512; streams[0].flags = PHONE_AUDIO_BACKGROUND;
-    prefs.enabled = 0;
+    prefs.tv_volume = 35; prefs.pad_volume = 65; prefs.pad_ms = 50;
     FILE *f = fopen(AUDIO_SETTINGS, "wb");
+    assert(f && fwrite(&prefs, sizeof prefs, 1, f) && !fclose(f));
+    audio_tick(2); receive_audio(fd, audio_ms());
+    assert(state.tv_volume == 35 && state.pad_volume == 65 && !state.tv_ms && state.pad_ms == 50);
+    prefs.version = 2;  // another build's file: the defaults
+    f = fopen(AUDIO_SETTINGS, "wb");
+    assert(f && fwrite(&prefs, sizeof prefs, 1, f) && !fclose(f));
+    assert(audio_load().tv_volume == 100);
+    streams[0].active = 1; streams[0].queued = 512; streams[0].flags = PHONE_AUDIO_BACKGROUND;
+    prefs.version = 3; prefs.tv_volume = prefs.pad_volume = 0;
+    f = fopen(AUDIO_SETTINGS, "wb");
     assert(f && fwrite(&prefs, sizeof prefs, 1, f) && !fclose(f));
     audio_tick(5); receive_audio(fd, audio_ms());
     assert(!state.tv_volume && !state.pad_volume && !streams[0].active && !streams[0].queued);
@@ -101,8 +91,8 @@ int main(void) {
     check_settings(host, fd);
     g_sock = listener(&app);
     uint32_t now = audio_ms();
-    struct audio_state cfg = { .h = { AUDIO_VERSION, AUDIO_STATE, 0, now }, .tv_volume = 100, .pad_volume = 30, .phone = 1, .when = 1,
-        .apps = {{42, 7, app.sin_port, 1, 0, 100}, {43, 8, 123, 0, 1, 100}} };
+    struct audio_state cfg = { .h = { AUDIO_VERSION, AUDIO_STATE, 0, now }, .tv_volume = 100, .pad_volume = 30, .phone = 1,
+        .apps = {{42, 7, app.sin_port, 1, 100}, {43, 8, 123, 0, 100}} };
     packet(host, dest, &cfg, sizeof cfg);
     g_caps = PH_CAP_AUDIO;
     assert(phone_audio_open(0) == -1 && phone_audio_open(13) == -1);
@@ -147,15 +137,12 @@ int main(void) {
     cfg.phone = 0; set_state(&cfg);
     p.seq++; enqueue(&p, app.sin_port, now); assert(!streams[0].active);
     p.flags = PHONE_AUDIO_BACKGROUND | PHONE_AUDIO_TV;
-    p.seq++; enqueue(&p, app.sin_port, now); assert(!streams[0].active);
-    cfg.apps[0].background = 1; cfg.tv_ms = 500; set_state(&cfg);
+    p.seq++; enqueue(&p, app.sin_port, now); assert(streams[0].active);
+    cfg.tv_ms = 500; set_state(&cfg);
     p.seq++; enqueue(&p, app.sin_port, now);
     for (int i = 0; i < 95; i++) { mix(now); silent(); }
     mix(now); assert(tv[192 * 2] == 2500);
-    p.seq++; enqueue(&p, app.sin_port, now);
-    cfg.apps[0].background = 0; set_state(&cfg);
-    cfg.apps[0].background = 1; set_state(&cfg);
-    for (int i = 0; i < 100; i++) { mix(now); silent(); }
+    for (int i = 0; i < 100; i++) mix(now);   // (the rest of it plays out)
     p.seq++; enqueue(&p, app.sin_port, now);
     cfg.h.ms = now + 601; set_state(&cfg); mix(now + 601); silent();
     assert(!streams[0].active);

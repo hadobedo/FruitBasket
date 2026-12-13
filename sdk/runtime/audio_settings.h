@@ -1,4 +1,4 @@
-// Shared by FruitBasket and phoned. A missing file means no background grants.
+// Shared by FruitBasket and phoned. A missing file means the defaults.
 #pragma once
 #include <stddef.h>
 #include <stdio.h>
@@ -6,40 +6,23 @@
 #include "audio_proto.h"
 
 #define AUDIO_SETTINGS FB_ROOT "/audio.settings"
-#define AUDIO_GRANTS 64
+// The App audio page's speaker settings. When an app plays is up to the app (phone_audio_open's flags).
 struct audio_settings {
-    uint8_t version, enabled, when, tv_volume;
-    uint16_t tv_ms, pad_ms;
-    char allowed[AUDIO_GRANTS][24];
-    uint8_t pad_volume;  // v1 ends here, before this field
+    uint8_t version, tv_volume, pad_volume, unused;
+    uint16_t pad_ms;  // the controller held back so it lines up with the TV
 };
 
 static inline struct audio_settings audio_load(void) {
-    const struct audio_settings defaults = { .version = 2, .enabled = 1, .tv_volume = 100,
-        .pad_volume = 30, .pad_ms = 220 };
+    const struct audio_settings defaults = { .version = 3, .tv_volume = 100, .pad_volume = 30, .pad_ms = 220 };
     struct audio_settings p;
     FILE *f = fopen(AUDIO_SETTINGS, "rb");
     if (!f) return defaults;
     size_t n = fread(&p, 1, sizeof p, f);
     fclose(f);
-    if (n == offsetof(struct audio_settings, pad_volume) && p.version == 1) {
-        p.version = 2;
-        p.pad_volume = defaults.pad_volume;
-        if (p.when == 2) p.when = 1;
-    } else if (n != sizeof p || p.version != 2) return defaults;
-    if (p.enabled > 1 || p.when > 1 || p.tv_volume > 100 || p.pad_volume > 100 ||
-        p.tv_ms > 500 || p.pad_ms > 500) return defaults;
+    if (n != sizeof p || p.version != 3 || p.tv_volume > 100 || p.pad_volume > 100 || p.pad_ms > 500) return defaults;
     return p;
 }
 
-static inline int audio_find(const struct audio_settings *p, const char *slug) {
-    for (int i = 0; i < AUDIO_GRANTS; i++)
-        if (!strncmp(p->allowed[i], slug, sizeof p->allowed[i])) return i;
-    return -1;
-}
-
 static inline struct audio_state audio_policy(const struct audio_settings *p) {
-    return (struct audio_state){ .tv_volume = p->enabled ? p->tv_volume : 0,
-        .pad_volume = p->enabled ? p->pad_volume : 0,
-        .when = p->when, .tv_ms = p->tv_ms, .pad_ms = p->pad_ms };
+    return (struct audio_state){ .tv_volume = p->tv_volume, .pad_volume = p->pad_volume, .pad_ms = p->pad_ms };
 }

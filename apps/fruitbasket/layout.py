@@ -354,7 +354,7 @@ def app_details():
 def app_readme():
     return readme_page()
 
-# App audio: INT(4) visible apps, INT(5) sound, grants and pager bits, INT(6) / INT(1) delay.
+# App audio: TEXT(2) / TEXT(0) TV and controller volume, TEXT(4) and INT(6) / INT(1) the controller delay.
 @app.page(6)
 def app_audio():
     x, d = pt(15), 56
@@ -371,36 +371,24 @@ def app_audio():
         btn = panel('CELL_' + name, k + controls, LP(h=144 if slider else 94), [focusable(), selectable(event(ev)), adjustable(ev)])
         return stack('STACK_' + name, [btn, hair('RECT_Sep', LP(h=3, m=(x, 0, 0, 0)))], LP(), padding=0,
                      behaviors=[nav(None)], binding=visible)
-    def switch_cell(name, ev, title, bit, binding=None, visible=None):
-        sw = switch(name, lambda: bind_alpha(INT(5), {v: 100 for v in range(16) if v & bit}, default=0),
-                    on_color=LINK, lp=LP(96, 56, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, x, 0)))
-        return row(name, ev, title, [sw], binding, visible)
     def key(g, lp):
         return panel('PAN_Key', [rect('RECT_KeyBg', color=HAIR, radius=d//2, lp=FILL()),
                                  rect('RECT_KeyHi', color=LINK, radius=d//2, lp=FILL(), binding=focus_binding()),
                                  label('TXT_Key', g, 'WIDGET_HEADER_TEXT', CENTER(), color=INK, size=42)], lp)
-    def step(name, ev, title, slot, vw=180, arrows=False, visible=None):
+    def step(name, ev, title, slot, vw=180):
         def at(r): return LP(d, d, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, r, 0))
-        return row(name, ev, title, [key('‹' if arrows else '−', at(x + d + vw)),
+        return row(name, ev, title, [key('−', at(x + d + vw)),
                    label('TXT_Value', ' ', 'WIDGET_SUBHEADER_TEXT', LP(vw, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, x+d, 0)),
-                         color=GRAY, size=36 if arrows else 40, halign='CENTER', binding=bind_text(TEXT(slot))),
-                   key('›' if arrows else '+', at(x))], visible=visible)
+                         color=GRAY, size=40, halign='CENTER', binding=bind_text(TEXT(slot))),
+                   key('+', at(x))])
     tw = W - 2*(x + d + 20)
     delay = row('Delay', 'FB_AUDIO_DELAY', 'Controller delay', [
         label('TXT_Value', ' ', 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_RIGHT', m=(0, 10, x, 0)), color=GRAY, size=40, binding=bind_text(TEXT(4))),
         key('−', LP(d, d, ha='HALIGN_LEFT', m=(x, 74, 0, 0))),
         meter('METER_Delay', tw, 10, color=LINK, binding=bind_meter(INT(6), INT(1)), lp=LP(tw, 10, ha='HALIGN_LEFT', m=(x+d+20, 97, 0, 0))),
         key('+', LP(d, d, ha='HALIGN_RIGHT', m=(0, 74, x, 0)))], slider=True)
-    rows = [gap(6), switch_cell('Sound', 'FB_AUDIO_ON', 'App sound', 1),
-            step('Plays', 'FB_AUDIO_WHEN', 'Plays', 1, 492, True),
-            section('VOLUME'), step('TV', 'FB_AUDIO_TV', 'TV', 2), step('Pad', 'FB_AUDIO_PAD', 'Controller', 0),
-            gap(6), delay, footnote("Holds the controller back so it lines up with the TV. Same as FruityMusic's Controller delay."),
-            section('KEEP PLAYING WITH THE PHONE AWAY'),
-            step('AudioPage', 'FB_AUDIO_PAGE', 'Apps', 5, arrows=True, visible=bind_if('Visible', INT(5), 8, op='GREATER_EQUAL'))]
-    for i in range(2):
-        rows.append(switch_cell('Allow%d' % i, 'FB_ALLOW%d' % i, ' ', 2 << i, bind_text(TEXT(6+i)),
-                                bind_if('Visible', INT(4), i+1, op='GREATER_EQUAL')))
-    rows.append(footnote('Only apps that ask to keep playing can do so.'))
+    rows = [section('VOLUME'), step('TV', 'FB_AUDIO_TV', 'TV', 2), step('Pad', 'FB_AUDIO_PAD', 'Controller', 0),
+            gap(6), delay, footnote("Holds the controller back so it lines up with the TV. Same as FruityMusic's Controller delay.")]
     return panel('PAN_Audio', [rect('RECT_AudioBg', color=BG, lp=FILL()), stack('STACK_Audio', rows, LP(), padding=0)], LP())
 
 if __name__ == '__main__':

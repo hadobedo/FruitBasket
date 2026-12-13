@@ -24,9 +24,9 @@ static struct audio_state state;
 
 static int eligible(const struct audio_app *a, unsigned flags) {
     if ((!state.tv_volume && !state.pad_volume) || !a->volume) return 0;
-    if (state.phone && a->shown) return 1;
-    if (state.phone && state.when && (flags & (PHONE_AUDIO_PHONE_SHOWN | PHONE_AUDIO_BACKGROUND))) return 1;
-    return (flags & PHONE_AUDIO_BACKGROUND) && a->background;
+    // The app picks when it plays: while its screen is up, while the phone is out, or always.
+    if (flags & PHONE_AUDIO_BACKGROUND) return 1;
+    return state.phone && (a->shown || (flags & PHONE_AUDIO_PHONE_SHOWN));
 }
 static void flush(struct stream *s) {
     // Keep the sequence watermark even across pause, visibility changes and timeouts.
@@ -34,7 +34,7 @@ static void flush(struct stream *s) {
     s->queued = s->pos = s->active = 0;
 }
 static void set_state(const struct audio_state *next) {
-    if (next->when > 1 || next->tv_volume > 100 || next->pad_volume > 100 ||
+    if (next->tv_volume > 100 || next->pad_volume > 100 ||
         next->tv_ms > DELAY_MS || next->pad_ms > DELAY_MS) return;
     for (int i = 0; i < PH_MAXAPPS; i++) if (next->apps[i].volume > 100) return;
     int moved = next->tv_ms != state.tv_ms || next->pad_ms != state.pad_ms;
