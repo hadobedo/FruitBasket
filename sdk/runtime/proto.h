@@ -40,6 +40,7 @@
 #define PH_EV_HIDDEN 0xF5      // it went away: the app left (home screen, another app), the game's phone gone
 #define PH_MAXPAGES 8          // screens per app (pages: tabs, About); the screen file is their concatenation
 #define PH_VPAGES   16         // pages of a single-screen app (panels of one screen; PH_CAP_EXT hosts, else 8)
+#define PH_CAP_OPTIONS     0x2000 // host accepted Options capture for this app
 #define PH_CAP_ROWS        0x1000 // PH_ROW / PH_ROWS: list rows (ui.list_view) on the host's row models (FruitBasket 0.2.9)
 #define PH_CAP_HOOKW        0x400 // PH_HOOKW: phoned writes a payload's jump at its hook site in the game's code (0.2.9)
 #define PH_CAP_NATIVE       0x200 // PH_NATIVE: native calls through phoned's queue (FruitBasket 0.2.9)
@@ -94,6 +95,7 @@ struct ph_reg { struct ph_hdr h; char name[48]; uint8_t glyph, nev, card, card_a
 #define PH_REG_TAGGED 2        // flags: each build's screens have their own root name (phonekit root_tag): the game takes a new build mid-session
 #define PH_REG_LIVE_PAGE 0x04  // slot 0 is a 256x256 BC7 picture while live_page is visible
 #define PH_REG_ICON      0x10  // last picture is the static home icon, pad[0] its fallback glyph
+#define PH_REG_OPTIONS   0x80  // capture Options on the live pad page
 #define PH_REG_LIVE_PAD  0x08  // also send controller samples on that page
 // pictures: key = the texture's 64-bit key, w x h, fmt (0x62 BC7) and size of the encoded pixels; sent in PIC chunks
 // card: 1 = the app wants the home-screen card (it shows its text 0, text 1, int 0 of int 1), | 2 = with transport buttons

@@ -17,10 +17,13 @@ static pid_t g_pid = 5; static uint64_t g_cr3 = 1;
 static double g_now = 1000; static double phone_now(void) { return g_now; }
 static uint8_t mem[0x805b0000 - 0x805ac000], ctl[0x1000], modhead[0x40], txt[0x1000];
 static int allz(const uint8_t *b, size_t n) { for (size_t i = 0; i < n; i++) if (b[i]) return 0; return 1; }
+static uint32_t g_session = 42;
+static uint8_t pad_site[16] = {0x81,0xe1,0,1,0,0,0x0f,0xb7,0xc0,9,0xc8,9,0xd0,0x89,0x43,0x30};
 static uint8_t *M(uint64_t a) {
     if (a >= 0x805ac000 && a < 0x805b0000) return mem + (a - 0x805ac000);
     if (a >= CTL && a < CTL + 0x1000) return ctl + (a - CTL);
     if (a >= 0x801a0000 && a < 0x801a0040) return modhead + (a - 0x801a0000);
+    if (a >= 0x8812650 && a < 0x8812660) return pad_site + (a - 0x8812650);
     if (a >= TXT && a < TXT + 0x1000) return txt + (a - TXT);
     printf("FAIL: bad address %#llx\n", (unsigned long long)a); exit(1);
 }
@@ -121,8 +124,21 @@ int main(void) {
     CHECK(ask("fm.song", site, prolog, jmp, 8, sizeof(struct ph_hookw) - 1) == PH_CODE_BAD && !memcmp(M(site), jmp, 8));   /* cut short */
     CHECK(ask("other", site, other, jmp, 8, sizeof(struct ph_hookw)) == PH_CODE_BUSY);
     CHECK(ask("fm.song", site, prolog, jmp, 8, sizeof(struct ph_hookw)) == 0 && !memcmp(M(site), prolog, 8) && g_hkn == 0);
+    /* The pad hook checks the entire replay span, relocates both jumps and adopts only identical code. */
+    pad_site[15] ^= 1;
+    CHECK(!options_attach() && pad_site[0] == 0x81);
+    pad_site[15] ^= 1;
+    CHECK(options_attach() && pad_site[0] == 0xe9 && pad_site[5] == 0x90 && pad_site[6] == 0x0f);
+    uint64_t cave = OPT_SITE + 5 + (int32_t)rdw(OPT_SITE + 1);
+    uint64_t end = cave + strlen(OPTIONS_HEX) / 2;
+    CHECK(rq(end - 8) == OPT_CTL && end - 8 + (int32_t)rdw(end - 12) == OPT_SITE + 16);
+    CHECK(!rq(OPT_CTL) && rdw(OPT_CTL + 16) == g_session);
+    g_stores = 0;
+    CHECK(options_attach() && !g_stores);
+    *M(cave) ^= 1;
+    CHECK(!options_attach() && !g_stores);
     /* a new game: the old game's ledger isn't this one's */
-    CHECK(hk_write("fm.song", site, jmp, prolog, 8) == 0 && g_hkn == 1);
+    CHECK(hk_write("fm.song", site, jmp, prolog, 8) == 0 && g_hkn == 2);
     g_pid = 6; CHECK(hk_write("other", site, other, jmp, 8) == 0 && g_hkn == 1 && !strcmp(g_hk[0].tag, "other"));
     g_cr3 = 0; CHECK(hk_write("other", site, jmp, other, 8) == PH_CODE_NOGAME);
     CHECK(g_badstores == 0);

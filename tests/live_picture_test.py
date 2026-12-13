@@ -19,7 +19,7 @@ def host_part(start, stop):
 
 STUBS = r'''
 static struct app A[PH_MAXAPPS];
-static int g_active, g_inapp, g_vpage, g_pid = 1, g_picnow, g_focus, g_sock;
+static int g_options, g_active, g_inapp, g_vpage, g_pid = 1, g_picnow, g_focus, g_sock;
 static int g_mstate, g_ust[2], g_mreg, writes, acks, no_ring;
 static struct ph_ack ack;
 enum { SIZE = 65536, ADDRESS = 0x10000, BUFFERS = 0x20000, RECORD = 0x50000,
@@ -108,13 +108,15 @@ static void run(int legacy, int fallback) {
     struct ph_reg reg = {.flags = PH_REG_LIVE_PAD, .live_page = 2};
     live_page_register(a, &reg);
     assert(!a->live_picture && !a->live_pad);
-    reg.flags = legacy ? 0x60 : PH_REG_LIVE_PAGE | PH_REG_LIVE_PAD;
+    reg.flags = PH_REG_OPTIONS | (legacy ? 0x60 : PH_REG_LIVE_PAGE | PH_REG_LIVE_PAD);
     p->key = 2;
     live_page_register(a, &reg);
     assert(!a->live_picture && !a->live_pad);
     p->key = 1;
     live_page_register(a, &reg);
     assert(a->live_picture && a->live_pad && a->legacy_page == legacy);
+    assert(a->live_options == !legacy);
+    g_options = 1;
     picture(a, 0, 0x30, 16, 0);
     assert(!p->done);
     picture(a, 0, 0x31, 16, 1);
@@ -128,7 +130,8 @@ static void run(int legacy, int fallback) {
     assert(!p->gen && writes == 1 && !acks);
     g_phoneseen = 1;
     shown_tick();
-    assert(acks == 1 && ack.shown && ack.caps == (legacy ? 15u : 255u | PH_CAP_NATIVE | PH_CAP_HOOKW));
+    assert(acks == 1 && ack.shown && ack.caps == (legacy ? 15u : 255u | PH_CAP_OPTIONS | PH_CAP_NATIVE | PH_CAP_HOOKW));
+    g_options = 0;
     picture(a, 1, 0x32, 15, 1);
     live_tick(now);
     assert(!p->lnew && writes == 1);

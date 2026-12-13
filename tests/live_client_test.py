@@ -17,7 +17,7 @@ def main():
         return source[source.index(start):source.index(end)]
 
     client = "\n".join((
-        between("#define LIVE_TICK_S", "_Static_assert(sizeof APP_SLUG"),
+        between("#ifndef PHONE_LIVE_OPTIONS", "_Static_assert(sizeof APP_SLUG"),
         between("#ifdef APP_ICON_GLYPH", "_Static_assert(PHONE_LIVE_PAGE == -1 || (APP_SINGLE"),
         between("int phone_live(void)", "// ---- the host link ----"),
         between("static void send_reg(void)", "static void send_screen(void)"),
@@ -197,9 +197,9 @@ static void test_live(void) {
     pad(10, 0x0200, 1);
     assert(phone_pad_state(&held, &pressed) && held == 0x0101 && !pressed);
     pad(12, 0, 1);
-    pad(13, PHONE_PAD_SQUARE, 1);
+    pad(13, PHONE_PAD_SQUARE | PHONE_PAD_OPTIONS, 1);
     pad(14, 0, 1);
-    assert(phone_pad_state(&held, &pressed) && !held && pressed == PHONE_PAD_SQUARE);
+    assert(phone_pad_state(&held, &pressed) && !held && pressed == (PHONE_PAD_SQUARE | PHONE_PAD_OPTIONS));
     assert(phone_pad_state(&held, &pressed) && !held && !pressed);
     pad(15, 0, 0);
     assert(!phone_pad_state(&held, &pressed) && !held && !pressed);
@@ -242,11 +242,12 @@ int main(void) {
     assert((!!(registration.flags & PH_REG_LIVE_PAGE)) == (PHONE_LIVE_PAGE >= 0));
     assert((!!(registration.flags & PH_REG_LIVE_PAD)) == (PHONE_LIVE_PAGE >= 0 && PHONE_LIVE_PAD));
 #if PHONE_LIVE_PAGE >= 0
+    assert(!!(registration.flags & PH_REG_OPTIONS) == (PHONE_LIVE_PAD && PHONE_LIVE_OPTIONS));
     assert(registration.live_page == PHONE_LIVE_PAGE);
 #endif
     g_needs = 1;
     send_reg();
-    assert(!(registration.flags & (PH_REG_LIVE_PAGE | PH_REG_LIVE_PAD)));
+    assert(!(registration.flags & (PH_REG_LIVE_PAGE | PH_REG_LIVE_PAD | PH_REG_OPTIONS)));
     g_needs = 0;
     if (PHONE_LIVE_PAGE < 0) test_legacy(); else test_live();
     assert(g_evs == (PHONE_LIVE_PAGE < 0 ? 0 : 3));   // shown, page, hidden
@@ -258,7 +259,8 @@ int main(void) {
         work = Path(directory)
         test_source = work / "live_client.c"
         test_source.write_text(harness, encoding="utf-8")
-        for page, pad, extra in ((-1, 0, []), (1, 0, []), (1, 1, []), (1, 1, ["-DAPP_ICON_GLYPH=12"])):
+        for page, pad, extra in ((-1, 0, []), (1, 0, []), (1, 1, []), (1, 1, ["-DAPP_ICON_GLYPH=12"]),
+                                 (1, 1, ["-DPHONE_LIVE_OPTIONS=1"]), (1, 0, ["-DPHONE_LIVE_OPTIONS=1"])):
             executable = work / f"client-{page}-{pad}.exe"
             subprocess.run([
                 args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", f"-DPHONE_LIVE_PAGE={page}",

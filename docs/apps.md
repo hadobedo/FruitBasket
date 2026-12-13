@@ -253,6 +253,23 @@ now and in `pressed` for new presses since your last read. Release all buttons a
 opening press stays out of the app. Without a fresh sample the call returns 0 and clears both values.
 Phone navigation still works. Putting the phone away without a navigation event still needs a console test.
 
+### Options as Start
+
+For a live game page, add both flags alongside your existing `PHONE_LIVE_PAGE` setting.
+
+```make
+APP_CFLAGS += -DPHONE_LIVE_PAD=1 -DPHONE_LIVE_OPTIONS=1
+```
+
+Check `phone_host_caps() & PH_CAP_OPTIONS` ([proto.h](../sdk/runtime/proto.h)) while the page is open.
+When available, use `pressed & PHONE_PAD_OPTIONS` for Start and `held & PHONE_PAD_OPTIONS` for a long press.
+Release all buttons once after opening the page. Only the focused live page can take Options.
+Older hosts and hosts with capture off still let the game use Options, so keep another way to press Start.
+
+This is experimental. The game may still open its pause menu if it reads Options elsewhere.
+Create `/data/fruitbasket/phoned/no_options` to turn capture off. The running host checks about once a second.
+Remove it and start phoned again to try capture again.
+
 ### Events
 
 `button('HELLO_TAP', ...)` gives `EV_HELLO_TAP` in `build/app_gen.h`. Event names are global in the game, so prefix
