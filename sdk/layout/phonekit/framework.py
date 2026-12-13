@@ -267,7 +267,8 @@ PG_SLOTS = 8
 PG_FOCUS_EV = ['PHONE_PG_%d' % i for i in range(PG_SLOTS)]
 PG_TAB = 'HOME_TAB'
 PG_FOCUS_NONE = 127
-PG_DOTS_H = 28.0   # the bottom grid row (16 px without pages) with the page dots in it
+PG_DOTS_H = 64.0   # the bottom grid row (16 px without pages) with the page dots in it: lifts the name pill (it runs
+                   # ~16 px past its rows) and leaves the dots room under it (28 px: the dot sat under the pill)
 PG_F1, PG_F2 = 0, 64   # the focus value after a page change to page 1 / 2 (home_pages.h HP_FOCUS_P1 / _P2)
 GRID_LIST, GRID_P2 = 4, 9   # the home grid's children: the game's 7 (WPAN_AppList is 4), the card, our name, page 2
 PG_PAINTED = len(GLYPHS) + 1   # a tile's int for an app's painted icon r (after glyph + 1): phoned's NGLYPHS + 1 + r

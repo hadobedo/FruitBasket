@@ -152,7 +152,7 @@ Page 1 holds 16 icons (4 rows of 4) under the card, 20 when no app has the card 
 - L1 / R1: a tab control on the home screen (`customtab`, `HashParameter HOME_TAB`), enabled while there's a page 2.
   The game's own `ChangePage` stays bound to its `_tabCount`. The game's page dots (`PAN_PageList`, `PRE_Pip1..8`)
   are rebound to `PhoneHome`'s page and start hidden. They move from grid row 8 (the name pill's) to row 9 at the
-  bottom (28 px with pages), so the pill sits right above them. (The pill moved up into row 6 instead crashed the game as
+  bottom (64 px with pages), so the pill sits right above them. (The pill moved up into row 6 instead crashed the game as
   the home screen loaded: a grid in that AUTO row.)
 - Focus after a page change: the page value first, then the focus value goes 127 → 0 → 127 (each page's wrap panel
   has a `setFocus` bound to it), as `FPAGE` does for app pages.
