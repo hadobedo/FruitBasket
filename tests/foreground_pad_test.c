@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #include "phone.h"
 #include "proto.h"
@@ -15,8 +16,10 @@ static uint16_t buttons;
 static struct ph_pad latest, prior;
 static int g_options, g_focus;
 #define OPT_CTL 0x6d0
-struct { uint64_t beat, sample; uint32_t session, spare[68], game; } ctl;
-_Static_assert(offsetof(typeof(ctl), game) == 0x7f4 - OPT_CTL, "SESSION");
+struct ctlt { uint64_t beat, sample; uint32_t session, spare[68], game; };
+_Static_assert(offsetof(struct ctlt, game) == 0x7f4 - OPT_CTL, "SESSION");
+#define CTL_AT 0x8073e000ul   /* the cave's movabs: the control block at its real address (mapped in main) */
+#define ctl (*(struct ctlt *)(CTL_AT + OPT_CTL))
 static uint32_t pad[16] __attribute__((section(".pad"), aligned(8)));
 extern int update(uint32_t *pad, unsigned ax, unsigned edx, unsigned ecx);
 static int w64(uint64_t addr, uint64_t beat) {
@@ -62,6 +65,7 @@ static void tick(void) {
 }
 
 int main(void) {
+    assert(mmap((void *)CTL_AT, 0x2000, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) == (void *)CTL_AT);
     A[0] = (struct app){.slug = "player", .used = 1, .visible = 1, .live_pad = 1, .token = 101};
     A[1] = (struct app){.slug = "other", .used = 1, .visible = 1, .token = 201};
     buttons = PHONE_PAD_CROSS;
