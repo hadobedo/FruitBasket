@@ -124,4 +124,9 @@ int phone_game_supported(void);            // with App(game=...): 1 the running 
 #define PHONE_NATIVE_WRONG_GAME 7   // App(game=...) and the game isn't that build (or its version isn't known yet)
 int phone_native(uint64_t fn, const uint64_t *args, int argc, uint64_t ret[3], unsigned flags);   // fn: the native's
                                            // handler; up to 16 args; ret: its 3 result slots (may be NULL). PHONE_NATIVE_*
+// ---- game addresses (FruitBasket 0.2.9): the SDK's shared table (sdk/game/<version>.txt), checked by phoned against the
+// running game. Never hard-code an address the table has: a game update fixed in FruitBasket then fixes your app too.
+uint64_t phone_sym(const char *name);       // its address in this game, 0: not in the table / not this build's / not
+                                           // checked yet. Look names up once per game (PHONE_EV_GAME), after phone_syms_ready
+int phone_syms_ready(void);                // 1 once phoned has checked this game's addresses (a second or so after it starts)
 // triggers the client handles: <dir>/stop (leave the phone and exit)

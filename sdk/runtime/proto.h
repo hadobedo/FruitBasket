@@ -57,6 +57,9 @@
 // fb_ctl() (fbcode.h) - never a fixed address. FruitBasket 0.2.2 and older had it at 0xE7C2000, which is the game's own
 // memory (issue #8); such a phoned writes no FB_CTL_FILE, so fb_ctl() is 0 there: make no native calls then.
 #define FB_CTL_FILE  FB_ROOT "/phoned/ctl"
+// The game addresses phoned checked for the running game (sdk/game/<version>.txt): "game <pid> <version>" then a line
+// "NAME 0x<address>" per entry that matched. Read it with fbgame.h fb_sym / phone_sym, not yourself.
+#define FB_SYMS_FILE FB_ROOT "/phoned/syms"
 #define FB_NC_ARGS   0x650     // 16 x u64 arguments
 #define FB_NC_REQ    0xe40     // u32: 1 = call on the script thread (phone open), 4 = call with the phone closed too
                                // (on the script NC_SID names, 0 any); phoned: 2 busy, 3 done (results in NC_RET)

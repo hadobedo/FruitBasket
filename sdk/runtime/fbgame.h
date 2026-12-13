@@ -8,6 +8,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
 
@@ -66,4 +67,35 @@ static inline int fb_game_write(int pid, uint64_t addr, const void *buf, uint32_
     if (pid <= 0) return FB_GAME_GONE;
     if (!buf || !addr || !n) return FB_GAME_BAD;
     return kernel_proc_copyin(pid, buf, (intptr_t)addr, n) ? FB_GAME_FAULT : FB_GAME_OK;
+}
+
+// ---- the shared game addresses (sdk/game/<version>.txt): phoned checks each entry against the running game once per
+// game process and writes the ones that match to its syms file (FruitBasket 0.2.9) ----
+#ifndef FB_SYMS_PATH
+#ifdef FB_ROOT
+#define FB_SYMS_PATH FB_ROOT "/phoned/syms"            // (proto.h FB_SYMS_FILE)
+#else
+#define FB_SYMS_PATH "/data/fruitbasket/phoned/syms"
+#endif
+#endif
+static inline int fb_syms_read_(int pid, char *buf, size_t n) {   // the file, if it is for game pid (0: any game)
+    FILE *f = fopen(FB_SYMS_PATH, "rb"); if (!f) return -1;
+    size_t k = fread(buf, 1, n - 1, f); fclose(f); buf[k] = 0;
+    int p = 0; if (sscanf(buf, "game %d", &p) != 1 || p <= 0 || (pid > 0 && p != pid)) return -1;
+    return 0;
+}
+// 1: phoned has checked game pid's addresses (fb_sym answers for it); 0: not yet (a game that just started), or no phoned
+static inline int fb_syms_ready(int pid) { char b[64]; FILE *f = fopen(FB_SYMS_PATH, "rb"); if (!f) return 0;
+    size_t k = fread(b, 1, sizeof b - 1, f); fclose(f); b[k] = 0; int p = 0; return sscanf(b, "game %d", &p) == 1 && p > 0 && p == pid; }
+// The address of name in game pid (0: phoned hasn't checked that game yet, or name isn't in the table, or its bytes
+// didn't match this game build: don't guess). Reads the file each time: look your names up once per game process.
+static inline uint64_t fb_sym(int pid, const char *name) {
+    char *b = (char *)malloc(65536); uint64_t a = 0; if (!b) return 0;
+    if (name && name[0] && !fb_syms_read_(pid, b, 65536)) {
+        size_t n = strlen(name);
+        for (char *l = strchr(b, '\n'); l; l = strchr(l, '\n')) {
+            l++; if (!strncmp(l, name, n) && l[n] == ' ') { a = strtoull(l + n + 1, NULL, 16); break; }
+        }
+    }
+    free(b); return a;
 }

@@ -49,6 +49,9 @@
 #include "store.h"           // the FruitBasket app (STORE_ELF, STORE_JSON): phoned installs / repairs it
 #include "sha256.h"
 #include "fbutil.h"
+#define FB_GAME_NO_KERNEL     // (fbgame.h: ps5/kernel.h declares the kernel calls)
+#include "fbgame.h"          // fb_game_version
+#include "gamesyms.h"        // the game address tables (sdk/game/*.txt, tools/gametable.py): sym_tick checks them
 
 #define TITLE "PPSA38500"
 #define ROOT  FB_ROOT
@@ -2316,6 +2319,49 @@ static void vpage_force(void) { g_iset[8] = g_iset[10] = 0; set_int(8, g_vpage);
 #define FPAGE_NONE 127   // (ui.focus_on_enter: every setFocus's index past its children)
 // phoned/nc: the always-on hook's state for apps and tests, every 5 s while it is on: "<calls/s> <done> <who> <via>
 // <8 script ids seen>" (CTL NCBEAT, NCDONE, NCWHO, NCVIA, NCSEEN). Logged when it first moves.
+// ---- game addresses for apps (sdk/game/<version>.txt, built in as gamesyms.h): checked once per game process ----
+// Each entry's 16 bytes are read where they are (code) or at its @site (an instruction that refers to writable data)
+// through the game's page tables; the ones that match go to FB_SYMS_FILE for apps (phone_sym) and payloads (fb_sym),
+// the rest are left out (and logged). No game: the file says "game 0". A table is picked by the game's version (not
+// readable: the table that matches best).
+static pid_t g_sympid = -1, g_symchk; static double g_symt, g_symfrom;   // the game the file is for, the one being checked
+static int sym_check(const struct gsym *t, int n, uint8_t *ok, int *unread) {   // matches; ok[i] per entry
+    int m = 0; *unread = 0;
+    for (int i = 0; i < n; i++) {
+        uint8_t b[16]; ok[i] = 0;
+        if (prw(t[i].site ? t[i].site : t[i].addr, b, sizeof b, 0)) { (*unread)++; continue; }
+        if (!memcmp(b, t[i].b, sizeof b)) { ok[i] = 1; m++; }
+    }
+    return m;
+}
+static void sym_tick(double t) {
+    if (g_pid <= 0 || !g_cr3) {
+        if (g_sympid != 0) { g_sympid = 0; fb_put(FB_SYMS_FILE, "game 0\n", 7); }
+        return;
+    }
+    if (g_sympid == g_pid || t - g_symt < 1) return;
+    if (g_symchk != g_pid) { g_symchk = g_pid; g_symfrom = t; }
+    g_symt = t;
+    char v[24] = ""; fb_game_version(v, sizeof v);
+    int best = -1, bm = -1, n = 0, unread = 0; static uint8_t ok[512], tmp[512];
+    for (int k = 0; k < (int)(sizeof GSYM_TABLES / sizeof *GSYM_TABLES); k++) {
+        if (GSYM_TABLES[k].n > (int)sizeof ok || (v[0] && strcmp(v, GSYM_TABLES[k].version))) continue;
+        int u, m = sym_check(GSYM_TABLES[k].t, GSYM_TABLES[k].n, tmp, &u);
+        if (m > bm) { best = k; bm = m; unread = u; memcpy(ok, tmp, GSYM_TABLES[k].n); }
+    }
+    if (best >= 0 && unread && t - g_symfrom < 30) return;   // (code not readable yet: asked again for up to 30 s)
+    size_t cap = 64 + (best >= 0 ? (size_t)GSYM_TABLES[best].n * 80 : 0), o = 0; char *b = malloc(cap); if (!b) return;
+    o += snprintf(b + o, cap - o, "game %d %s\n", (int)g_pid, best >= 0 ? GSYM_TABLES[best].version : v[0] ? v : "unknown");
+    for (int i = 0; best >= 0 && i < GSYM_TABLES[best].n; i++) {
+        const struct gsym *e = &GSYM_TABLES[best].t[i];
+        if (ok[i]) n++, o += snprintf(b + o, cap - o, "%s %#lx\n", e->name, (unsigned long)e->addr);
+        else { o += snprintf(b + o, cap - o, "# left out: %s\n", e->name);
+               if (i - n < 8) L("game addresses: %s (%#lx) isn't this build's: left out", e->name, (unsigned long)e->addr); }   // (the rest: in the file)
+    }
+    fb_put(FB_SYMS_FILE, b, o); free(b); g_sympid = g_pid;
+    if (best < 0) L("game addresses: no table for game version %s", v[0] ? v : "(not readable)");
+    else L("game addresses: %d of %d of the %s table match", n, GSYM_TABLES[best].n, GSYM_TABLES[best].version);
+}
 static void nc_tick(double t) {
     static double tl; static uint32_t lb; static int said;
     if (!g_nt || !(g_hmask >> H_PP & 1) || t - tl < 5) return;
@@ -2902,6 +2948,7 @@ int main(void) {
         }
         PROF(2); guard_tick(t); PROF(3);
         g_ncon = g_pid > 0 && (state == 1 || state == 2); nq_tick(t); dp_tick();   // native calls: one step each pass
+        sym_tick(t);   // the game address table, once per game process
         if (g_pid < 0) continue;
         if (state == 0) {
             int r = install();

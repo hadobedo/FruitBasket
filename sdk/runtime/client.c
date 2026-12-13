@@ -146,6 +146,9 @@ int phone_native(uint64_t fn, const uint64_t *args, int argc, uint64_t ret[3], u
     return st;
 }
 
+uint64_t phone_sym(const char *name) { return g_game ? fb_sym(g_game, name) : 0; }   // (fbgame.h; any thread)
+int phone_syms_ready(void) { return g_game && fb_syms_ready(g_game); }
+
 // ---- values: the latest of each, sent when changed (and all again after a (re)registration) ----
 static int32_t g_iv[PHONE_INTS]; static uint8_t g_idirty[PHONE_INTS];
 static char g_tv[PHONE_TEXTS][PH_TEXTLEN]; static uint8_t g_tdirty[PHONE_TEXTS];
