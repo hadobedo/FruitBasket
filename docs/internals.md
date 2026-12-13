@@ -191,8 +191,12 @@ phoned (`host.c` "game toasts") is the only writer of the feed block:
 - `tests/game_toast_test.py` runs the real cave against stand-ins mapped at the game's addresses (stack alignment,
   every field, the fail-safe paths) and phoned's section against a fake game.
 
-Not known yet (needs the console): whether the HUD hides toasts while the phone is up, what a help text's duration 0
-means, how many toasts stack, and the HUD font's glyphs past ASCII.
+Console-checked (2026-12-13, 01.002.001): toasts and help text show, also while the phone is up. A toast's body wraps
+to two lines and the game cuts the rest with "…". Toasts posted 2.5 s apart show one after another, each replacing the
+last. The toast's right side is the game's picture slot (an empty glossy frame for ours): the constructor reads
+`_Txd` into `+0x58` (8 bytes) and `_Txn` into `+0x60` (4 bytes), and a 64-bit value (hash `0x43af5227`) into `+0x50`;
+the stunt jump poster sets `+0x50` to `0x45a6a00e796dd897` and leaves Txd/Txn 0. Not known yet: what fills the slot,
+what a help text's duration 0 means, and the HUD font's glyphs past ASCII.
 
 ## Home screen pages (0.2.9, on unless `phoned/no_pages` exists)
 
