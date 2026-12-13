@@ -6,6 +6,7 @@
 - For developers: apps can read and write the game's memory from any thread without freezing the console, and say which game version they're made for. See [The game's memory](docs/apps.md#the-games-memory)
 - For developers: apps can call the game's natives without getting in each other's way, and look up game addresses that FruitBasket checks against your game version. See [Native calls](docs/apps.md#native-calls) and [Game addresses](docs/apps.md#game-addresses)
 - For developers: apps can [save settings](docs/apps.md#settings) with a few lines of code
+- For developers: apps can show a real list of up to 32 rows with icons and values, filled from C. See [Lists](docs/apps.md#lists)
 - For developers: check which [SDK version](docs/apps.md#sdk-version) built an app in its log or `app.json`
 
 ## 0.2.8
