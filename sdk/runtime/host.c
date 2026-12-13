@@ -1088,7 +1088,7 @@ static double audio_until;
 static void reply(struct app *a, const struct sockaddr_in *to, int type, const char *slug, uint32_t token) {
     struct ph_ack m; memset(&m, 0, sizeof m);
     m.h.type = type; m.h.ver = PH_VER; m.h.len = sizeof m; m.h.token = token; strncpy(m.h.slug, slug, sizeof m.h.slug - 1);
-    m.caps = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE | PH_CAP_COMMIT | PH_CAP_COMMIT_64K; m.game = g_pid > 0 ? g_pid : 0;
+    m.caps = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE | PH_CAP_COMMIT | PH_CAP_COMMIT_64K | PH_CAP_NATIVE; m.game = g_pid > 0 ? g_pid : 0;
     if (audio_until > phone_now()) m.caps |= PH_CAP_AUDIO;
     if (a) { m.app_id = a->id; m.have_screen = a->ready; for (int i = 0; i < a->npics; i++) if (a->pic[i].done) m.pics |= 1u << i; m.live = live() && gobj_of(a->id) != NULL; m.focused = g_focus == 1 && g_active == (int)(a - A); m.shown = (uint8_t)a->shown; }
     if (a && a->legacy_page) {   // #9 builds read bits 2/4/8 as page/visible/pad, not shown/live/commit
@@ -1208,6 +1208,7 @@ static int pic_restore_matches(const struct pic *p) {
 #define LIVE_IDLE 1.0                  // no frame for this long: the moving picture stops (its last frame stays)
 #define GM_SLOTS 8                     // our 512 KB in 64 KB slots: a ring takes ceil(3 x its size / 64 KB) of them
 static int gm_get(int k, uint64_t *va, uint64_t *entry);   // (below: our GPU memory and record k)
+static int gm_busy(void);   // its native call is on its way
 static void gm_entry_lost(int k);
 struct ring { struct pic *p; uint64_t tex, orig, entry, buf[LIVE_NB]; uint32_t word[LIVE_NB]; int cur, nf, slot, nslots; double tlast, tw; };
 static struct ring g_lv[LIVE_MAX];
@@ -1287,7 +1288,7 @@ static void live_tick(double t) {
     for (int k = 0; k < PH_MAXAPPS; k++) for (int i = 0; A[k].used && i < A[k].npics; i++) {
         struct pic *p = &A[k].pic[i]; uint64_t mem = 0; struct ring *r;
         if (!p->live || !p->lnew || !p->done || live_owns(p)) continue;
-        if (t - g_lvfail > 5) { if ((r = live_start(p))) { r->tlast = t; live_frame(r, t); continue; } g_lvfail = t; }
+        if (t - g_lvfail > 5) { if ((r = live_start(p))) { r->tlast = t; live_frame(r, t); continue; } if (!gm_busy()) g_lvfail = t; }   // (GPU memory on its way: again next pass)
         // plain overwrite: the texture we already paint, at most 30 times a second each
         if (!p->tex || !p->mem || !tex_check(p->tex, p, &mem) || mem != p->mem) { p->lnew = 0; p->mem = 0; continue; }   // pic_tick paints it
         if (t - p->tlive < 1 / 31.0) continue;
@@ -1600,6 +1601,164 @@ static int cp_alloc(const char *tag, uint32_t len, uint64_t near, uint64_t *out)
     }
     return PH_CODE_FULL;
 }
+// ---- native calls (PH_NATIVE): phoned is the only writer of the NC block (proto.h FB_NC_*) ----
+// Apps and payloads send PH_NATIVE; phoned's own calls (data space, GPU memory: nq_own) join the same queue, ahead of
+// the apps'. One call at a time, a small state machine moved on every pass of the main loop (nq_tick), never waited on:
+//   written (NCREQ 1 / 4) -> taken (2: a cave runs it) -> done (3: results read, NCREQ 0)
+//   not taken by its deadline: withdrawn (NCREQ 0), then NQ_SETTLE: a cave that took it just before still finishes it
+//   (NCDONE moves) and its results count. Taken and not done by the deadline: the caller hears TIMEOUT and the block stays
+//   held until the cave lets go (nothing is written over a running call).
+// A game change cancels queued and running calls (NOGAME). Payloads that write the block themselves (before PH_NATIVE,
+// deprecated): phoned writes only while NCREQ is 0 or 3, and gives a result that isn't its own 0.1 s to be read.
+#define NQ_N 16
+#define NQ_KEEP 10.0      // a finished call's answer, for a re-ask (UDP)
+#define NQ_SETTLE 0.15
+#define NQ_PENDING 0x200  // nq_own_poll: still running
+enum { NQ_FREE, NQ_WAIT, NQ_RUN, NQ_DONE };
+static struct nq { int st, own; uint32_t seq; pid_t pid; struct ph_native q; struct sockaddr_in from; double deadline, tdone; struct ph_nativeack a; } g_nq[NQ_N];
+static uint32_t g_nqseq;
+static int g_ncon;   // the game's hooks are in (main: install done): calls may be written
+static struct { int k, phase; uint32_t req, sid0, done0; uint64_t fn; double t, deadline, foreign; } g_nc = {-1};
+enum { NC_IDLE, NC_RUN, NC_SETTLE, NC_HELD };
+static void nq_send(struct nq *e) {
+    struct ph_nativeack *a = &e->a;
+    a->h.type = PH_NATIVEACK; a->h.ver = PH_VER; a->h.len = sizeof *a; a->h.token = e->q.h.token; memcpy(a->h.slug, e->q.h.slug, sizeof a->h.slug);
+    a->id = e->q.id; a->game = g_pid > 0 ? g_pid : 0;
+    if (!e->own) sendto(g_sock, a, sizeof *a, 0, (const struct sockaddr *)&e->from, sizeof e->from);
+}
+static void nq_finish(int k, int status, const char *why) {
+    struct nq *e = &g_nq[k];
+    if (g_nc.k == k) g_nc.k = -1;
+    e->st = NQ_DONE; e->tdone = phone_now(); e->a.status = status;
+    if (status != PH_NATIVE_OK) L("native call %#lx for %s: %s", (unsigned long)e->q.fn, e->own ? "phoned" : e->q.h.slug, why);
+    nq_send(e);
+}
+static void nq_game_gone(void) {   // a new game process (or none): the old one's calls end; the block is the new game's
+    for (int k = 0; k < NQ_N; k++) {
+        if (g_nq[k].st == NQ_WAIT || g_nq[k].st == NQ_RUN) nq_finish(k, PH_NATIVE_NOGAME, "the game changed");
+        if (g_nq[k].own) g_nq[k].st = NQ_FREE;
+    }
+    memset(&g_nc, 0, sizeof g_nc); g_nc.k = -1; g_ncon = 0;
+}
+static int nq_slot(void) {   // a free entry, else the oldest finished app call
+    int best = -1;
+    for (int k = 0; k < NQ_N; k++) {
+        if (g_nq[k].st == NQ_FREE) return k;
+        if (g_nq[k].st == NQ_DONE && !g_nq[k].own && (best < 0 || g_nq[k].tdone < g_nq[best].tdone)) best = k;
+    }
+    return best;
+}
+static int nq_add(const struct ph_native *q, const struct sockaddr_in *from, int own) {   // the entry, -1: full
+    int k = nq_slot(); if (k < 0) return -1;
+    struct nq *e = &g_nq[k]; memset(e, 0, sizeof *e);
+    e->st = NQ_WAIT; e->own = own; e->seq = ++g_nqseq; e->pid = g_pid; e->q = *q; if (from) e->from = *from;
+    uint32_t ms = q->timeout_ms ? q->timeout_ms : 20000; if (ms > 120000) ms = 120000;
+    e->deadline = phone_now() + ms / 1000.0;
+    return k;
+}
+static void nq_request(const struct ph_native *q, ssize_t n, const struct sockaddr_in *from) {   // an app's PH_NATIVE
+    struct nq tmp; memset(&tmp, 0, sizeof tmp); tmp.from = *from;   // (answers for calls not queued)
+    memcpy(&tmp.q, q, n < (ssize_t)sizeof *q ? sizeof q->h : sizeof *q);
+    if (n < (ssize_t)sizeof *q || q->argc > 16 || !q->fn) { tmp.a.status = PH_NATIVE_BAD; nq_send(&tmp); return; }
+    for (int k = 0; k < NQ_N; k++) {   // asked again: the same call
+        struct nq *e = &g_nq[k];
+        if (e->st == NQ_FREE || e->own || e->q.h.token != q->h.token || e->q.id != q->id || e->from.sin_port != from->sin_port) continue;
+        if (e->st != NQ_DONE) { struct ph_nativeack keep = e->a; e->a.status = PH_NATIVE_QUEUED; nq_send(e); e->a = keep; }
+        else nq_send(e);
+        return;
+    }
+    int st = g_pid <= 0 || !g_cr3 || !g_ncon || !g_nt || ((q->flags & PH_NATIVE_ANY_TIME) && !(g_hmask >> H_PP & 1)) ? PH_NATIVE_NOGAME : -1;
+    int k = st < 0 ? nq_add(q, from, 0) : -1;
+    if (st < 0 && k < 0) { st = PH_NATIVE_BUSY; L("native call %#lx for %s: the queue is full", (unsigned long)q->fn, q->h.slug); }
+    if (st >= 0) { tmp.a.status = st; nq_send(&tmp); return; }
+    g_nq[k].a.status = PH_NATIVE_QUEUED; nq_send(&g_nq[k]);
+}
+// phoned's own calls: a handle (0: the queue is full); nq_own_poll: NQ_PENDING, PH_NATIVE_OK (ret / args filled) or another
+// PH_NATIVE_* (NOGAME: the game changed, the handle is gone). Each finished one is read once.
+static uint32_t nq_own(uint64_t fn, const uint64_t args[16], int argc, unsigned flags, unsigned secs) {
+    struct ph_native q; memset(&q, 0, sizeof q); strncpy(q.h.slug, "phoned", sizeof q.h.slug - 1);
+    q.fn = fn; q.argc = (uint32_t)argc; q.flags = flags; q.timeout_ms = secs * 1000u; memcpy(q.args, args, sizeof q.args);
+    int k = nq_add(&q, NULL, 1); if (k < 0) { L("native call %#lx for phoned: the queue is full", (unsigned long)fn); return 0; }
+    return g_nq[k].seq;
+}
+static int nq_own_poll(uint32_t h, uint64_t ret[3], uint64_t args[16]) {
+    for (int k = 0; k < NQ_N; k++) {
+        struct nq *e = &g_nq[k];
+        if (!e->own || e->seq != h || e->st == NQ_FREE) continue;
+        if (e->pid != g_pid) { e->st = NQ_FREE; return PH_NATIVE_NOGAME; }
+        if (e->st != NQ_DONE) return NQ_PENDING;
+        if (ret) memcpy(ret, e->a.ret, sizeof e->a.ret);
+        if (args) memcpy(args, e->a.args, sizeof e->a.args);
+        e->st = NQ_FREE; return e->a.status;
+    }
+    return PH_NATIVE_NOGAME;
+}
+static int nq_own_peek(uint32_t h) {   // NQ_PENDING, or 0: finished (nq_own_poll reads it)
+    for (int k = 0; k < NQ_N; k++) if (g_nq[k].own && g_nq[k].seq == h && g_nq[k].st != NQ_FREE) return g_nq[k].st == NQ_DONE || g_nq[k].pid != g_pid ? 0 : NQ_PENDING;
+    return 0;
+}
+static void nc_restore(void) { if (g_nc.req == 4) w32(CTL + FB_NC_SID, g_nc.sid0); }   // (a raw writer's pinned script, as it was)
+static void nc_collect(void) {   // the call is done (NCREQ 3, our fn): its results, the block free again
+    struct nq *e = g_nc.k >= 0 ? &g_nq[g_nc.k] : NULL;
+    if (e) {
+        dr(CTL + FB_NC_RET, e->a.ret, sizeof e->a.ret); dr(CTL + FB_NC_ARGS, e->a.args, sizeof e->a.args);
+        e->a.script = g_nc.req == 4 ? rdw(CTL + FB_NC_WHO) : 0;
+    }
+    w32(CTL + FB_NC_REQ, 0); nc_restore();
+    if (e) nq_finish(g_nc.k, PH_NATIVE_OK, "");
+    g_nc.phase = NC_IDLE;
+}
+static void nc_start(double t) {
+    int k = -1;
+    for (int i = 0; i < NQ_N; i++) if (g_nq[i].st == NQ_WAIT && (k < 0 || g_nq[i].own > g_nq[k].own || (g_nq[i].own == g_nq[k].own && g_nq[i].seq < g_nq[k].seq))) k = i;
+    if (k < 0) return;
+    struct nq *e = &g_nq[k];
+    if ((e->q.flags & PH_NATIVE_ANY_TIME) && !(g_hmask >> H_PP & 1)) { nq_finish(k, PH_NATIVE_NOGAME, "the always-on hook isn't on"); return; }
+    uint32_t r = rdw(CTL + FB_NC_REQ);
+    if (r != 0 && r != 3) return;   // a payload that writes the block itself is using it: after it (the deadline still runs)
+    if (r == 3 && rq(CTL + FB_NC_FN) != g_nc.fn) {   // its result: a moment to read it
+        if (!g_nc.foreign) g_nc.foreign = t;
+        if (t - g_nc.foreign < 0.1) return;
+    }
+    g_nc.foreign = 0;
+    uint32_t req = e->q.flags & PH_NATIVE_ANY_TIME ? 4 : 1; uint64_t z[3] = {0};
+    g_nc.k = k; g_nc.req = req; g_nc.fn = e->q.fn; g_nc.t = t; g_nc.deadline = e->deadline > t + 0.5 ? e->deadline : t + 0.5;
+    g_nc.sid0 = rdw(CTL + FB_NC_SID); g_nc.done0 = rdw(CTL + FB_NC_DONE);
+    if (dw(CTL + FB_NC_ARGS, e->q.args, sizeof e->q.args) || w32(CTL + FB_NC_ARGC, e->q.argc) || w64(CTL + FB_NC_FN, e->q.fn) || dw(CTL + FB_NC_RET, z, sizeof z) ||
+        (req == 4 && w32(CTL + FB_NC_SID, e->q.script)) || w32(CTL + FB_NC_VIA, 0) || w32(CTL + FB_NC_REQ, req)) {
+        nq_finish(k, PH_NATIVE_NOGAME, "writing the call failed"); g_nc.phase = NC_IDLE; return; }
+    e->st = NQ_RUN; g_nc.phase = NC_RUN;
+}
+static void nq_tick(double t) {
+    for (int k = 0; k < NQ_N; k++) {
+        struct nq *e = &g_nq[k];
+        if (e->st == NQ_WAIT && t > e->deadline) nq_finish(k, PH_NATIVE_TIMEOUT, "not started in time (another call held the block)");
+        else if (e->st == NQ_DONE && t - e->tdone > (e->own ? 60 : NQ_KEEP)) e->st = NQ_FREE;
+    }
+    if (g_pid <= 0 || !g_cr3 || !g_ncon) return;
+    uint32_t r;
+    switch (g_nc.phase) {
+    case NC_IDLE: nc_start(t); break;
+    case NC_RUN:
+        r = rdw(CTL + FB_NC_REQ);
+        if (r == 3 && rq(CTL + FB_NC_FN) == g_nc.fn) nc_collect();
+        else if (r == 2) { if (t > g_nc.deadline + 1) { if (g_nc.k >= 0) nq_finish(g_nc.k, PH_NATIVE_TIMEOUT, "taken but not done in time: the block stays held"); g_nc.phase = NC_HELD; } }
+        else if (r == g_nc.req) { if (t > g_nc.deadline) { w32(CTL + FB_NC_REQ, 0); g_nc.phase = NC_SETTLE; g_nc.t = t; } }
+        else { if (g_nc.k >= 0) nq_finish(g_nc.k, PH_NATIVE_BUSY, "another payload wrote over the call"); g_nc.phase = NC_IDLE; }
+        break;
+    case NC_SETTLE:   // withdrawn: unless a cave took it just before and finished it
+        if (t - g_nc.t < NQ_SETTLE) break;
+        r = rdw(CTL + FB_NC_REQ);
+        if (r == 3 && rdw(CTL + FB_NC_DONE) != g_nc.done0 && rq(CTL + FB_NC_FN) == g_nc.fn) nc_collect();
+        else if (r == 2) { if (g_nc.k >= 0) nq_finish(g_nc.k, PH_NATIVE_TIMEOUT, "taken late and still running: the block stays held"); g_nc.phase = NC_HELD; }
+        else { if (g_nc.k >= 0) nq_finish(g_nc.k, PH_NATIVE_TIMEOUT, g_nc.req == 1 ? "not taken in time (withdrawn; is the phone out?)" : "not taken in time (withdrawn)"); nc_restore(); g_nc.phase = NC_IDLE; }
+        break;
+    case NC_HELD:   // a call that ran past its deadline: the block is the cave's until it's done
+        r = rdw(CTL + FB_NC_REQ);
+        if (r != 2) { if (r == 3 && rq(CTL + FB_NC_FN) == g_nc.fn) w32(CTL + FB_NC_REQ, 0); nc_restore(); g_nc.phase = NC_IDLE; L("native call %#lx: finished late, the block is free again", (unsigned long)g_nc.fn); }
+        break;
+    }
+}
 // ---- data space for payloads (fbcode.h fb_data_alloc, PH_DATA): no fixed "free" area of the game's memory is proven
 // unused, so the game gives us a block of its own heap: operator new (NEWF, load.asm's) called once per game process on
 // a script thread through the always-on hook (NCREQ 4) and a thunk in our code space. Never freed (the game doesn't
@@ -1617,24 +1776,27 @@ static void dp_load(void) {
     free(b);
     for (int i = 0; i < g_dpn; i++) if (!g_dpbase || g_dp[i].at < g_dpbase || g_dp[i].at + g_dp[i].len > g_dpbase + DP_SIZE) { g_dpn = 0; break; }
 }
-static uint64_t dp_heap(void) {   // operator new(DP_SIZE) on a script thread: 0 = not now
+#define PH_CODE_PENDING 0x100   // dp_alloc: the game's heap is being asked (cp_request answers when it has said)
+static uint32_t g_dpcall; static double g_dpfail;
+static int dp_heap(uint64_t *base) {   // operator new(DP_SIZE) on a script thread (nq_own): 0 *base set, 1 asked, -1 not now
+    if (g_dpcall) {
+        uint64_t ret[3]; int rc = nq_own_poll(g_dpcall, ret, NULL);
+        if (rc == NQ_PENDING) return 1;
+        g_dpcall = 0;
+        if (rc == PH_NATIVE_OK && ret[0]) { L("data space: the game's heap gave %#lx (%u bytes)", (unsigned long)ret[0], DP_SIZE); *base = ret[0]; return 0; }
+        L("data space: the game's heap didn't answer (%d)", rc); if (rc != PH_NATIVE_NOGAME) g_dpfail = phone_now(); return -1;
+    }
+    if (phone_now() - g_dpfail < 2) return -1;   // (a payload asking again right away hears NOPOOL)
     static const uint8_t th[] = {0x53, 0x48,0x8b,0x5f,0x08, 0x48,0x8b,0x07, 0x48,0x8b,0x38, 0xb8,0x00,0xb7,0x46,0x00, 0xff,0xd0, 0x48,0x89,0x03, 0x5b, 0xc3};
     // push rbx; mov rbx,[rdi+8] (NCRET); mov rax,[rdi]; mov rdi,[rax] (arg 0: the size); mov eax,NEWF; call rax; mov [rbx],rax; pop rbx; ret
-    uint64_t at = 0, ret = 0; uint8_t cur[sizeof th];
-    if (cp_alloc("fb.newthunk", sizeof th, 0, &at)) { L("data space: no code space for the thunk"); return 0; }
-    if (dr(at, cur, sizeof cur)) return 0;
-    if (memcmp(cur, th, sizeof th)) { if (cur[0] != 0x0f || cur[1] != 0x0b || prw(at, (void *)th, sizeof th, 1)) { L("data space: the thunk's block isn't ours"); return 0; } }
-    uint32_t b0 = rdw(CTL + FB_NC_BEAT), req = rdw(CTL + FB_NC_REQ); usleep(100000);
-    if (rdw(CTL + FB_NC_BEAT) == b0) { L("data space: the always-on hook isn't running (no native calls with the phone closed)"); return 0; }
-    if (req != 0 && req != 3) { L("data space: a native call is running (%u): later", req); return 0; }
-    uint32_t sid = rdw(CTL + FB_NC_SID);
-    if (w64(CTL + FB_NC_ARGS, DP_SIZE) || w32(CTL + FB_NC_ARGC, 1) || w64(CTL + FB_NC_FN, at) || w64(CTL + FB_NC_RET, 0) || w32(CTL + FB_NC_SID, 0) || w32(CTL + FB_NC_VIA, 0) || w32(CTL + FB_NC_REQ, 4)) return 0;
-    for (int i = 0; i < 200 && rdw(CTL + FB_NC_REQ) != 3; i++) usleep(5000);
-    int done = rdw(CTL + FB_NC_REQ) == 3; if (done) ret = rq(CTL + FB_NC_RET);
-    if (!done && rdw(CTL + FB_NC_REQ) == 4) w32(CTL + FB_NC_REQ, 0);   // (not taken in 1 s: withdrawn)
-    w32(CTL + FB_NC_SID, sid); if (done) w32(CTL + FB_NC_REQ, 0);
-    L("data space: the game's heap gave %#lx (%u bytes)%s", (unsigned long)ret, DP_SIZE, done ? "" : ": no answer");
-    return done ? ret : 0;
+    uint64_t at = 0; uint8_t cur[sizeof th];
+    if (cp_alloc("fb.newthunk", sizeof th, 0, &at)) { L("data space: no code space for the thunk"); return -1; }
+    if (dr(at, cur, sizeof cur)) return -1;
+    if (memcmp(cur, th, sizeof th)) { if (cur[0] != 0x0f || cur[1] != 0x0b || prw(at, (void *)th, sizeof th, 1)) { L("data space: the thunk's block isn't ours"); return -1; } }
+    if (!(g_hmask >> H_PP & 1)) { L("data space: the always-on hook isn't on (no native calls with the phone closed)"); g_dpfail = phone_now(); return -1; }
+    uint64_t a[16] = {DP_SIZE};
+    if (!(g_dpcall = nq_own(at, a, 1, PH_NATIVE_ANY_TIME, 3))) return -1;
+    return 1;
 }
 static int dp_alloc(const char *tag, uint32_t len, uint64_t *out) {
     if (g_pid <= 0 || !g_cr3) return PH_CODE_NOGAME;
@@ -1643,7 +1805,7 @@ static int dp_alloc(const char *tag, uint32_t len, uint64_t *out) {
     dp_load();
     for (int i = 0; i < g_dpn; i++) if (!strcmp(g_dp[i].tag, tag) && len <= g_dp[i].len) { *out = g_dp[i].at; return PH_CODE_OK; }
     if (g_dpn >= CP_N) return PH_CODE_FULL;
-    if (!g_dpbase && !(g_dpbase = dp_heap())) return PH_CODE_NOPOOL;
+    if (!g_dpbase) { int r = dp_heap(&g_dpbase); if (r) return r > 0 ? PH_CODE_PENDING : PH_CODE_NOPOOL; }
     uint64_t a = g_dpbase; for (int i = 0; i < g_dpn; i++) if (g_dp[i].at + g_dp[i].len > a) a = g_dp[i].at + g_dp[i].len;
     a = (a + 15) & ~15ull; if (a + len > g_dpbase + DP_SIZE) return PH_CODE_FULL;
     static uint8_t z[DP_SIZE]; if (dw(a, z, len)) return PH_CODE_NOPOOL;   // (zeroed: operator new's memory isn't)
@@ -1680,34 +1842,22 @@ static uint64_t gm_thunk(const char *tag, const uint8_t *th, uint32_t n) {   // 
     if (memcmp(cur, th, n)) { if (cur[0] != 0x0f || cur[1] != 0x0b || prw(at, (void *)th, n, 1)) { L("gpu memory: %s's block isn't ours", tag); return 0; } }
     return at;
 }
-// Cold rings for committed frames: start the same allocation, but poll it on subsequent host passes. While
-// it runs those frames use the checked plain overwrite. Ordinary phone_frame keeps its original startup path.
-static struct { uint64_t fn; uint32_t sid; double since, retry; int slot; } g_warm;
-static int nc4(uint64_t fn, uint64_t *args, uint64_t *ret, const char *what, int async) {
-    uint32_t sid;
+// Both calls go through the native-call queue (nq_own) and are polled on later passes (gm_prepare: 1 = in progress):
+// the main loop (g_warm.fn) and live_start ask again until they're done. Meanwhile frames use the checked plain overwrite.
+static struct { uint64_t fn; uint32_t call; double retry; int slot; } g_warm;
+static int gm_busy(void) { return g_warm.fn != 0; }
+static int nc4(uint64_t fn, uint64_t *args, uint64_t *ret, const char *what) {   // 0 done (args, *ret), 1 in progress, -1 failed
     if (g_warm.fn) {
-        if (!async) return -1;
-        if (rq(CTL + FB_NC_FN) != fn) { g_warm.fn = 0; return -1; }
-        if (rdw(CTL + FB_NC_REQ) != 3 && phone_now() - g_warm.since < 1) return 1;
-        sid = g_warm.sid; g_warm.fn = 0;
-    } else {
-        uint32_t b0 = rdw(CTL + FB_NC_BEAT), req = rdw(CTL + FB_NC_REQ);
-        if (!async) {
-            usleep(100000);
-            if (rdw(CTL + FB_NC_BEAT) == b0) { L("gpu memory: the always-on hook isn't running"); return -1; }
-        } else if (!g_nt || !(g_hmask >> H_PP & 1)) return -1;
-        if (req != 0 && req != 3) { L("gpu memory: a native call is running (%u): later", req); return -1; }
-        sid = rdw(CTL + FB_NC_SID);
-        if (dw(CTL + FB_NC_ARGS, args, 16 * 8) || w32(CTL + FB_NC_ARGC, 1) || w64(CTL + FB_NC_FN, fn) || w64(CTL + FB_NC_RET, 0) || w32(CTL + FB_NC_SID, 0) || w32(CTL + FB_NC_VIA, 0) || w32(CTL + FB_NC_REQ, 4)) return -1;
-        if (async) { g_warm.fn = fn; g_warm.sid = sid; g_warm.since = phone_now(); return 1; }
-        for (int i = 0; i < 200 && rdw(CTL + FB_NC_REQ) != 3; i++) usleep(5000);
+        if (g_warm.fn != fn) return -1;
+        uint64_t r[3]; int rc = nq_own_poll(g_warm.call, r, args);
+        if (rc == NQ_PENDING) return 1;
+        g_warm.fn = 0; g_warm.call = 0;
+        if (rc != PH_NATIVE_OK) { L("gpu memory: %s: no answer (%d)", what, rc); return -1; }
+        *ret = r[0]; return 0;
     }
-    int done = rdw(CTL + FB_NC_REQ) == 3; *ret = done ? rq(CTL + FB_NC_RET) : 0;
-    if (done) dr(CTL + FB_NC_ARGS, args, 16 * 8);
-    if (!done && rdw(CTL + FB_NC_REQ) == 4) w32(CTL + FB_NC_REQ, 0);   // (not taken in 1 s: withdrawn)
-    w32(CTL + FB_NC_SID, sid); if (done) w32(CTL + FB_NC_REQ, 0);
-    if (!done) L("gpu memory: %s: no answer", what);
-    return done ? 0 : -1;
+    if (!g_nt || !(g_hmask >> H_PP & 1)) return -1;
+    if (!(g_warm.call = nq_own(fn, args, 1, PH_NATIVE_ANY_TIME, 3))) return -1;
+    g_warm.fn = fn; return 1;
 }
 static void gm_save(void) {   // "pid va entry0 entry1 ..."
     char b[160]; int n = snprintf(b, sizeof b, "%d %lx", g_gm.pid, (unsigned long)g_gm.va);
@@ -1715,7 +1865,7 @@ static void gm_save(void) {   // "pid va entry0 entry1 ..."
     b[n++] = '\n'; fb_put(GMF, b, (size_t)n);
 }
 static void gm_entry_lost(int k) { if (g_gm.entry[k]) { L("gpu memory: record %lx given up (the game rebuilt the texture)", (unsigned long)g_gm.entry[k]); g_gm.entry[k] = 0; gm_save(); } }
-static int gm_prepare(int k, int async) {   // our 512 KB and record k, for this game process: 0 ready, 1 in progress
+static int gm_prepare(int k) {   // our 512 KB and record k, for this game process: 0 ready, 1 in progress
     if (g_pid <= 0 || !g_cr3) return -1;
     if (g_gm.pid != (int)g_pid) {
         memset(&g_gm, 0, sizeof g_gm); g_gm.pid = (int)g_pid;
@@ -1730,7 +1880,7 @@ static int gm_prepare(int k, int async) {   // our 512 KB and record k, for this
     if (!g_gm.va) {
         uint64_t fn = g_warm.fn ? g_warm.fn : gm_thunk("fb.gpumem", GM_ALLOC, sizeof GM_ALLOC); if (!fn) return -1;
         memset(a, 0, sizeof a); a[0] = GM_SIZE; a[1] = 0x10000; a[2] = 12; a[3] = 0xf3;
-        if ((rc = nc4(fn, a, &ret, "allocating", async))) return rc;
+        if ((rc = nc4(fn, a, &ret, "allocating"))) return rc;
         L("gpu memory: %u KB: alloc rc %#x, map rc %#x, at %lx", GM_SIZE >> 10, (unsigned)a[7], (unsigned)a[8], (unsigned long)a[6]);
         if ((int)a[7] || (int)a[8] || !a[6] || (a[6] & 0xFFFF)) return -1;
         g_gm.va = a[6]; gm_save();
@@ -1738,14 +1888,16 @@ static int gm_prepare(int k, int async) {   // our 512 KB and record k, for this
     if (!g_gm.entry[k]) {
         uint64_t fn = g_warm.fn ? g_warm.fn : gm_thunk("fb.gpurec", GM_ENTRY, sizeof GM_ENTRY); if (!fn) return -1;
         memset(a, 0, sizeof a);
-        if ((rc = nc4(fn, a, &ret, "taking a record", async))) return rc;
+        if ((rc = nc4(fn, a, &ret, "taking a record"))) return rc;
         if (!txp(ret)) { L("gpu memory: no record (%lx)", (unsigned long)ret); return -1; }
         g_gm.entry[k] = ret; gm_save(); L("gpu memory: record %d at %lx", k, (unsigned long)ret);
     }
     return 0;
 }
 static int gm_get(int k, uint64_t *va, uint64_t *entry) {
-    if (gm_prepare(k, 0)) return -1;
+    if (g_warm.fn && g_warm.slot != k) return -1;   // (another ring's call on its way)
+    g_warm.slot = k;
+    if (gm_prepare(k)) return -1;   // (in progress: the main loop moves it on, live_tick asks again)
     *va = g_gm.va; *entry = g_gm.entry[k]; return 0;
 }
 static struct ring *commit_ring(struct pic *p, double t) {
@@ -1753,7 +1905,7 @@ static struct ring *commit_ring(struct pic *p, double t) {
     int k = 0; while (k < LIVE_MAX && g_lv[k].p) k++;
     if (k == LIVE_MAX) return NULL;
     g_warm.slot = k;
-    int rc = gm_prepare(k, 1);
+    int rc = gm_prepare(k);
     if (rc > 0) return NULL;
     struct ring *r = rc ? NULL : live_start(p);   // now cached: live_start won't wait for an allocation
     if (!r) g_warm.retry = t + 5;
@@ -1839,6 +1991,7 @@ static int ro_write(const char *tag, uint64_t a, const uint8_t *nw, const uint8_
     }
     return PH_CODE_OK;
 }
+static struct { struct ph_code q; struct sockaddr_in to; } g_dpwait[8]; static int g_dpwn;   // PH_DATA waiting for dp_heap
 static void cp_request(const struct ph_code *q, ssize_t qn, const struct sockaddr_in *to) {
     char tag[32]; memcpy(tag, q->tag, sizeof tag); tag[sizeof tag - 1] = 0;
     struct ph_codeack m; memset(&m, 0, sizeof m); uint64_t at = 0;
@@ -1855,11 +2008,24 @@ static void cp_request(const struct ph_code *q, ssize_t qn, const struct sockadd
         m.len = n; if (m.status && m.status != PH_CODE_BUSY) L("code space: write to %s (%u bytes): refused (%d)", tag, n, m.status);
     } else {
         m.status = q->h.type == PH_DATA ? dp_alloc(tag, q->len, &at) : cp_alloc(tag, q->len, q->near, &at); m.len = q->len;
+        if (m.status == PH_CODE_PENDING) {   // answered once the game's heap has (dp_tick); asked again meanwhile: the same
+            int k = 0; while (k < g_dpwn && (g_dpwait[k].q.h.token != q->h.token || g_dpwait[k].to.sin_port != to->sin_port)) k++;
+            if (k == g_dpwn && k < (int)(sizeof g_dpwait / sizeof *g_dpwait)) { g_dpwait[k].q = *q; g_dpwait[k].to = *to; g_dpwn++; }
+            return; }
         if (m.status) L("%s space: %s (%u bytes): refused (%d)", q->h.type == PH_DATA ? "data" : "code", tag, q->len, m.status);
     }
     m.addr = at; m.game = g_pid > 0 ? g_pid : 0;
     m.h.type = PH_CODEACK; m.h.ver = PH_VER; m.h.len = sizeof m; m.h.token = q->h.token; memcpy(m.h.slug, q->h.slug, sizeof m.h.slug); memcpy(m.tag, tag, sizeof tag);
     sendto(g_sock, &m, sizeof m, 0, (const struct sockaddr *)to, sizeof *to);
+}
+static void dp_tick(void) {   // PH_DATA requests waiting for the game's heap: answered once it has (or hasn't)
+    if (g_dpcall) {
+        if (nq_own_peek(g_dpcall) == NQ_PENDING) return;
+        uint64_t b = 0; if (!dp_heap(&b) && g_dppid == g_pid && !g_dpbase) { g_dpbase = b; cp_save(); }   // (kept with nobody waiting)
+    }
+    if (!g_dpwn) return;
+    int n = g_dpwn; g_dpwn = 0;
+    for (int k = 0; k < n; k++) { struct ph_code q = g_dpwait[k].q; struct sockaddr_in to = g_dpwait[k].to; cp_request(&q, sizeof q, &to); }
 }
 // A tick can arrive before its last chunk. Replace a waiting tick with a newer snapshot, but never extend
 // the deadline. Once submitted, keep its pixels separate from both the displayed and the incoming generation.
@@ -1958,6 +2124,7 @@ static void net_poll(double t) {
         }
         m.h.slug[sizeof m.h.slug - 1] = 0;
         if (m.h.type == PH_CODE || m.h.type == PH_DATA || m.h.type == PH_CODEW || m.h.type == PH_RODATAW) { if (n >= (ssize_t)sizeof(struct ph_code) || m.h.type == PH_CODEW || m.h.type == PH_RODATAW) cp_request(&m.c, n, &from); continue; }   // (any payload: no registration)
+        if (m.h.type == PH_NATIVE) { nq_request((const struct ph_native *)&m, n, &from); continue; }   // (any payload too)
         struct app *a = app_find(m.h.slug);
         if (m.h.type == PH_REG && n >= (ssize_t)PH_REG_V3) {
             if (a && a->token == m.h.token) { a->heard = t; a->addr = from; reply(a, &from, PH_ACK, a->slug, a->token); continue; }
@@ -2710,7 +2877,7 @@ int main(void) {
                 g_gpend = 0;   // a pending refresh belongs to the previous game process
                 ot_game_gone();
                 g_pid = p; state = 0; g_mstate = g_mreg = g_gstate = 0; memset(g_ust, 0, sizeof g_ust);
-                g_warm.fn = 0; g_warm.retry = 0;
+                g_warm.fn = 0; g_warm.call = 0; g_warm.retry = 0; nq_game_gone();
                 live_forget();
                 for (int k = 0; k < PH_MAXAPPS; k++) {
                     struct app *a = &A[k]; a->waiting = 0; a->flip = 0;
@@ -2734,6 +2901,7 @@ int main(void) {
             }
         }
         PROF(2); guard_tick(t); PROF(3);
+        g_ncon = g_pid > 0 && (state == 1 || state == 2); nq_tick(t); dp_tick();   // native calls: one step each pass
         if (g_pid < 0) continue;
         if (state == 0) {
             int r = install();
@@ -2745,7 +2913,7 @@ int main(void) {
         if (phone_trigger("areafull")) { apps_unplace(); g_abump = TOTAL + APPAREA - 64; g_tab3 = -2; L("areafull (test): the app area counts as full"); }   // the next screen shown moves to a new buffer
         if (phone_trigger("killgame")) { L("killgame: ending game process %d (rc %d)", (int)g_pid, kill(g_pid, SIGKILL)); continue; }
         if (state == 2) edit_poll();      // first: a load is waiting on it
-        if (g_warm.fn && gm_prepare(g_warm.slot, 1) < 0) g_warm.retry = t + 5;
+        if (g_warm.fn && gm_prepare(g_warm.slot) < 0) g_warm.retry = t + 5;
         wk_poll(&wseen); PROF(4); model_tick(t); ui_tick(t); nc_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); PROF(6); pics_tick(t); PROF(7);
         if (g_rollreq && state == 2) { g_rollreq = 0; if (!area_roll()) state = 1; }   // the app area is full (place_screen)
         if (state == 1) {   // the buffer comes with the game's next file load: until then everything else runs as usual (events,

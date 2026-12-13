@@ -68,7 +68,8 @@ static void set_int(int i, int32_t v) { values[i] = v; }
 static void card_update(void) { abort(); }
 static void lag_rx(void) {}
 static struct { uint64_t fn; int slot; double retry; } g_warm;
-static int gm_prepare(int k, int async) { assert(!k && async); return 0; }
+static int gm_prepare(int k) { assert(!k); return 0; }
+static int gm_busy(void) { return g_warm.fn != 0; }
 #define L(...) ((void)printf(__VA_ARGS__), (void)putchar('\n'))
 '''
 
@@ -126,7 +127,7 @@ static void run(int legacy, int fallback) {
     assert(!p->gen && writes == 1 && !acks);
     g_phoneseen = 1;
     shown_tick();
-    assert(acks == 1 && ack.shown && ack.caps == (legacy ? 15u : 255u));
+    assert(acks == 1 && ack.shown && ack.caps == (legacy ? 15u : 255u | PH_CAP_NATIVE));
     picture(a, 1, 0x32, 15, 1);
     live_tick(now);
     assert(!p->lnew && writes == 1);
@@ -147,7 +148,7 @@ static void run(int legacy, int fallback) {
     picture(a, 5, 0x36, 15, 1);
     g_vpage = 0; shown_tick();   // another page in the same app
     assert(!live_owns(p) && !p->still && displayed() == 0x31 && acks == 2 && ack.shown);
-    assert(ack.caps == (legacy ? 11u : 191u));
+    assert(ack.caps == (legacy ? 11u : 191u | PH_CAP_NATIVE));
     g_vpage = 2; shown_tick();
     picture(a, 5, 0x36, 16, 1);   // old partial generation cannot finish after returning
     live_tick(now + .08);

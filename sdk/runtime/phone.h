@@ -109,4 +109,19 @@ int phone_game_write(uint64_t addr, const void *buf, uint32_t n);   // writable 
 const char *phone_game_version(void);      // the running game's version, e.g. "01.002.001"; "" with no game or unreadable
 int phone_game_supported(void);            // with App(game=...): 1 the running game is that build, 0 another, -1 not known
                                            // yet (no game, or its version unreadable). Without App(game=...): -1
+// ---- native calls (FruitBasket 0.2.9 hosts: PH_CAP_NATIVE). phoned queues every app's calls and its own and runs them
+// one at a time on the game's script thread. Blocks the calling thread until the result (up to the timeout, plus a
+// moment in the queue): call it from a worker thread, never from app_tick / app_event. See docs/apps.md "Native calls".
+#define PHONE_NATIVE_ANY_TIME   1                         // flags: the phone closed too (else only while it's out)
+#define PHONE_NATIVE_WAIT(s)    (((unsigned)(s) & 0xff) << 8)   // flags: give up after s seconds (1..255; default 20)
+#define PHONE_NATIVE_SCRIPT(id) (((unsigned)(id) & 0xffff) << 16)   // flags, with ANY_TIME: only on this script id
+#define PHONE_NATIVE_OK         0
+#define PHONE_NATIVE_BUSY       1   // phoned's queue is full (or an older app wrote over the call)
+#define PHONE_NATIVE_TIMEOUT    2   // not done in time: not taken (withdrawn: the phone wasn't out?), or still running
+#define PHONE_NATIVE_NOGAME     3   // no game, its hooks aren't in, it changed mid-call, or phoned isn't running
+#define PHONE_NATIVE_BAD        4   // argc over 16, or fn 0
+#define PHONE_NATIVE_OLDHOST    5   // the host is older than FruitBasket 0.2.9
+#define PHONE_NATIVE_WRONG_GAME 7   // App(game=...) and the game isn't that build (or its version isn't known yet)
+int phone_native(uint64_t fn, const uint64_t *args, int argc, uint64_t ret[3], unsigned flags);   // fn: the native's
+                                           // handler; up to 16 args; ret: its 3 result slots (may be NULL). PHONE_NATIVE_*
 // triggers the client handles: <dir>/stop (leave the phone and exit)
