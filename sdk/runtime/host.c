@@ -115,6 +115,7 @@ static const uint8_t PORIG[8] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56}
 #define TREQ  (CTL + 0x500)
 #define WCNT  (CTL + 0x510)
 #define WIDX  (CTL + 0x518)
+#define WHINT (CTL + 0x51c)   // u32 1: wk.asm stops logging the hint-widget texts (g_htype known)
 #define TDST  (CTL + 0x520)   // 4 x u32 object << 16 | offset
 #define GREQ  (CTL + 0x700)
 #define SBIN  (CTL + 0xee0)   // 4 x u32 threads inside hook i's code (spring.inc: nt, load, ev, wk)        FROZEN
@@ -1404,7 +1405,11 @@ static void pages_tick(double t) {
 
 // ---- walker ring: hint-widget class + app list ----
 static void wk_poll(uint32_t *seen) {
-    uint32_t wi = rdw(WIDX); if (wi - *seen > 16) *seen = wi - 16;
+    static double tw, tl; static uint32_t lost; double t = phone_now();
+    if (t - tw > 1) { tw = t; uint32_t want = g_htype != 0; if (rdw(WHINT) != want) w32(WHINT, want); }   // (a new game, or a phoned that took over: learnt again)
+    uint32_t wi = rdw(WIDX);
+    if (wi - *seen > 16) { lost += wi - *seen - 16; *seen = wi - 16; }
+    if (lost && t - tl > 5) { tl = t; L("walker: %u hits lost (the ring filled before they were read)", lost); lost = 0; }
     for (; *seen != wi; (*seen)++) {
         uint64_t e[4]; if (dr(WENT + (*seen & 15) * 32, e, 32)) continue;
         uint32_t h = (uint32_t)e[2];
