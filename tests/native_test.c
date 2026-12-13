@@ -159,7 +159,9 @@ int main(void) {
     g_ncon = 1; start(&Q); finish(&Q); CHECK(Q.ok == 1);
 
     /* 5. a call taken and never done: TIMEOUT to the app, the block held (nothing written over it) until the cave is done */
-    slow_release = 0; S.flags = PH_NATIVE_ANY_TIME | PH_NATIVE_WAIT(1); start(&S); Q.base = 0x5000; start(&Q);
+    slow_release = 0; S.flags = PH_NATIVE_ANY_TIME | PH_NATIVE_WAIT(1); start(&S);
+    while (*U32(FB_NC_REQ) != 2) { host_pass(); usleep(1000); }
+    Q.base = 0x5000; start(&Q);
     finish(&S); CHECK(S.st[0] == PH_NATIVE_TIMEOUT && g_nc.phase == NC_HELD && *U32(FB_NC_REQ) == 2 && !Q.done);
     slow_release = 1; finish(&Q); CHECK(Q.ok == 1 && g_nc.phase == NC_IDLE); slow_release = 0;
 
