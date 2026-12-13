@@ -18,7 +18,8 @@ a control block (CTL) in free memory. Apps talk to the host over UDP.
 ```
 /data/fruitbasket/
   phoned/         phoned.log, owner (newest host wins), triggers: stop, killgame
-                  switches (kept, not consumed): pages (home screen pages, a test), no_pages, pages_probe
+                  switches (kept, not consumed): pages (home screen pages, a test), no_pages, pages_probe,
+                  no_fast_setup (the first phone open's setup as before 0.2.9)
   apps/<slug>/    app.elf, app.json, <slug>.log, install.log, owner (newest run wins), triggers: stop
                   disabled: phoned doesn't start it
 ```
@@ -168,6 +169,49 @@ Not known yet (needs the console): whether hidden page panels drop the focus so 
 tab control's event carries `HOME_TAB`, whether the game's script ever pages its own list, and whether 5 rows fit without
 the card. Not done: D-pad off the edge to change page, Circle on page 2 going back to page 1 (it does
 what Circle always does there), our own painted icons on page 2 (it shows the app's glyph).
+
+## First phone open (0.2.9)
+
+Everything phoned makes in the game is made of a class it can only learn once the phone's UI binds, so the one-time
+setup can't start before the first phone open of a game:
+
+| step | needs | gated on |
+| --- | --- | --- |
+| models (`model_tick`, `ui_tick`: class read, 7 allocations) | the hint-widget class (`g_htype`) | the walker: the home screen's hint widget binds when the phone opens (nothing else binds it before) |
+| grid entry objects (`grid_tick`: item + box per app id) | the item and box types (`g_gity`, `g_gbty`) | the walker's app-list hit (the home screen binds as the phone opens), `grid_learn`; `live()` |
+| page objects (`pages_alloc`, 5), row objects (`rows_make`, 33) | `g_htype` | `live()`, the models first (they share AREQ and HSLOT3) |
+| painted icons (owntex submit) | the gallery manager, the edited `app_tile` | `live()` and the phone seen (`g_phoneseen`), NCREQ 1 only |
+| apps' native calls | | `live()` for `NC_SETTLE_S` (10 s) |
+
+`live()` is `g_mstate == 4 && g_mreg && g_ust[1] == 4`: PhoneApp and PhoneAppUI registered. The allocations
+themselves only need a script thread (the NT cave, one AREQ per run); the classes are what needs the phone.
+
+Why the classes aren't found another way: they are script-heap objects made with the session (a loading change frees
+them: `g_mlost`), so their address isn't the build's. phoned can't read that region (the NT cave copies a class for it,
+AREQ 5), so checking a remembered address means the game reading it, and reading a freed class faulted the game (exit
+0x8b). Looking one up in the game's type registry would be a new call into the game on the script thread that nothing
+has tested. Icons: asking for a picture on the always-on hook during the game's start (its save-slot scan) took the
+console down once, so a new icon is still only asked for through the phone's own hook with the phone out. Page 2
+shows a painted icon only if it came in before the home screen was built, so on the first open it shows the glyph.
+
+What phoned does instead (`first_open.h`, `tests/first_open_test.py`), host-only, no cave or control-block change:
+
+- 1 ms polls while the setup chain moves (`fo_fast`: AREQ changed in the last 0.5 s), so each step follows the last
+  at once instead of on the next 20 ms poll. A request the cave doesn't take (the phone closed) goes back to 20 ms.
+- The game's own apps are counted in the list `grid_learn` reads (`g_glgame`), so the page split is known before
+  the first list (GGAME only comes from the G cave once a list of ours is in). GGAME wins once it's there.
+- The first list waits (`fo_hold`, at most `FO_HOLD_MAX` 3 s) while page 2 is wanted and its objects or the count
+  aren't there, or an app's painted icon is on its way (`ot_icon_coming`). Such an app gets no grid objects for its
+  glyph's id meanwhile (they were made, then made again for the icon's id). So the first list goes in once, with
+  the final split and the icons: before, it went 7 -> 7 -> 2 apps, each a visible rebuild of the list.
+- After 3 s it lists what there is, as before ("grid: stopped waiting after 3 s (...)"), and a later change lists
+  again. Only the game's first list (and the first after the game freed the models) waits: after that every change
+  is listed at once, as before (an app that left goes at once). phoned logs "grid: the first list of this game, N s after the phone opened".
+- `phoned/no_fast_setup` (checked every second): none of the above, the lazy path as before.
+
+Still one AREQ in flight, made by the NT cave only (it's full: 1901 of 1904 bytes). Serving the unnamed grid
+allocations from the always-on hook too would allow more than one per frame, but its script thread's heap context
+(AHEAP, the handle table phoned reads) and the binding-root registration from another script are untested.
 
 ## Events
 

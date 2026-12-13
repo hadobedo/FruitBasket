@@ -332,6 +332,14 @@ static struct pic *ot_picture(int k) {
     struct pic *p = &a->pic[a->npics-1];
     return p->icon && p->done ? p : NULL;
 }
+// grid_tick (first_open.h): app k's painted icon is on its way, so its tile id is about to change from its glyph's to
+// ICON_BASE + k. Only while the icon path works this game (the tile layout is ours, the manager is there, nothing
+// blocked or failed); grid_tick waits FO_HOLD_MAX at most.
+static int ot_icon_coming(int k) {
+    if (!g_icons || !ot_proc || ot.blocked || ot.stopping || !ot.manager || !(g_icon_tile || g_icon_edit > 0)) return 0;
+    if (ot.ready[k] || ot.failed[k] || ot.closing[k]) return 0;
+    return ot_picture(k) != NULL && A[k].id != ICON_BASE + (uint32_t)k;
+}
 static void ot_start(int k, struct pic *p, const struct ot_record *snap) {
     static uint8_t dds[OT_DDS], check[OT_DDS];
     struct ot_record r = {.manager=snap->manager, .entries=snap->entries, .companion=snap->companion,
