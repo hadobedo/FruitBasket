@@ -32,10 +32,16 @@ $(B)/audiod.elf: audiod/audiod.c audiod/audio_out.c audiod/inject.c audiod/blob.
 # from an older running one. A test build keeps the version: one of the same version takes over by its build stamp
 # (FB_STAMP, the newest input's time), so the version shown is never a timestamp
 FB_VER := $(shell sed -n 's/^\#define FB_VERSION *"\([^"]*\)".*/\1/p' $(RT)/proto.h $(RT)/audio_proto.h)
-$(B)/phoned.elf: $(RT)/host.c $(RT)/fblog.h $(RT)/audio_settings.h $(RT)/audio_proto.h $(RT)/owntex.c $(RT)/edit.c $(RT)/proto.h $(RT)/fbutil.h $(RT)/sha256.h $(RT)/copy_bounds.h $(RT)/foreground_pad.h $(B)/files.h $(B)/caves.h $(B)/store.h
+$(B)/phoned.elf: $(RT)/host.c $(RT)/fblog.h $(RT)/audio_settings.h $(RT)/audio_proto.h $(RT)/owntex.c $(RT)/edit.c $(RT)/proto.h $(RT)/fbutil.h $(RT)/sha256.h $(RT)/copy_bounds.h $(RT)/foreground_pad.h $(RT)/fbgame.h $(B)/files.h $(B)/caves.h $(B)/store.h $(B)/gamesyms.h
 	$(eval PV := $(FB_VER))
 	$(CC) $(CFLAGS) -DPHONED_VERSION='"$(PV)"' -DFB_STAMP='"PHSTAMP:$(shell cat $^ | sha1sum | cut -c1-16):$(shell stat -c %Y $^ | sort -n | tail -1)"' -o $@ $(RT)/host.c -lkernel_sys -lpthread
 	echo $(PV) > $(B)/phoned.version
+
+# the game address tables (game/<version>.txt), checked by phoned for apps (phone_sym): docs/internals.md
+$(B)/gamesyms.h: $(wildcard game/*.txt) tools/gametable.py
+	@mkdir -p $(B)
+	python3 tools/gametable.py check $(wildcard game/*.txt)
+	python3 tools/gametable.py header $@ $(wildcard game/*.txt)
 
 $(B)/files.h: $(LAYOUT_DEPS)
 	python3 -c 'import sys; sys.path.insert(0, "layout"); from phonekit import framework; framework.build(sys.argv[1])' $(B)

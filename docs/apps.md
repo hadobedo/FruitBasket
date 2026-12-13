@@ -357,6 +357,47 @@ it isn't and -1 while it isn't known.
 A payload without the phone (no `client.c`) gets the same from [fbgame.h](../sdk/runtime/fbgame.h)
 (`fb_game_read(pid, ...)`, `fb_game_version()`) and the lock from [sdk/kwrap.mk](../sdk/kwrap.mk).
 
+### Native calls
+
+```c
+uint64_t ret[3];
+int st = phone_native(phone_sym("PLAYER_PED_ID"), NULL, 0, ret, PHONE_NATIVE_ANY_TIME);
+if (st == PHONE_NATIVE_OK) { uint32_t ped = (uint32_t)ret[0]; ... }
+```
+
+`phone_native(fn, args, argc, ret, flags)` runs one of the game's natives (its handler `fn`, up to 16 arguments) on
+the game's script thread and gives you its 3 result slots. phoned runs every app's calls one at a time, so apps no
+longer write over each other's. It needs FruitBasket 0.2.9 (`PHONE_NATIVE_OLDHOST` before).
+
+It waits for the answer, up to 20 s, so call it from a thread of your own, never from `app_tick` or `app_event`.
+
+- `flags`: `PHONE_NATIVE_ANY_TIME` runs it with the phone put away too. Without it the call waits until the phone is
+  out. Add `PHONE_NATIVE_WAIT(s)` to give up sooner, and `PHONE_NATIVE_SCRIPT(id)` to run it only on that script (for
+  calls whose effects belong to a script: spawning, claiming)
+- It returns `PHONE_NATIVE_OK`, or `_BUSY` (phoned's queue is full), `_TIMEOUT` (not done in time; a call the game
+  hadn't started yet is taken back), `_NOGAME` (no game, or it closed during the call), `_OLDHOST`, `_BAD` or
+  `_WRONG_GAME` (with `App(game=...)`, the same rule as `phone_game_write`)
+
+Payloads without the phone use `fb_native(fn, args, argc, ret, flags)` from [fbcode.h](../sdk/runtime/fbcode.h).
+Writing the native-call block yourself (`FB_NC_*`) still works for this release, but don't: it's going away.
+
+### Game addresses
+
+```c
+static uint64_t player_ped_id;
+void app_event(int ev) { if (ev == PHONE_EV_GAME) player_ped_id = 0; ... }
+// on your thread: if (!player_ped_id && phone_syms_ready()) player_ped_id = phone_sym("PLAYER_PED_ID");
+```
+
+FruitBasket keeps one table of game addresses for every app: [sdk/game/01.002.001.txt](../sdk/game/01.002.001.txt).
+phoned checks each one against the running game and `phone_sym(name)` gives you the ones that match, or 0. After a
+game update, fixing the table in FruitBasket fixes every app that uses it, and an address that no longer matches
+gives 0 instead of crashing the game. If one you need is 0, show your Needs screen (`phone_require`).
+
+`phone_syms_ready()` is 1 once phoned has checked the running game (a second or so after it starts). Look your names
+up then, once per game. Need an address that isn't there? Add it by PR: `python3 sdk/tools/gametable.py add` fills in
+its bytes from the game's eboot. Payloads use `fb_sym(pid, name)` from [fbgame.h](../sdk/runtime/fbgame.h).
+
 ## Debugging
 
 - Preview a screen on your PC: `python3 sdk/tools/render.py apps/<app>` (add `--debug` to outline every element;

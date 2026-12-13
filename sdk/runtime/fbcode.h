@@ -107,6 +107,67 @@ static inline uint64_t fb_ctl(void) {
         if (d < 0) break; a = a << 4 | (uint64_t)d; }
     return a;
 }
+// ---- native calls through phoned (PH_NATIVE, FruitBasket 0.2.9) ----
+// One native call on the game's script thread: phoned queues it with every other app's (and its own), so callers never
+// write over each other in the control block. Blocks the calling thread until the result (call it from a worker
+// thread, not a loop that must keep running). fn: the native's handler (or your own code: rdi = {args, ret, u32 argc}).
+// flags: PH_NATIVE_ANY_TIME (the phone closed too), PH_NATIVE_WAIT(s) (0: 20 s), PH_NATIVE_SCRIPT(id) (ANY_TIME only:
+// just that script). ret: the 3 result slots (may be NULL). Returns PH_NATIVE_OK or PH_NATIVE_* (proto.h).
+// fb_native_ex: a full 32-bit script id (0: the one in flags), the 16 argument slots after the call (args_out, may be
+// NULL: for your own code that writes them), the script it ran on (ran_on), and slug (who asks, for phoned's log).
+static inline int fb_native_ex(const char *slug, uint64_t fn, const uint64_t *args, int argc, uint64_t ret[3], unsigned flags,
+                               uint32_t script, uint64_t args_out[16], uint32_t *ran_on) {
+    if (argc < 0 || argc > 16 || !fn || (argc && !args)) return PH_NATIVE_BAD;
+    static volatile uint32_t ids;
+    struct ph_native q; memset(&q, 0, sizeof q); q.h.type = PH_NATIVE; q.h.ver = PH_VER; q.h.len = sizeof q;
+    struct timeval tv; gettimeofday(&tv, 0);
+    q.id = __sync_add_and_fetch(&ids, 1);
+    q.h.token = (uint32_t)(tv.tv_usec ^ tv.tv_sec * 1000003u ^ (uint32_t)getpid() << 16 ^ (uint32_t)(uintptr_t)&q ^ q.id * 2654435761u);
+    strncpy(q.h.slug, slug && slug[0] ? slug : "fbnative", sizeof q.h.slug - 1);
+    q.flags = flags & PH_NATIVE_ANY_TIME; q.script = script ? script : flags >> 16; q.argc = (uint32_t)argc; q.fn = fn;
+    unsigned secs = flags >> 8 & 0xff; q.timeout_ms = (secs ? secs : 20) * 1000u;
+    if (argc) memcpy(q.args, args, (size_t)argc * 8);
+    int s = socket(AF_INET, SOCK_DGRAM, 0), st = PH_NATIVE_NOHOST, heard = 0;   // (its own socket: the answer comes to this thread)
+    if (s < 0) return st;
+    struct sockaddr_in me, host; memset(&me, 0, sizeof me); me.sin_family = AF_INET; me.sin_addr.s_addr = htonl(0x7f000001);
+    memset(&host, 0, sizeof host); host.sin_family = AF_INET; host.sin_port = htons(PH_PORT); host.sin_addr.s_addr = htonl(0x7f000001);
+    if (bind(s, (struct sockaddr *)&me, sizeof me)) { close(s); return st; }
+    double t0 = tv.tv_sec + tv.tv_usec / 1e6, end = t0 + q.timeout_ms / 1000.0 + 3, next = 0, now = t0;
+    for (;;) {
+        if (now >= next) { sendto(s, &q, sizeof q, 0, (struct sockaddr *)&host, sizeof host); next = now + 1; }   // (again each second: UDP)
+        if (!heard && now - t0 > 3.5) break;    // nothing from phoned: not running
+        if (now > end) { st = PH_NATIVE_TIMEOUT; break; }
+        double w = (next < end ? next : end) - now; if (w < 0.001) w = 0.001;
+        fd_set rs; FD_ZERO(&rs); FD_SET(s, &rs); struct timeval wt = {(long)w, (long)((w - (long)w) * 1e6)};
+        if (select(s + 1, &rs, 0, 0, &wt) > 0) {
+            union { struct ph_hdr h; struct ph_nativeack a; } m; memset(&m, 0, sizeof m);
+            ssize_t n = recv(s, &m, sizeof m, 0);
+            if (n >= (ssize_t)sizeof m.h && m.h.token == q.h.token) {
+                if (m.h.type == PH_RESET) { st = PH_NATIVE_OLDHOST; break; }   // a phoned before PH_NATIVE
+                if (m.h.type == PH_NATIVEACK && n >= (ssize_t)sizeof m.a && m.a.id == q.id) {
+                    if (m.a.status == PH_NATIVE_QUEUED) heard = 1;
+                    else {
+                        st = m.a.status; if (m.a.game) fb_game_seen_ = m.a.game;
+                        if (ret) memcpy(ret, m.a.ret, sizeof m.a.ret);
+                        if (args_out) memcpy(args_out, m.a.args, sizeof m.a.args);
+                        if (ran_on) *ran_on = m.a.script;
+                        break; }
+                }
+            }
+        }
+        gettimeofday(&tv, 0); now = tv.tv_sec + tv.tv_usec / 1e6;
+    }
+    close(s); return st;
+}
+static inline int fb_native(uint64_t fn, const uint64_t *args, int argc, uint64_t ret[3], unsigned flags) {
+    return fb_native_ex(NULL, fn, args, argc, ret, flags, 0, NULL, NULL);
+}
+static inline const char *fb_native_err(int st) {
+    switch (st) {
+    case PH_NATIVE_OK: return "ok"; case PH_NATIVE_BUSY: return "phoned's queue is full (or an older payload wrote over the call)";
+    case PH_NATIVE_TIMEOUT: return "not done in time"; case PH_NATIVE_NOGAME: return "no game (or its hooks aren't in, or it changed)";
+    case PH_NATIVE_BAD: return "bad request"; case PH_NATIVE_OLDHOST: return "phoned is older than FruitBasket 0.2.9"; default: return "phoned not running"; }
+}
 static inline const char *fb_code_err(int st) {
     switch (st) {
     case PH_CODE_OK: return "ok"; case PH_CODE_NOGAME: return "the game isn't running"; case PH_CODE_NOPOOL: return "no space (another game build, or for data: phoned's always-on hook isn't running)";

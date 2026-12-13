@@ -13,7 +13,9 @@
 #endif
 // FB_ROOT on the console: phoned/ (the host's log + triggers), apps/<slug>/
 #define FB_APPS     FB_ROOT "/apps"
-#define PH_PORT     9120
+#ifndef PH_PORT
+#define PH_PORT     9120       // (tests use another)
+#endif
 #define PH_VER      3
 #define PH_TIMEOUT  4.0
 #define PH_MAXAPPS  8
@@ -38,6 +40,7 @@
 #define PH_EV_HIDDEN 0xF5      // it went away: the app left (home screen, another app), the game's phone gone
 #define PH_MAXPAGES 8          // screens per app (pages: tabs, About); the screen file is their concatenation
 #define PH_VPAGES   16         // pages of a single-screen app (panels of one screen; PH_CAP_EXT hosts, else 8)
+#define PH_CAP_NATIVE       0x200 // PH_NATIVE: native calls through phoned's queue (FruitBasket 0.2.9)
 #define PH_CAP_AUDIO        0x100 // audiod ready
 #define PH_CAP_PAD          128 // held buttons on this app's live page
 #define PH_CAP_LIVE_VISIBLE 64  // the opted-in page is in front now
@@ -48,11 +51,16 @@
 #define PH_CAP_SHOWN 2         // ph_ack.caps: PH_EV_SHOWN / PH_EV_HIDDEN and ph_ack.shown (FruitBasket 0.2.4)
 #define PH_CAP_EXT  1          // ph_ack.caps: PH_INTS / PH_TEXTS / PH_MAXEV_ALL / PH_VPAGES / PH_I_PAGE as above (FruitBasket 0.2)
 
-// The control block phoned shares with its game hooks (ctl.inc) holds the native-call (NC) block, which payloads write
-// themselves. Its address is in FB_CTL_FILE ("ctl <hex address> <hex layout>\n", written at phoned start): read it with
+// The control block phoned shares with its game hooks (ctl.inc) holds the native-call (NC) block. Deprecated for apps:
+// send PH_NATIVE instead (below; phone_native, fbcode.h fb_native), and phoned writes the block for you. Payloads that
+// still write it themselves (PedSwitcher 0.1.5) keep working for one more release: phoned only writes it while NCREQ is
+// 0 or 3. Its address is in FB_CTL_FILE ("ctl <hex address> <hex layout>\n", written at phoned start): read it with
 // fb_ctl() (fbcode.h) - never a fixed address. FruitBasket 0.2.2 and older had it at 0xE7C2000, which is the game's own
 // memory (issue #8); such a phoned writes no FB_CTL_FILE, so fb_ctl() is 0 there: make no native calls then.
 #define FB_CTL_FILE  FB_ROOT "/phoned/ctl"
+// The game addresses phoned checked for the running game (sdk/game/<version>.txt): "game <pid> <version>" then a line
+// "NAME 0x<address>" per entry that matched. Read it with fbgame.h fb_sym / phone_sym, not yourself.
+#define FB_SYMS_FILE FB_ROOT "/phoned/syms"
 #define FB_NC_ARGS   0x650     // 16 x u64 arguments
 #define FB_NC_REQ    0xe40     // u32: 1 = call on the script thread (phone open), 4 = call with the phone closed too
                                // (on the script NC_SID names, 0 any); phoned: 2 busy, 3 done (results in NC_RET)
@@ -64,9 +72,11 @@
 #define FB_NC_VIA    0xe70     // u32 2 = the always-on hook ran the last call (clear it before NCREQ)
 #define FB_NC_BEAT   0xe74     // u32 +1 per pass through the always-on hook
 #define FB_NC_SEEN   0xe78     // 8 x u32 recent script ids (slot id & 7)
+#define FB_NC_DONE   0xed8     // u32 +1 per call done (by either cave)
 
 enum { PH_REG = 1, PH_SCR, PH_INT, PH_TEXT, PH_PING, PH_BYE, PH_PIC, PH_CODE, PH_DATA, PH_CODEW, PH_RODATAW, PH_COMMIT,   // app -> host
-       PH_ACK = 16, PH_EVENT, PH_RESET, PH_CODEACK, PH_PAD };                 // host -> app
+       PH_NATIVE,
+       PH_ACK = 16, PH_EVENT, PH_RESET, PH_CODEACK, PH_PAD, PH_NATIVEACK };   // host -> app
 
 struct ph_hdr { uint8_t type, ver; uint16_t len; uint32_t token; char slug[24]; };   // token: this run of the app
 struct ph_reg { struct ph_hdr h; char name[48]; uint8_t glyph, nev, card, card_art; uint32_t screen_size; uint32_t ev[PH_MAXEV];
@@ -146,3 +156,23 @@ enum { PH_CODE_OK = 0, PH_CODE_NOGAME, PH_CODE_NOPOOL, PH_CODE_FULL, PH_CODE_FAR
                                                        // filler, ours or old / the write or its read-back failed
        PH_CODE_RANGE,   // RODATAW: not (all) in the game's read-only data
        PH_CODE_NOHOST = -1, PH_CODE_OLDHOST = -2 };   // (the last two: fbcode.h's, no answer / a host without it)
+
+// NATIVE (PH_CAP_NATIVE hosts; any payload, no registration): one native call, run by phoned on the game's script
+// thread. phoned queues the calls of every app and its own, writes the NC block for one at a time and answers with
+// NATIVEACK (h.token and id echoed): first PH_NATIVE_QUEUED (it has it; asked again, the same), then the result. Send
+// it again every second until the result comes (UDP): the same token + id is one call, run once. timeout_ms (0: 20 s,
+// at most 120 s) counts from phoned's first copy: queued, then written; a call not taken by then is withdrawn, one
+// taken and not done answers PH_NATIVE_TIMEOUT. fn: a native's handler, or your own code (rdi = {args, ret, u32 argc}).
+// flags PH_NATIVE_ANY_TIME: on any script (or only script, if not 0) through the always-on hook, the phone closed too
+// (NCREQ 4); without: on the phone's script, only while the phone is out (NCREQ 1).
+#define PH_NATIVE_ANY_TIME 1
+#define PH_NATIVE_WAIT(s)   (((unsigned)(s) & 0xff) << 8)      // fb_native / phone_native flags: seconds (0: 20)
+#define PH_NATIVE_SCRIPT(id) (((unsigned)(id) & 0xffff) << 16) // ... and with ANY_TIME only on this script id (0: any)
+struct ph_native { struct ph_hdr h; uint32_t id, flags, script, argc, timeout_ms, pad; uint64_t fn; uint64_t args[16]; };
+struct ph_nativeack { struct ph_hdr h; uint32_t id; int32_t status; int32_t game;   // the game process it ran in
+                      uint32_t script;    // NCREQ 4: the script id it ran on
+                      uint64_t ret[3]; uint64_t args[16]; };   // the result slots, and the argument slots after the call
+enum { PH_NATIVE_OK = 0, PH_NATIVE_BUSY,   // phoned's queue is full, or an older payload wrote over the block
+       PH_NATIVE_TIMEOUT, PH_NATIVE_NOGAME,   // not done in time / no game (or its hooks aren't in), or it changed mid-call
+       PH_NATIVE_BAD, PH_NATIVE_OLDHOST, PH_NATIVE_NOHOST,   // bad request / (fbcode.h's:) a phoned without it, no answer
+       PH_NATIVE_QUEUED = 0x100 };   // (NATIVEACK only: phoned has it, the result follows)

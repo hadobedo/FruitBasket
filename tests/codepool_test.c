@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <unistd.h>
 #include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
 #include "proto.h"
 #define PDIR "tests/build"
 #define L(...) (printf(__VA_ARGS__), putchar('\n'))
@@ -40,12 +42,18 @@ static uint32_t rdw(uint64_t a) { uint32_t v = 0; dr(a, &v, 4); return v; }
 static uint64_t rq(uint64_t a) { uint64_t v = 0; dr(a, &v, 8); return v; }
 static int w32(uint64_t a, uint32_t v) { return dw(a, &v, 4); }
 static int w64(uint64_t a, uint64_t v) { return dw(a, &v, 8); }
+enum { H_PP = 4 }; static unsigned g_hmask = 1u << H_PP; static int g_nt = 1, g_sock = -1;   /* the native-call queue's */
 static char *fb_slurp(const char *p, size_t mx, size_t *n) { FILE *f = fopen(p, "r"); if (!f) return 0; char *b = calloc(1, mx + 1); fread(b, 1, mx, f); fclose(f); return b; }
 /*@BODY@*/
+static int dp_get(const char *tag, uint32_t len, uint64_t *out) {   /* dp_alloc as a payload sees it: asked until answered */
+    int r;
+    for (int i = 0; i < 200 && (r = dp_alloc(tag, len, out)) == PH_CODE_PENDING; i++) { nq_tick(g_now); g_now += 0.05; }
+    return r;
+}
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); return 1; } } while (0)
 int main(void) {
-    remove("tests/build/code");
+    remove("tests/build/code"); g_ncon = 1;
     static const uint8_t sig[16] = {0x48,0x83,0x3d,0xc2,0xe0,0x18,0x00,0x00,0x75,0xac,0xeb,0xb6,0x31,0xdb,0xeb,0xe7};
     uint64_t a = 0, b = 0, c = 0, d = 0;
     CHECK(cp_module() == -1 && cp_alloc("early", 64, 0, &d) == PH_CODE_NOPOOL);   /* not loaded yet: asked again, not latched */
@@ -61,11 +69,11 @@ int main(void) {
     CHECK(cp_alloc("bad tag", 64, 0, &d) == PH_CODE_BAD && cp_alloc("x", 0, 0, &d) == PH_CODE_BAD);
     /* data: one heap block from the game, then by tag */
     uint64_t x = 0, y = 0, z = 0;
-    CHECK(dp_alloc("ps.desc", 0x170, &x) == 0 && x == HEAP && g_ncalls == 1 && M(x)[0] == 0 && M(x)[0x16f] == 0 && M(x)[0x170] == 0xab);
-    CHECK(dp_alloc("ps.refs", 0x20, &y) == 0 && y == HEAP + 0x170 && g_ncalls == 1);
-    CHECK(dp_alloc("ps.desc", 0x100, &z) == 0 && z == x);
+    CHECK(dp_get("ps.desc", 0x170, &x) == 0 && x == HEAP && g_ncalls == 1 && M(x)[0] == 0 && M(x)[0x16f] == 0 && M(x)[0x170] == 0xab);
+    CHECK(dp_get("ps.refs", 0x20, &y) == 0 && y == HEAP + 0x170 && g_ncalls == 1);
+    CHECK(dp_get("ps.desc", 0x100, &z) == 0 && z == x);
     CHECK(*(uint32_t *)M(CTL + 0xe40) == 0);                           /* the NC block is free again */
-    CHECK(dp_alloc("big", 0x10000, &z) == PH_CODE_FULL);
+    CHECK(dp_get("big", 0x10000, &z) == PH_CODE_FULL);
     CHECK(cp_alloc("huge", 0x1000, 0, &d) == 0 && d + 0x1000 <= 0x805ae000);
     CHECK(cp_alloc("huge2", 0x1000, 0, &d) == PH_CODE_FULL);   /* phoned's own 8 KB at the top: never handed out */
     /* writes: phoned writes an app's bytes into its block */
@@ -102,14 +110,15 @@ int main(void) {
     CHECK(cp_alloc("ps.guard", 120, 0, &d) == 0 && d == b && g_cpn == n);
     CHECK(cp_alloc("takeover", 64, 0, &d) == 0 && g_cpn == n + 1);       /* saves before the data ledger is loaded */
     g_cppid = g_dppid = -1; g_cpn = g_dpn = 0; g_dpbase = 0;            /* another takeover: read back what was saved */
-    CHECK(dp_alloc("ps.refs", 0x20, &z) == 0 && z == y && g_ncalls == 1);
+    CHECK(dp_get("ps.refs", 0x20, &z) == 0 && z == y && g_ncalls == 1);
     CHECK(cp_alloc("takeover", 64, 0, &c) == 0 && c == d && g_cpn == n + 1);
-    CHECK(dp_alloc("ps.flags", 0x18, &z) == 0 && z == HEAP + 0x190);
-    g_pid = 6; g_nc_ok = 0;                                            /* a new game, its hook not running yet */
+    CHECK(dp_get("ps.flags", 0x18, &z) == 0 && z == HEAP + 0x190);
+    g_pid = 6; g_nc_ok = 0; nq_game_gone(); g_ncon = 1;               /* a new game, its hook not running yet */
     CHECK(cp_write("ps.guard", 0, img1, NULL, 8, &d) == PH_CODE_NOBLOCK);                  /* the old game's block: not this game's */
     CHECK(cp_alloc("ps.guard", 120, 0, &d) == 0 && g_cpn == 1);
-    CHECK(dp_alloc("ps.refs", 0x20, &z) == PH_CODE_NOPOOL);
-    g_nc_ok = 1; CHECK(dp_alloc("ps.refs", 0x20, &z) == 0 && z == HEAP && g_ncalls == 2);
+    CHECK(dp_get("ps.refs", 0x20, &z) == PH_CODE_NOPOOL && *(uint32_t *)M(CTL + 0xe40) == 0);   /* not taken: withdrawn */
+    CHECK(dp_get("ps.refs", 0x20, &z) == PH_CODE_NOPOOL);              /* (asked again at once: not yet) */
+    g_now += 2; g_nc_ok = 1; CHECK(dp_get("ps.refs", 0x20, &z) == 0 && z == HEAP && g_ncalls == 2);
     M(CP_END - 1)[0] = 0x90; g_pid = 7; CHECK(cp_module() == -1 && cp_alloc("x", 64, 0, &d) == PH_CODE_NOPOOL);   /* a mismatch at first: maybe still loading, asked again */
     g_now += 10; CHECK(cp_module() == -1);                                                   /* (still inside CP_SETTLE) */
     g_now += 6; CHECK(cp_module() == 0 && cp_alloc("x", 64, 0, &d) == PH_CODE_NOPOOL);      /* stays past it: another build */

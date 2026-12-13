@@ -42,6 +42,7 @@ static int dr_pixels(uint64_t mem, void *dst, size_t n) { return dr(mem, dst, n)
 static int w32(uint64_t a, uint32_t v) { (void)a; (void)v; return -1; }
 static int gm_get(int k, uint64_t *va, uint64_t *entry) { (void)k; (void)va; (void)entry; return -1; }
 static void gm_entry_lost(int k) { (void)k; }
+static int gm_busy(void) { return 0; }
 '''
 cases = r'''
 static struct pic *add(int slot, uint64_t key, uint8_t value) {
