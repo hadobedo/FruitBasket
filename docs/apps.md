@@ -343,6 +343,35 @@ Zero means the PS5 accepted the request. Each running app can send one popup eve
 Extra calls return `-2` and leave a line in the app log. Other nonzero results mean an error.
 Plain payloads can call `fb_notify(message)` from [fbnotify.h](../sdk/runtime/fbnotify.h) with the same limit.
 
+#### The game's own toasts and help text
+
+FruitBasket 0.2.9 can also show GTA's own notifications, the ones the game uses itself:
+
+```c
+phone_toast("FruitBasket", "Download finished");   // the toast at the top right: a title and a body, about 5 seconds
+phone_help_text("Press Cross to start");            // the help box at the top left
+```
+
+They show with the phone open or closed. Use UTF-8, up to 255 bytes each (longer text is cut at a character). A toast
+can have an empty title or body, not both. One goes through every 2 seconds, for all apps together.
+
+Both return at once. `0` means FruitBasket has it and the game should show it within a few frames. If the game isn't
+in play yet (still loading), it's dropped after 5 seconds. Otherwise you get one of these:
+
+| Result | Why |
+| --- | --- |
+| `PHONE_TOAST_LIMITED` | another toast went out less than 2 seconds ago |
+| `PHONE_TOAST_BUSY` | another app's toast is on its way |
+| `PHONE_TOAST_OFF` | this FruitBasket doesn't show game toasts (older, turned off, or another game build) |
+| `PHONE_TOAST_NOGAME` | no game running |
+| `PHONE_TOAST_BAD` | no text |
+| `PHONE_TOAST_NOHOST` | FruitBasket didn't answer |
+
+`phone_toasts_supported()` says whether they're on. **For now they're off unless `phoned/toasts_test` exists**: I
+will turn them on once they're tested on a console. Keep `phone_notify` for anything that has to show up. Plain
+payloads can call `fb_toast(title, body)` and `fb_help_text(text)` from [fbcode.h](../sdk/runtime/fbcode.h).
+[apps/toasttest](../apps/toasttest) is a small test app.
+
 ### App audio
 
 Players set the TV and controller volume and the controller delay in
@@ -514,7 +543,8 @@ its bytes from the game's eboot. Payloads use `fb_sym(pid, name)` from [fbgame.h
 - Elements stay in place at runtime. Images keep their aspect ratio by default. For movement, draw inside the picture.
 - one home-screen card
 - each of the eight apps can have its own home icon. Other pictures share the borrowed pool
-- no text input or notifications yet. Sound needs FruitBasket 0.2.8 (see [App audio](#app-audio))
+- no text input or entries in the phone's own message list yet. Sound needs FruitBasket 0.2.8 (see [App audio](#app-audio)).
+  Game toasts need 0.2.9 (see [Notifications](#notifications))
 - icons reach the home grid 20–30 frames after the game's own (the grid is patched from the script thread)
 
 ## Publishing

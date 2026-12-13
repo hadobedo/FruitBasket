@@ -40,6 +40,7 @@
 #define PH_EV_HIDDEN 0xF5      // it went away: the app left (home screen, another app), the game's phone gone
 #define PH_MAXPAGES 8          // screens per app (pages: tabs, About); the screen file is their concatenation
 #define PH_VPAGES   16         // pages of a single-screen app (panels of one screen; PH_CAP_EXT hosts, else 8)
+#define PH_CAP_TOAST       0x4000 // PH_TOAST: the game's own toasts and help text (FruitBasket 0.2.9; off until console-tested)
 #define PH_CAP_OPTIONS     0x2000 // host accepted Options capture for this app
 #define PH_CAP_ROWS        0x1000 // PH_ROW / PH_ROWS: list rows (ui.list_view) on the host's row models (FruitBasket 0.2.9)
 #define PH_CAP_HOOKW        0x400 // PH_HOOKW: phoned writes a payload's jump at its hook site in the game's code (0.2.9)
@@ -143,6 +144,19 @@ struct ph_event { struct ph_hdr h; uint8_t ev, pad[3]; };
 enum { PH_ROW = 32, PH_ROWS };   // app -> host (outside the enum above: room for its own new types)
 struct ph_row { struct ph_hdr h; uint8_t list, row, pad[2]; int32_t icon, value; char text[2][PH_ROWTEXT]; };   // icon: 0 none, i: icons[i - 1]
 struct ph_rows { struct ph_hdr h; uint8_t list, pad[3]; uint32_t count; int32_t focus; uint32_t focus_seq; };
+
+// TOAST (PH_CAP_TOAST hosts; any payload, no registration): the game's own notification at the top right (title and
+// body), or with PH_TOAST_HELP its help text box at the top left (text[0]). TOASTACK answers at once (h.token and id
+// echoed): PH_TOAST_OK = phoned has it and posts it within a few frames (or drops it if the game isn't in play within
+// 5 s; phoned.log says which). One at a time and one per 2 s across every app (PH_TOAST_BUSY / _LIMITED). UTF-8, cut at
+// PH_TOASTLEN - 1 bytes. duration_ms: 0 = 5 s, at most 30 s. Send it again after a second without an answer (UDP).
+enum { PH_TOAST = 34, PH_TOASTACK };   // app -> host, host -> app (after PH_ROW / PH_ROWS)
+#define PH_TOAST_HELP 1        // ph_toast.flags: the help text box instead of a toast
+#define PH_TOASTLEN 256        // each text with the NUL
+struct ph_toast { struct ph_hdr h; uint32_t id, flags, duration_ms, pad; char text[2][PH_TOASTLEN]; };   // title, body (help: text[0])
+struct ph_toastack { struct ph_hdr h; uint32_t id; int32_t status; int32_t game, pad; };
+enum { PH_TOAST_OK = 0, PH_TOAST_LIMITED, PH_TOAST_BUSY,   // taken / one per 2 s / another one is on its way
+       PH_TOAST_OFF, PH_TOAST_NOGAME, PH_TOAST_BAD };      // off on this host (or for this game) / no game, or its hooks aren't in / no text
 
 // Code space in the game for any payload (FruitBasket 0.2; fbcode.h): CODE asks for len bytes of executable game memory
 // by tag; CODEACK answers (no registration needed, h.token echoed). The same tag in the same game process gets the same

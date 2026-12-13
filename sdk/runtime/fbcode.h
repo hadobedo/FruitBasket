@@ -192,3 +192,54 @@ static inline const char *fb_code_err(int st) {
     case PH_CODE_WRITE: return "the write didn't take"; case PH_CODE_RANGE: return "not in the game's read-only data (fb_rodata_write) or code (fb_hook_write)";
     case PH_CODE_OLDHOST: return "phoned is older than FruitBasket 0.2"; default: return "phoned not running"; }
 }
+
+// ---- game toasts (PH_CAP_TOAST hosts, FruitBasket 0.2.9): the game's own top-right notification, or its help text box
+// (flags PH_TOAST_HELP: title is the text, body unused). phoned answers at once: PH_TOAST_OK (it posts it within a few
+// frames), or PH_TOAST_LIMITED / _BUSY / _OFF / _NOGAME / _BAD (proto.h); FB_TOAST_OLDHOST: a phoned without toasts,
+// FB_TOAST_NOHOST: no answer. Texts are UTF-8, cut at a whole character before PH_TOASTLEN bytes. duration_ms: 0 = 5 s.
+// Doesn't block for long (an answer comes in a millisecond or so; 2.5 s at most when phoned isn't running).
+#define FB_TOAST_OLDHOST (-1)
+#define FB_TOAST_NOHOST  (-2)
+static inline size_t fb_toast_cut(char *dst, const char *src) {   // src into dst[PH_TOASTLEN] at a whole UTF-8 character
+    size_t n = 0;
+    if (src) while (n < PH_TOASTLEN - 1 && src[n]) n++;
+    if (src && src[n]) while (n && ((unsigned char)src[n] & 0xc0) == 0x80) n--;   // (cut inside a character: before it)
+    if (n) memcpy(dst, src, n);
+    memset(dst + n, 0, PH_TOASTLEN - n); return n;
+}
+static inline int fb_toast_ex(const char *slug, unsigned flags, const char *title, const char *body, unsigned duration_ms) {
+    static volatile uint32_t ids;
+    struct ph_toast q; memset(&q, 0, sizeof q); q.h.type = PH_TOAST; q.h.ver = PH_VER; q.h.len = sizeof q;
+    struct timeval tv; gettimeofday(&tv, 0);
+    q.id = __sync_add_and_fetch(&ids, 1);
+    q.h.token = (uint32_t)(tv.tv_usec ^ tv.tv_sec * 1000003u ^ (uint32_t)getpid() << 16 ^ (uint32_t)(uintptr_t)&q ^ q.id * 2654435761u);
+    strncpy(q.h.slug, slug && slug[0] ? slug : "fbtoast", sizeof q.h.slug - 1);
+    q.flags = flags & PH_TOAST_HELP; q.duration_ms = duration_ms;
+    fb_toast_cut(q.text[0], title); fb_toast_cut(q.text[1], flags & PH_TOAST_HELP ? NULL : body);
+    int s = socket(AF_INET, SOCK_DGRAM, 0), st = FB_TOAST_NOHOST;
+    if (s < 0) return st;
+    struct sockaddr_in me, host; memset(&me, 0, sizeof me); me.sin_family = AF_INET; me.sin_addr.s_addr = htonl(0x7f000001);
+    memset(&host, 0, sizeof host); host.sin_family = AF_INET; host.sin_port = htons(PH_PORT); host.sin_addr.s_addr = htonl(0x7f000001);
+    if (!bind(s, (struct sockaddr *)&me, sizeof me))
+        for (int tries = 0; tries < 3 && st == FB_TOAST_NOHOST; tries++) {   // (UDP: asked again; the same id is one toast)
+            sendto(s, &q, sizeof q, 0, (struct sockaddr *)&host, sizeof host);
+            for (;;) {
+                fd_set rs; FD_ZERO(&rs); FD_SET(s, &rs); struct timeval w = {0, 800000};
+                if (select(s + 1, &rs, 0, 0, &w) <= 0) break;
+                union { struct ph_hdr h; struct ph_toastack a; } m; memset(&m, 0, sizeof m);
+                ssize_t n = recv(s, &m, sizeof m, 0);
+                if (n < (ssize_t)sizeof m.h || m.h.token != q.h.token) continue;
+                if (m.h.type == PH_RESET) { st = FB_TOAST_OLDHOST; break; }   // a phoned before toasts
+                if (m.h.type == PH_TOASTACK && n >= (ssize_t)sizeof m.a && m.a.id == q.id) { st = m.a.status; if (m.a.game) fb_game_seen_ = m.a.game; break; }
+            }
+        }
+    close(s); return st;
+}
+static inline int fb_toast(const char *title, const char *body) { return fb_toast_ex(NULL, 0, title, body, 0); }
+static inline int fb_help_text(const char *text) { return fb_toast_ex(NULL, PH_TOAST_HELP, text, NULL, 0); }
+static inline const char *fb_toast_err(int st) {
+    switch (st) {
+    case PH_TOAST_OK: return "ok"; case PH_TOAST_LIMITED: return "one per 2 seconds"; case PH_TOAST_BUSY: return "another one is on its way";
+    case PH_TOAST_OFF: return "game toasts are off in phoned (or for this game build)"; case PH_TOAST_NOGAME: return "no game, or its hooks aren't in";
+    case PH_TOAST_BAD: return "no text"; case FB_TOAST_OLDHOST: return "phoned is older than FruitBasket 0.2.9"; default: return "phoned not running"; }
+}
