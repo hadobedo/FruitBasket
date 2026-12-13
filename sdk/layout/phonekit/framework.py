@@ -311,7 +311,10 @@ def _pages(t, grid, scr, lr):
     # the game's page dots, on our page value: shown with a page 2, dot 1 / 2 lit on page 1 / 2 (dots 3..8: never)
     def rebind(link, path, was):
         p_ = link.kid('BindingSetup').kid('Path'); p_.check_text(was); p_.set_text(path)
-    pl = t.named('PAN_PageList').kid('BindingSet').kid('LinkRequests').kid('Item')
+    # (the game's dots sit in row 8, where our name pill is: moved to row 6, the empty one between the icons and the
+    # name; hidden until our page value says so, not all 8 dots while the home screen loads)
+    pan = t.named('PAN_PageList'); pan.kid('DependencyLayoutParams').set_int('row', 6); pan.set_bool('Visible', False)
+    pl = pan.kid('BindingSet').kid('LinkRequests').kid('Item')
     rebind(pl, page, 'UiHomeScreenApp._tabCount'); pl.kid('Converter').kid('TargetValue').set_int('value', 0)
     for n in range(1, 9):
         pip = t.named('PRE_Pip%d' % n).kid('BindingSet').kid('LinkRequests')

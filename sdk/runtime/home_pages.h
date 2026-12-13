@@ -7,8 +7,9 @@
 #include <stdlib.h>
 
 #define HP_SLOTS 8           // page 2's tiles (PH_MAXAPPS: every app of ours fits on it)
-#define HP_CAP 20            // icons page 1 holds with the card showing: 4 columns, 5 rows (seen on the console, 0.2.9)
-#define HP_CAP_NOCARD 24     // without the card: it's about 1.5 icon rows tall, so a 6th row fits
+#define HP_CAP 16            // icons page 1 holds with the card showing: 4 rows of 4 (a 5th sat under the name pill and
+                             // the page dots on the console, 0.2.9)
+#define HP_CAP_NOCARD 20     // without the card (about 1.5 icon rows tall): a 5th row fits
 #define HP_CAP_MIN 4
 #define HP_CAP_MAX 32
 #define HP_NVAL 10           // values: page, focus, then the 8 tiles' icons (PhoneHome, PhoneTiles0..3: two ints each)

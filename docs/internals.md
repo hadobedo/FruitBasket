@@ -136,8 +136,8 @@ phoned sends them to the app on screen as `PH_EV_ROW` / `PH_EV_ROW_FOCUS` with t
 
 ## Home screen pages (0.2.9, a test: off unless `phoned/pages` exists)
 
-The home grid shows 20 icons (4 columns, 5 rows) under the card, 24 when no app has the card (it's about 1.5 icon
-rows tall: 24 is worked out from that, not seen yet). With more, our apps past that go to a second page:
+Page 1 holds 16 icons (4 rows of 4) under the card, 20 when no app has the card (it's about 1.5 icon rows tall). A
+5th row under the card sat under the name pill and the page dots on the console. With more, our apps past that go to a second page:
 
 - Page 1 is the game's own list as always: its apps, then as many of ours as fit (`pages_take` in `grid_tick`). The
   game's list is never cut; ours are just not appended.
@@ -151,11 +151,12 @@ rows tall: 24 is worked out from that, not seen yet). With more, our apps past t
   and posts their notices. None of the game's fields (`_tabCount`, `_currentTab`, `_focusedIndex`) are written.
 - L1 / R1: a tab control on the home screen (`customtab`, `HashParameter HOME_TAB`), enabled while there's a page 2.
   The game's own `ChangePage` stays bound to its `_tabCount`. The game's page dots (`PAN_PageList`, `PRE_Pip1..8`)
-  are rebound to `PhoneHome`'s page.
+  are rebound to `PhoneHome`'s page, moved from grid row 8 (the name pill's) to row 6 (between the icons and the name),
+  and start hidden.
 - Focus after a page change: the page value first, then the focus value goes 127 → 0 → 127 (each page's wrap panel
   has a `setFocus` bound to it), as `FPAGE` does for app pages.
 - The page goes back to 1 whenever the game's list is made again (`GCNT` moves: the phone opened, an app came or went).
-- `phoned/pages` may hold a number: how many icons page 1 holds (4..32; default 20 with the card, 24 without). A small one shows page 2 with few
+- `phoned/pages` may hold a number: how many icons page 1 holds (4..32; default 16 with the card, 20 without). A small one shows page 2 with few
   apps. `no_pages` turns it all off; the layout only changes when the game loads the home screen (a game restart).
 - `phoned/pages.state`: the session, whether this game got the paged home screen, and the objects' handle entries, so
   a phoned taking over keeps them (a name can't be registered twice in a session).
@@ -163,8 +164,8 @@ rows tall: 24 is worked out from that, not seen yet). With more, our apps past t
   finds them in the class's member table next to the app list's member slot (the walker's hit), 32 bytes per slot.
 
 Not known yet (needs the console): whether hidden page panels drop the focus so `setFocus` can take it, whether the
-tab control's event carries `HOME_TAB`, whether the game's script ever pages its own list, and whether 6 rows really fit
-without the card. Not done: D-pad off the edge to change page, Circle on page 2 going back to page 1 (it does
+tab control's event carries `HOME_TAB`, whether the game's script ever pages its own list, and whether 5 rows fit without
+the card. Not done: D-pad off the edge to change page, Circle on page 2 going back to page 1 (it does
 what Circle always does there), our own painted icons on page 2 (it shows the app's glyph).
 
 ## Events
