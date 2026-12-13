@@ -353,3 +353,94 @@ def page_link(n, current=None):
                flowop(HOME_LINK if n == 0 else '%s%d' % (PAGE_LINK, PAGE_MAP.get(n, n))),
                V('HintText', 'IB_SELECT'), V('Message', 'rage__fwuiInputMessageAccept'))
     return [focusable(), ITEM('uiFocusedScriptEventBehavior', V('Name', 'focus'), V('EventChannel', 'CELLPHONE'), V('HashParameter', goto(n))), sel]
+
+# ---- lists: up to 32 rows the app fills from C (phone_list_row ...), on the host's row models (FruitBasket 0.2.9) ----
+ROWS_MAX = 32
+ROWS = {}          # this build's lists: name -> required (one list per app); App.build adds the host requirement
+ROW_FOCUS_NONE = 63   # PhoneList's selector index between moves (host.c RFOCUS_NONE)
+def ROW(i, field):
+    """Path of row i's field: 'icon' (int: 0 hidden, 1 shown, 1 + k icons[k - 1]), 'value' (int), 'title', 'subtitle'."""
+    assert 0 <= i < ROWS_MAX, i
+    return 'PhoneRow%d.%s' % (i, {'icon': '_widgetHeaderText', 'value': '_widgetSubheaderText',
+                                  'title': '_widgetHeaderRawText', 'subtitle': '_widgetSubheaderRawText'}[field])
+def LIST_COUNT(): return 'PhoneList._widgetSubheaderText'   # how many rows show (phone_list_count)
+def LIST_FOCUS(): return 'PhoneList._widgetHeaderText'      # phone_list_focus's row (ROW_FOCUS_NONE between moves)
+class RowPaths:
+    """Row i's paths, for list_view(row=...): r.i, r.icon, r.value, r.title, r.subtitle."""
+    def __init__(self, i): self.i = i; self.icon, self.value, self.title, self.subtitle = (ROW(i, f) for f in ('icon', 'value', 'title', 'subtitle'))
+def icon_map(path, icons, first=2):
+    """BindingSet item: TiledTextureId <- int path through {first + k: icons[k]} (the game's int -> texture name
+    dictionary converter)."""
+    def ent(k, tex): return S('Item', ['A', 'key', 0x60, struct.pack('<H', len(str(k))) + str(k).encode()], STR(tex))
+    return S('Item', S('MemberPath', V('PathType', 'PATH_LOCAL'), V('Path', 'TiledTextureId')),
+             S('BindingSetup', V('PathType', 'PATH_ABSOLUTE'), V('Path', path)),
+             _typed('Converter', 'rage__fwuiIntHashString64DictionaryConversion', S('Dictionary', *[ent(first + k, t) for k, t in enumerate(icons)])))
+def _row_value(kind, path, vmax, color, size, w):
+    lp = LP(w, ha='HALIGN_RIGHT', va='VALIGN_CENTER')
+    if kind == 'number':     # the int as text (the game's int -> text converter, MaxValue caps it)
+        b = bind('RawText', path); kid(b, 'LinkRequests')[3][0][3].append(_typed('Converter', 'rage__fwuiIntValueConversion', AI('MaxValue', vmax)))
+        return label('TXT_Value', ' ', 'WIDGET_SUBHEADER_TEXT', lp, color=color, size=size, binding=b, halign='RIGHT')
+    if kind == 'time':       # milliseconds as m:ss
+        return label('TXT_Value', ' ', 'WIDGET_SUBHEADER_TEXT', lp, color=color, size=size, binding=bind('RawText', path, time=True), halign='RIGHT')
+    if kind == 'meter':      # a bar: the value of vmax
+        m = meter('METER_Value', w, 12, binding=bind('Value', path), lp=LP(w, 12, ha='HALIGN_RIGHT', va='VALIGN_CENTER'))
+        m[3].insert(next(j for j, c in enumerate(m[3]) if c[0] == 'A' and c[1] == 'Value'), AD('Maximum', float(vmax)))
+        return m
+    raise ValueError('list_view value: None, "number", "time" or "meter", not %r' % (kind,))
+def list_view(name, rows=16, icons=(), value=None, value_max=999, chevron=True, subtitle=True, w=800, row_h=None, gap=8,
+              empty=None, focus_events=True, required=True, size=36, sub_size=28, title_color='COLOR_PURE_WHITE',
+              sub_color='COLOR_TEXT_LIGHT_EMPHASIS_LOW', value_color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', bg='COLOR_GRAY_XXDARK',
+              focus_bg='COLOR_GRAY_XDARK', row=None, lp=None):
+    """A list the app fills from C: `rows` (1..32) rows in a column the D-pad steps through, inside the page's scroll
+    viewer (it follows the selector). Each row: an icon, a title, a second line (subtitle=False: none), a value and a
+    chevron. app.c: phone_list_count(0, n) shows rows 0..n-1, phone_list_row(0, i, icon, title, subtitle) sets one
+    (icon 0: none, k: icons[k - 1], game textures or app.picture() names), phone_list_value(0, i, v) its value,
+    phone_list_focus(0, i) moves the selector. Cross on row i sends PHONE_EV_ROW(i) to app_event, the selector
+    landing on it PHONE_EV_ROW_FOCUS(i) (focus_events=False: not). None of the app's 96 events are used.
+    value: None, 'number' (up to value_max), 'time' (milliseconds as m:ss) or 'meter' (a bar, value of value_max).
+    empty: a text shown while there are no rows. row: your own row content, a function of RowPaths (r.title,
+    r.subtitle, r.icon, r.value: paths for bind_text / bind_if / ...) returning the elements drawn in the row (the row
+    itself, its focus, events and hiding stay list_view's).
+    The rows are the host's (PhoneRow0..31, shared by every app: the app on screen has them), so an app has one list.
+    It needs FruitBasket 0.2.9: the build adds that requirement (an older host, or one with lists off, shows the app's
+    Needs screen). required=False: no requirement; app.c checks phone_lists_supported() and shows something else."""
+    assert 1 <= rows <= ROWS_MAX, 'list_view: 1..%d rows' % ROWS_MAX
+    assert not ROWS or name in ROWS, 'one list_view per app (the rows are shared): %s and %s' % (next(iter(ROWS)), name)
+    ROWS[name] = required
+    row_h = row_h or (112 if subtitle else 88)
+    vw = {'number': 120, 'time': 120, 'meter': 140}.get(value, 0)
+    out = []
+    for i in range(rows):
+        r = RowPaths(i)
+        kids = [rect('RECT_Bg', color=bg, radius=20, lp=FILL()), rect('RECT_Hi', color=focus_bg, radius=20, lp=FILL(), binding=focus_binding())]
+        if row: kids += row(r)
+        else:
+            x, right = 28, 28
+            if icons:
+                isz = row_h - 40
+                b = merge(S('BindingSet', S('LinkRequests', icon_map(r.icon, icons))), bind_if('Visible', r.icon, 2, op='GREATER_EQUAL'))
+                kids.append(image('IMG_Icon', icons[0], LP(isz, isz, ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(x, 0, 0, 0)), binding=b))
+                x += isz + 20
+            if chevron:
+                kids.append(label('TXT_Chevron', '›', 'WIDGET_HEADER_TEXT', LP(ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, right, 0)), color=sub_color, size=size + 8))
+                right += 36
+            if value:
+                kids.append(panel('PAN_Value', [_row_value(value, r.value, value_max, value_color, sub_size + 2, vw)], LP(vw, row_h, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, right, 0))))
+                right += vw + 16
+            tlp = LP(ha='HALIGN_STRETCH', va='VALIGN_TOP', m=(x, row_h // 2 - size - 6, right, 0)) if subtitle else LP(ha='HALIGN_STRETCH', va='VALIGN_CENTER', m=(x, 0, right, 0))
+            kids.append(label('TXT_Title', ' ', 'WIDGET_SUBHEADER_TEXT', tlp, color=title_color, size=size, binding=bind_text(r.title), ellipsis=True))
+            if subtitle:
+                kids.append(label('TXT_Sub', ' ', 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_STRETCH', va='VALIGN_TOP', m=(x, row_h // 2 + 2, right, 0)),
+                                  color=sub_color, size=sub_size, binding=bind_text(r.subtitle), ellipsis=True))
+        beh = [focusable(), selectable('PHONE_ROW_%d' % i)]
+        if focus_events: beh.append(ITEM('uiFocusedScriptEventBehavior', V('Name', 'focus'), V('EventChannel', 'CELLPHONE'), V('HashParameter', 'PHONE_ROWF_%d' % i)))
+        # hidden until the host says the row shows (icon int > 0): Visible, never alpha (a hidden row must not take the
+        # selector), and hidden from the start (no row models yet: nothing shows)
+        p = panel('%s_R%d' % (name, i), kids, LP(w, row_h, ha='HALIGN_CENTER'), beh, binding=bind_if('Visible', r.icon, 0, op='GREATER'))
+        _set_bool(p, 'Visible', False); out.append(p)
+    sf = ITEM('uiSetFocusOnNavigableBehavior', V('Name', 'listFocus'))
+    col = stack(name, out, lp or LP(), padding=gap, behaviors=[nav(None), sf], binding=bind('BehaviorSet.Behaviors.listFocus.FocusIndex', LIST_FOCUS()))
+    if empty is None: return col
+    note = label('%s_Empty' % name, empty, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_CENTER', m=(0, 24, 0, 24)), color=sub_color, size=sub_size + 4,
+                 binding=bind_if('Visible', LIST_COUNT(), 0))
+    return stack('%s_Box' % name, [note, col], LP(), padding=0)
