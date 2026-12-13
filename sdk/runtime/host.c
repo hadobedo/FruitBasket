@@ -1739,7 +1739,7 @@ static void nc_start(double t) {
 static void nq_tick(double t) {
     for (int k = 0; k < NQ_N; k++) {
         struct nq *e = &g_nq[k];
-        if (e->st == NQ_WAIT && t > e->deadline) nq_finish(k, PH_NATIVE_TIMEOUT, "not started in time (another call held the block)");
+        if (e->st == NQ_WAIT && t > e->deadline) nq_finish(k, PH_NATIVE_TIMEOUT, !e->own && !(g_nclive_on && t - g_nclive >= NC_SETTLE_S) ? "not started: the game isn't in play yet (its phone not ready for 10 s)" : "not started in time (another call held the block)");
         else if (e->st == NQ_DONE && t - e->tdone > (e->own ? 60 : NQ_KEEP)) e->st = NQ_FREE;
     }
     if (g_pid <= 0 || !g_cr3 || !g_ncon) return;

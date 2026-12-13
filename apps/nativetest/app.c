@@ -2,6 +2,7 @@
 // Two worker threads call PLAYER_PED_ID through phone_native (phone closed too) every 2 s at the same time, and the
 // main loop logs if a tick stalls. Triggers (create the file in /data/fruitbasket/apps/nativetest/):
 //   phoneonly  one phone-only call with a 2 s limit: with the phone away it should come back TIMEOUT, then calls go on
+//   noscript   one call pinned to a script id that doesn't exist (2 s): never taken, so phoned withdraws it
 //   long       one call with a 60 s limit while you restart the game: it should come back NOGAME
 // Read-only: PLAYER_PED_ID only returns the player's handle. Results go to nativetest.log and the screen.
 #include <pthread.h>
@@ -16,7 +17,7 @@ static const char *rc_name(int rc) {
     return rc >= 0 && rc < 8 ? n[rc] : "?";
 }
 static volatile int g_ok[2], g_fail[2], g_quit; static volatile uint64_t g_ped;
-static volatile int g_once;   // 1: phone-only test, 2: long test (taken by worker 0)
+static volatile int g_once;   // 1: phone-only test, 2: long test, 3: no such script (taken by worker 0)
 
 static int call(int w, unsigned flags, const char *what) {
     uint64_t fn = phone_sym("PLAYER_PED_ID"), ret[3] = {0};
@@ -32,6 +33,7 @@ static void *worker(void *arg) {
     usleep(w ? 300000 : 0);
     while (!g_quit) {
         if (w == 0 && g_once == 1) { g_once = 0; call(w, PHONE_NATIVE_WAIT(2), "phone-only, 2 s"); }
+        else if (w == 0 && g_once == 3) { g_once = 0; call(w, PHONE_NATIVE_ANY_TIME | PHONE_NATIVE_SCRIPT(0xfffe) | PHONE_NATIVE_WAIT(2), "no such script, 2 s"); }
         else if (w == 0 && g_once == 2) { g_once = 0; call(w, PHONE_NATIVE_ANY_TIME | PHONE_NATIVE_WAIT(60), "long, 60 s"); }
         else if (phone_syms_ready()) call(w, PHONE_NATIVE_ANY_TIME | PHONE_NATIVE_WAIT(5), "any time");
         for (int i = 0; i < 20 && !g_quit && !g_once; i++) usleep(100000);
@@ -47,6 +49,7 @@ void app_tick(double now) {
     if (last && now - last > 0.5) phone_log("tick stalled %.0f ms", (now - last) * 1000);
     last = now;
     if (phone_trigger("phoneonly")) { g_once = 1; phone_log("phone-only test asked"); }
+    if (phone_trigger("noscript")) { g_once = 3; phone_log("no-such-script test asked"); }
     if (phone_trigger("long")) { g_once = 2; phone_log("long test asked: restart the game now"); }
     if (phone_syms_ready() != said || now - tsyms > 30) {
         said = phone_syms_ready(); tsyms = now;
