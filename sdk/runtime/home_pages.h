@@ -45,11 +45,11 @@ static inline int hp_focus_slot(const uint32_t e4[4], uint32_t ev_focus, const u
 }
 
 // L1 / R1 from the home screen's tab control: -1 / +1, else 0. The tab controls post their own hashes for the two keys
-// (an app's too); ours is told by its HashParameter (HOME_TAB) when the event carries it, else by being on the home
-// screen (home = 1).
-static inline int hp_tab(const uint32_t e4[4], uint32_t tab, uint32_t l1, uint32_t r1, int home) {
+// (an app's too); ours is told by its HashParameter (HOME_TAB), which the event carries (seen on the console). Each
+// press also comes a second time without it (the game's own page hotkey): that one is ignored, or the page flips back.
+static inline int hp_tab(const uint32_t e4[4], uint32_t tab, uint32_t l1, uint32_t r1) {
     if (e4[1] != l1 && e4[1] != r1) return 0;
-    if (e4[2] != tab && e4[3] != tab && !home) return 0;
+    if (e4[2] != tab && e4[3] != tab) return 0;
     return e4[1] == r1 ? 1 : -1;
 }
 

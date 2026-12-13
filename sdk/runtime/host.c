@@ -2812,8 +2812,11 @@ static int pages_event(uint32_t e4[4]) {   // home screen pages: a page-2 tile's
         if (k < 0 || !A[k].used) { L("pages: page 2 tile %d focused, no app in it", s); return 1; }
         L("pages: page 2 tile %d: %s", s, A[k].slug); e4[2] = A[k].id; return 0;   // (then as a grid focus on its icon)
     }
-    int d = hp_tab(e4, PG_TAB_HASH, TAB_L1, TAB_R1, !g_inapp);
-    if (!d || !g_pgrun || g_pgn2 <= 0) return 0;   // (no page 2: an app's tab keys as before)
+    static double tdup; static uint32_t kdup;   // each press comes again right after, without our hash (the game's page
+    if ((e4[1] == TAB_L1 || e4[1] == TAB_R1) && e4[2] != PG_TAB_HASH && e4[3] != PG_TAB_HASH && e4[1] == kdup && phone_now() - tdup < 0.3) { kdup = 0; return 1; }   // hotkey): swallowed
+    int d = hp_tab(e4, PG_TAB_HASH, TAB_L1, TAB_R1);
+    if (d) { kdup = e4[1]; tdup = phone_now(); }
+    if (!d || !g_pgrun || g_pgn2 <= 0) return d != 0;   // (no page 2: nothing to flip; ours are never an app's tab keys)
     g_pgpage = hp_flip(g_pgpage); g_pgfst = 1; g_pgft = phone_now() + 0.05; g_pgfocus = HP_FOCUS_NONE;
     L("pages: %s -> page %d [%08x %08x %08x]", d > 0 ? "R1" : "L1", g_pgpage, e4[1], e4[2], e4[3]);
     return 1;
