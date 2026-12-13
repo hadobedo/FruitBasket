@@ -131,7 +131,7 @@ int main(void) {
     CHECK(options_attach() && pad_site[0] == 0xe9 && pad_site[5] == 0x90 && pad_site[6] == 0x0f);
     uint64_t cave = OPT_SITE + 5 + (int32_t)rdw(OPT_SITE + 1);
     uint64_t end = cave + strlen(OPTIONS_HEX) / 2;
-    CHECK(rq(end - 8) == OPT_CTL && end - 8 + (int32_t)rdw(end - 12) == OPT_SITE + 16);
+    CHECK(end + (int32_t)rdw(end - 4) == OPT_SITE + 16);   /* (and no data in the execute-only block: the CTL address is a movabs) */
     CHECK(!rq(OPT_CTL) && rdw(OPT_CTL + 16) == g_session);
     g_stores = 0;
     CHECK(options_attach() && !g_stores);

@@ -2863,14 +2863,16 @@ static int options_attach(void) {
     static const uint8_t orig[16] = {0x81,0xe1,0,1,0,0,0x0f,0xb7,0xc0,0x09,0xc8,0x09,0xd0,0x89,0x43,0x30};
     const char *tag = "fb.options.v1";
     uint8_t code[192], cur[16], jump[8];
-    uint64_t at, block = OPT_CTL;
+    uint64_t at, ctl = OPT_CTL;
     int n = hexb(OPTIONS_HEX, code, sizeof code);
-    if (!g_session || n < 13 || prw(OPT_SITE, cur, sizeof cur, 0) ||
+    // (the cave's movabs of OPT_CTL: code space is execute-only, so the address is an immediate, never data in the block)
+    int imm = 0; for (int i = 0; i + 10 <= n && !imm; i++) if (code[i] == 0x48 && code[i + 1] == 0xb9 && !memcmp(code + i + 2, &ctl, 8)) imm = 1;
+    if (n < 16 || !imm) return 0;
+    if (!g_session || prw(OPT_SITE, cur, sizeof cur, 0) ||
         memcmp(cur + 6, orig + 6, 10) || cp_alloc(tag, n, OPT_SITE, &at)) return 0;
     jmp_at(jump, orig, OPT_SITE, at, 1);
-    int32_t back = (int32_t)(OPT_SITE + sizeof orig - (at + n - 8));
-    memcpy(code + n - 12, &back, 4);
-    memcpy(code + n - 8, &block, 8);
+    int32_t back = (int32_t)(OPT_SITE + sizeof orig - (at + n));
+    memcpy(code + n - 4, &back, 4);
     if (!memcmp(cur, jump, 6)) {   // takeover: never rewrite code a thread could be running
         uint8_t installed[sizeof code];
         if (prw(at, installed, n, 0) || memcmp(code, installed, n)) return 0;

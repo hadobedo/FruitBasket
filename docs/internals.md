@@ -370,6 +370,8 @@ Verified offline in the eboot with file offset `0x4000` mapped at `0x400000`.
 ```
 
 [options.asm](../sdk/runtime/options.asm) replays the first five instructions and resumes at `0x8812660`.
+Its control-block address is a movabs immediate: the code space is execute-only, and the first build, which read the
+address from data after its own code, crashed the game on its first frame (0.2.9 test, twice).
 Only the six-byte AND becomes a rel32 jump and NOP, in one aligned eight-byte write. A thread already
 past it can finish the original sequence. No direct branch into the replaced instruction was found
 in the routine. The cave saves the final OR's flags, preserves its ECX result, RDX and R8, balances the

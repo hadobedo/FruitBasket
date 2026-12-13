@@ -1,4 +1,5 @@
-; Pad update 01.002.001. phoned fills the CTL pointer and return displacement.
+; Pad update 01.002.001. phoned fills the return displacement. Code space is execute-only (internals.md): no data in
+; here, so the control block's address is an immediate (OPT_CTL in host.c; tests/hookwrite_test checks they agree).
 bits 64
     and ecx, 0x100
     movzx eax, ax
@@ -11,7 +12,7 @@ bits 64
     push rdx
     push r8
     mov r8d, eax
-    mov rcx, [rel block]
+    mov rcx, strict qword 0x8073e6d0   ; CTL + 0x6d0 (ctl.inc CTL_VA): movabs
     ; Publish held (low 16), rising edge count and sample number in one store.
     mov rdx, [rcx+8]
     mov eax, 1
@@ -49,4 +50,3 @@ bits 64
     mov [rbx+0x30], eax
     db 0xe9
     dd 0
-block: dq 0

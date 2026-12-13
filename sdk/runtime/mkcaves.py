@@ -39,8 +39,10 @@ for name, asm, limit, form in CAVES:
     # CTL is above 2 GB and reached RIP-relative (ctl.inc). nasm quietly encodes [CTL+...+reg] and a CTL address as an
     # immediate as a sign-extended 32-bit absolute: a wrong address. Such an encoding holds the address's own 4 bytes;
     # a RIP-relative one never does (its displacement is the short distance). So: no CTL address (new or old) in a cave.
+    # (A full 64-bit movabs of it is right: position-independent caves (OPTIONS) can't reach CTL RIP-relative.)
     for o in range(len(code) - 3):
         v = int.from_bytes(code[o:o + 4], 'little')
+        if o >= 2 and code[o - 2] in (0x48, 0x49) and 0xb8 <= code[o - 1] <= 0xbf and code[o + 4:o + 8] == bytes(4): continue
         assert not (CTL_VA <= v < CTL_VA + 0x2000 or 0xE7C2000 <= v < 0xE7C3080), \
             '%s +%#x: control-block address %#x encoded absolute (no index register or immediate with CTL: lea it first)' % (name, o, v)
     print('cave %-4s %4d / %4d bytes' % (name, len(code), limit))
