@@ -1751,7 +1751,7 @@ static void nq_tick(double t) {
         if (r == 3 && rq(CTL + FB_NC_FN) == g_nc.fn) nc_collect();
         else if (r == 2) { if (t > g_nc.deadline + 1) { if (g_nc.k >= 0) nq_finish(g_nc.k, PH_NATIVE_TIMEOUT, "taken but not done in time: the block stays held"); g_nc.phase = NC_HELD; } }
         else if (r == g_nc.req) { if (t > g_nc.deadline) { w32(CTL + FB_NC_REQ, 0); g_nc.phase = NC_SETTLE; g_nc.t = t; } }
-        else { if (g_nc.k >= 0) nq_finish(g_nc.k, PH_NATIVE_BUSY, "another payload wrote over the call"); g_nc.phase = NC_IDLE; }
+        else { if (g_nc.k >= 0) { L("native call %#lx: the block reads %u, fn %#lx (ours %#lx, req %u)", (unsigned long)g_nc.fn, r, (unsigned long)rq(CTL + FB_NC_FN), (unsigned long)g_nc.fn, g_nc.req); nq_finish(g_nc.k, PH_NATIVE_BUSY, "another payload wrote over the call"); } g_nc.phase = NC_IDLE; }
         break;
     case NC_SETTLE:   // withdrawn: unless a cave took it just before and finished it
         if (t - g_nc.t < NQ_SETTLE) break;
