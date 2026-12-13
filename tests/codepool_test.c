@@ -43,6 +43,8 @@ static uint64_t rq(uint64_t a) { uint64_t v = 0; dr(a, &v, 8); return v; }
 static int w32(uint64_t a, uint32_t v) { return dw(a, &v, 4); }
 static int w64(uint64_t a, uint64_t v) { return dw(a, &v, 8); }
 enum { H_PP = 4 }; static unsigned g_hmask = 1u << H_PP; static int g_nt = 1, g_sock = -1;   /* the native-call queue's */
+static int live(void) { return 1; }   /* the game in play (host.c live()): apps' calls may run */
+#define NC_SETTLE_S 0
 static char *fb_slurp(const char *p, size_t mx, size_t *n) { FILE *f = fopen(p, "r"); if (!f) return 0; char *b = calloc(1, mx + 1); fread(b, 1, mx, f); fclose(f); return b; }
 /*@BODY@*/
 static int dp_get(const char *tag, uint32_t len, uint64_t *out) {   /* dp_alloc as a payload sees it: asked until answered */

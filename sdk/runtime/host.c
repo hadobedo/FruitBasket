@@ -1709,12 +1709,14 @@ static void nc_collect(void) {   // the call is done (NCREQ 3, our fn): its resu
 }
 // Apps' calls wait until the game is in play: its phone set up (live()) for NC_SETTLE_S. Calls during the game's boot
 // (the first console test: PLAYER_PED_ID through the always-on hook as the hooks went in) took the console down.
+#ifndef NC_SETTLE_S
 #define NC_SETTLE_S 10
-static double g_nclive;   // since when live() (0: not live)
+#endif
+static int g_nclive_on; static double g_nclive;   // live() since g_nclive
 static void nc_start(double t) {
     int k = -1;
-    if (!live()) g_nclive = 0; else if (!g_nclive) g_nclive = t;
-    int apps_ok = g_nclive && t - g_nclive >= NC_SETTLE_S;
+    if (!live()) g_nclive_on = 0; else if (!g_nclive_on) { g_nclive_on = 1; g_nclive = t; }
+    int apps_ok = g_nclive_on && t - g_nclive >= NC_SETTLE_S;
     for (int i = 0; i < NQ_N; i++) if (g_nq[i].st == NQ_WAIT && (g_nq[i].own || apps_ok) && (k < 0 || g_nq[i].own > g_nq[k].own || (g_nq[i].own == g_nq[k].own && g_nq[i].seq < g_nq[k].seq))) k = i;
     if (k < 0) return;
     struct nq *e = &g_nq[k];

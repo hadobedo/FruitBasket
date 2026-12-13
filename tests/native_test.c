@@ -28,6 +28,8 @@ static double phone_now(void) { struct timeval tv; gettimeofday(&tv, NULL); retu
 static uint8_t ctl[0x1000];
 static pid_t g_pid = 100; static uint64_t g_cr3 = 1;
 enum { H_PP = 4 }; static unsigned g_hmask = 1u << H_PP; static int g_nt = 1, g_sock = -1;
+static int live(void) { return 1; }   /* the game in play (host.c live()): apps' calls may run */
+#define NC_SETTLE_S 0
 static uint32_t *U32(uint32_t off) { return (uint32_t *)(ctl + off); }
 static uint64_t *U64(uint32_t off) { return (uint64_t *)(ctl + off); }
 static int g_raw;   /* a test plays an old payload that writes the block itself: its writes don't count as phoned's */
