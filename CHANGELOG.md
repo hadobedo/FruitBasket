@@ -4,7 +4,7 @@
 
 - **The home screen has pages!** When there are too many apps for one screen, the extra ones go to a second page. Switch with L1 / R1, or keep going with the D-pad past the last icon
 - The first time you open the phone in a game, our apps should come in with their own icons instead of plain ones. They still take a moment to show up
-- Options can work as Start in apps that support it, like [Digamma](https://github.com/Bentley734/Digamma) by Bentley734, instead of pausing GTA
+- Options can work as Start in apps that support it, instead of pausing GTA. [Digamma](https://github.com/Bentley734/Digamma) by Bentley734 should get it soon ([PR open](https://github.com/Bentley734/Digamma/pull/2))
 - FruitBasket and app logs no longer fill up your drive, and the first start of 0.2.9 clears out old leftover files
 
 **For developers**
