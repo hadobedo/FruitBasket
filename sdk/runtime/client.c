@@ -45,6 +45,9 @@
 #ifndef PHONE_LIVE_PAD
 #define PHONE_LIVE_PAD 0
 #endif
+#ifndef PHONE_LIVE_OPTIONS
+#define PHONE_LIVE_OPTIONS 0
+#endif
 #define LIVE_TICK_S 0.004
 #define LIVE_PING_S 0.1
 #define LIVE_VISIBLE_S 0.35
@@ -428,6 +431,7 @@ static void send_reg(void) {
     if (PHONE_LIVE_PAGE >= 0 && !g_needs && APP_PICS[0].data) {
         m.flags |= PH_REG_LIVE_PAGE;
         if (PHONE_LIVE_PAD) m.flags |= PH_REG_LIVE_PAD;
+        if (PHONE_LIVE_PAD && PHONE_LIVE_OPTIONS) m.flags |= PH_REG_OPTIONS;
         m.live_page = PHONE_LIVE_PAGE;
     }
     for (int i = 0; i < m.npages; i++) m.page_size[i] = g_needs ? g_scrsize : g_psz[i];

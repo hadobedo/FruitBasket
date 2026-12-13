@@ -17,7 +17,7 @@ def nasm(src, dst): subprocess.check_call(['nasm', '-Werror', '-w-ea-absolute', 
 CAVES = [('LOAD', 'load.asm', 0x3c0, 'array'), ('EV', 'ev.asm', 100, 'array'), ('WK', 'wk.asm', 0xc0, 'define'),
          ('NT', 'nt.asm', 0x770, 'define'), ('G', 'g.asm', 0x640, 'define'), ('SB', 'sb.asm', 0x100, 'array'),
          ('PP', 'pp.asm', 0x1c0, 'define'), ('SB2', 'sb2.asm', 0x40, 'array'), ('R', 'r.asm', 0x300, 'define'),
-         ('OWNTEX', 'owntex.asm', 1024, 'define')]   # position independent, reserved by tag for home icons
+         ('OPTIONS', 'options.asm', 192, 'define'), ('OWNTEX', 'owntex.asm', 1024, 'define')]   # position independent, reserved by tag for home icons
 
 src = open(os.path.join(HERE, 'nt.asm')).read()
 open(P('_nt_map.asm'), 'w').write('[map symbols %s]\n' % P('_nt.map') + src)

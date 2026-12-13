@@ -353,6 +353,43 @@ The PP hook has its own springboard block, SPRING2, with its own SBIN2 and SBEN2
 hooked by a pre-0.2.0 test build adds it while the game runs. It writes the code first, then the springboard, then the site, with
 SBEN2 at 0 until the hook is settled.
 
+## Options on a live page
+
+On 01.002.001, `0x880f83b` passes pad 0 (`0xe463630`) to `0x88123b0`, which saves it in RBX.
+Three other pads follow at intervals of `0x5c0`. The update copies held (+0x30) to previous (+0x34)
+and clears held at `0x8812540`. The successful read rotates Options from `0x0008` to `0x0800`.
+Verified offline in the eboot with file offset `0x4000` mapped at `0x400000`.
+
+```text
+08812650  81 e1 00 01 00 00    and ecx,0x100
+08812656  0f b7 c0             movzx eax,ax
+08812659  09 c8                or eax,ecx
+0881265b  09 d0                or eax,edx
+0881265d  89 43 30             mov [rbx+0x30],eax
+08812660  0f b6 85 68 ff ff ff movzx eax,byte [rbp-0x98]
+```
+
+[options.asm](../sdk/runtime/options.asm) replays the first five instructions and resumes at `0x8812660`.
+Only the six-byte AND becomes a rel32 jump and NOP, in one aligned eight-byte write. A thread already
+past it can finish the original sequence. No direct branch into the replaced instruction was found
+in the routine. The cave saves the final OR's flags, preserves its ECX result, RDX and R8, balances the
+stack and leaves SIMD registers alone. EAX dies at the following MOVZX. Only pad 0 can lose bit 0x800.
+The previous word and the other three pads stay on the game's path.
+
+On first focus of an opted-in app, phoned checks all 16 bytes, uses the code pool and hook ledger
+(`fb.options.v1`), and leaves the jump installed for the game. A takeover accepts only identical code
+at the expected destination. No live rewrite. Missing space, a mismatch or `phoned/no_options` leaves
+capture off. Stopping or replacing phoned clears the heartbeat. The cave passes through with zero or
+mismatched session, zero heartbeat, or unsigned TSC age over 300 million ticks. This assumes a common
+TSC across cores. Check its timing on hardware.
+
+[The pad feed](../sdk/runtime/foreground_pad.h) waits for a fresh neutral sample with the live page
+visible, custom app focused, no pending grid focus and app traffic within 350 ms. It renews the heartbeat
+while samples advance at least every 120 ms. It merges the original Options bit before byte swapping.
+A tap between polls sends a down packet before the release. Multiple taps between polls can coalesce.
+Leaving the page releases capture immediately, so leaving mid-hold may give the game a new pause edge.
+The actual pause reader and closing the phone without a navigation event still need console checks.
+
 ## CTL map
 
 The control block is at `0x8073e000`, 0x1080 bytes (`ctl.inc`), shared by the host, the caves and apps (`phoned/ctl`).
@@ -390,6 +427,7 @@ second. `fpage_tick` waits for VDONE (`applied()`), not for the write.
 | `0x420–0x4bc` | the values: VS1, VS2, VDONE, VLOCK; VDATA (mask, gen, 14 values); VAPP, VGENA (`nt.asm` vsvc) |
 | `0x500–0x540` | text requests, walker hits, ring index |
 | `0x540–0x650` | load log ring (diagnostics) |
+| `0x6d0–0x6e4` | Options capture. Host TSC heartbeat (u64), cave sample at 0x6d8 (held u16, Options press count u16, sequence u32 in one aligned store), host session copy at 0x6e0 (u32). Keep these offsets while the optional jump is installed. |
 | `0x700–0x764` | grid state, model owner |
 | `0x770–0x7d0` | home screen pages: PGREQ, PGDONE, PGTY, PGENT (5 handle entries), PGVAL (10 values) |
 | `0x7f0–0x7f8` | CTLVER (control-block layout), SESSION (game session id) |

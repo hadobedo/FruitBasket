@@ -385,7 +385,7 @@ struct app {
     uint32_t flip, primed, at; double since, vdt; int published, forced;   // submitted, waiting for VDONE
     uint32_t build; int stale, tagged;   // tagged: PH_REG_TAGGED             // build: proto.h; stale: shows the build the game saw first this session
     uint8_t *own; uint32_t osize; int onp; uint32_t opoff[PH_MAXPAGES], opsz[PH_MAXPAGES];   // (stale: its own screen, back for the next game)
-    uint8_t live_picture, live_page, live_visible, live_pad, legacy_page;
+    uint8_t live_picture, live_page, live_visible, live_pad, live_options, legacy_page;
     uint32_t fallback;   // original tile id while the owned icon isn't ready
                          // the home screen was built (an image looked up before its texture exists stays blank)
     int npics; struct pic {
@@ -1571,6 +1571,8 @@ static void wk_poll(uint32_t *seen) {
 
 // ---- apps over UDP ----
 static int g_vpage, g_vtab;           // the active single-screen app's page, its last tab
+static int g_options, g_options_tried;
+#define OPTIONS_OFF PDIR "/no_options"
 static int live_page_visible(const struct app *a) {
     return a->live_picture && a->shown && !a->stale && g_inapp && live() &&
            g_active >= 0 && a == &A[g_active] && g_vpage == a->live_page;
@@ -1588,6 +1590,7 @@ static void reply(struct app *a, const struct sockaddr_in *to, int type, const c
     } else if (a && a->live_picture) {
         m.caps |= PH_CAP_LIVE_PAGE;
         if (a->live_pad) m.caps |= PH_CAP_PAD;
+        if (a->live_options && g_options) m.caps |= PH_CAP_OPTIONS;
         if (live_page_visible(a)) m.caps |= PH_CAP_LIVE_VISIBLE;
     }
     sendto(g_sock, &m, sizeof m, 0, (const struct sockaddr *)to, sizeof *to);
@@ -1650,6 +1653,7 @@ static void live_page_register(struct app *a, const struct ph_reg *reg) {
         p->fmt != 0x62 || p->size != 65536 || pic_shared(p->key)) return;
     a->live_picture = 1; a->live_page = reg->live_page;
     a->live_pad = !!(reg->flags & (a->legacy_page ? 0x40 : PH_REG_LIVE_PAD));
+    a->live_options = a->live_pad && !a->legacy_page && (reg->flags & PH_REG_OPTIONS);
 }
 static struct pic *pic_other(uint64_t key, const struct app *except) {   // another app's picture in this texture
     for (int k = 0; k < PH_MAXAPPS; k++) if (A[k].used && &A[k] != except) for (int i = 0; i < A[k].npics; i++) if (A[k].pic[i].key == key) return &A[k].pic[i];
@@ -2853,6 +2857,27 @@ static void shown_tick(void) {
 // On the home grid a focus applies at once: holding it (it once filtered a stray re-post after Cross) opened the app
 // focused before when Cross came within the hold (seen: Jellyfin FM left, ps5-mvfg focused, Cross 350 ms later).
 static int g_held, g_onpage; static uint32_t g_hold4[4]; static double g_holdt, g_holdfor;
+#define OPT_CTL (CTL + 0x6d0)
+#define OPT_SITE 0x8812650ull
+static int options_attach(void) {
+    static const uint8_t orig[16] = {0x81,0xe1,0,1,0,0,0x0f,0xb7,0xc0,0x09,0xc8,0x09,0xd0,0x89,0x43,0x30};
+    const char *tag = "fb.options.v1";
+    uint8_t code[192], cur[16], jump[8];
+    uint64_t at, block = OPT_CTL;
+    int n = hexb(OPTIONS_HEX, code, sizeof code);
+    if (!g_session || n < 13 || prw(OPT_SITE, cur, sizeof cur, 0) ||
+        memcmp(cur + 6, orig + 6, 10) || cp_alloc(tag, n, OPT_SITE, &at)) return 0;
+    jmp_at(jump, orig, OPT_SITE, at, 1);
+    int32_t back = (int32_t)(OPT_SITE + sizeof orig - (at + n - 8));
+    memcpy(code + n - 12, &back, 4);
+    memcpy(code + n - 8, &block, 8);
+    if (!memcmp(cur, jump, 6)) {   // takeover: never rewrite code a thread could be running
+        uint8_t installed[sizeof code];
+        if (prw(at, installed, n, 0) || memcmp(code, installed, n)) return 0;
+    } else if (memcmp(cur, orig, 6) || cp_write(tag, 0, code, NULL, n, &at)) return 0;
+    if (w64(OPT_CTL, 0) || w32(OPT_CTL + 16, g_session)) return 0;
+    return !hk_write(tag, OPT_SITE, jump, orig, 6);
+}
 #include "foreground_pad.h"
 static uint32_t g_lastgrid;   // the grid icon focused when the app was opened (a bounce re-posts it)
 static double ms(void) { double t = phone_now(); return (t - (long)t) * 1000; }   // log: the millisecond   // g_onpage: page n >= 1 on screen
@@ -3506,8 +3531,11 @@ int main(void) {
             notify(g_guard ? "FruitBasket: the game crashed last time - restart the PS5 before playing" : g_pid > 0 ? "FruitBasket is ready - open the phone" : "FruitBasket is ready - launch the game"); }
         if (t - towner > 1.0) { FILE *fm = fopen(PDIR "/flipms", "r"); double v = 0; if (fm) { if (fscanf(fm, "%lf", &v) != 1) v = 0; fclose(fm); }
             if (v != g_flipms) { L("rim flip offset %.1f ms (flipms)", v); g_flipms = v; } }
+        if (t - towner > 1.0 && g_options && !access(OPTIONS_OFF, F_OK)) {
+            options_release(); g_options = 0; L("live Options capture: off for this game");
+        }
         if (t - towner > 1.0) { towner = t; FILE *o = fopen(OWNER, "r"); char b[48] = {0}; if (o) { fread(b, 1, sizeof b - 1, o); fclose(o); }
-            if (b[0] && strcmp(b, tok)) { ot_handoff(); live_end_all("a newer host took over"); L("---- superseded by a newer host (%s), exiting and leaving the hooks to it", b); log_close(); return 0; } }
+            if (b[0] && strcmp(b, tok)) { options_release(); ot_handoff(); live_end_all("a newer host took over"); L("---- superseded by a newer host (%s), exiting and leaving the hooks to it", b); log_close(); return 0; } }
         if (g_mlost && g_pid > 0) {   // the game freed our models (a session / loading change): models, grid objects and values again
             ot_recheck();
             g_mlost = 0; g_mstate = g_mreg = g_gstate = 0; memset(g_ust, 0, sizeof g_ust);
@@ -3527,7 +3555,7 @@ int main(void) {
                 g_gpend = 0;   // a pending refresh belongs to the previous game process
                 ot_game_gone();
                 li = 0xffffffffu; samples = 8;
-                g_pid = p; state = 0; g_mstate = g_mreg = g_gstate = 0; memset(g_ust, 0, sizeof g_ust);
+                g_options = g_options_tried = 0; g_pid = p; state = 0; g_mstate = g_mreg = g_gstate = 0; memset(g_ust, 0, sizeof g_ust);
                 g_warm.fn = 0; g_warm.call = 0; g_warm.retry = 0; nq_game_gone(); rows_game_reset();
                 live_forget();
                 for (int k = 0; k < PH_MAXAPPS; k++) {
@@ -3610,13 +3638,20 @@ int main(void) {
             uint32_t e4[4]; if (dr(EENT + (eseen & 63) * 16, e4, 16)) continue;
             if (e4[0] == CELLPHONE) on_event(e4);
         }
-        PROF(8); focus_tick(t); fpage_tick(t); shown_tick(); foreground_pad_tick(); live_tick(t); PROF(9);
+        PROF(8); focus_tick(t); fpage_tick(t);
+        if (!g_options_tried && g_active >= 0 && A[g_active].live_options) {
+            g_options_tried = 1;
+            g_options = access(OPTIONS_OFF, F_OK) != 0 && options_attach();
+            L("live Options capture: %s", g_options ? "available" : "off or unavailable");
+        }
+        shown_tick(); foreground_pad_tick(); live_tick(t); PROF(9);
         if (g_active >= 0) screen_switch(g_active);   // no-op while TAB[3] already holds the active app's page
         if (g_active >= 0 && A[g_active].waiting) commit_submit(&A[g_active], phone_now());
         values_sync();
         if (g_active >= 0 && A[g_active].flip) commit_flip(&A[g_active], phone_now());
         PROF(10); prof_report(t);
     }
+    options_release();
     ot_stop();
     for (int k = 0; k < PH_MAXAPPS; k++) if (A[k].used) { reply(&A[k], &A[k].addr, PH_RESET, A[k].slug, A[k].token); pics_release(&A[k]); }
     if (g_pid > 0 && state >= 1 && state != 4) uninstall();
