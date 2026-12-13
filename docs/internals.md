@@ -18,6 +18,7 @@ a control block (CTL) in free memory. Apps talk to the host over UDP.
 ```
 /data/fruitbasket/
   phoned/         phoned.log, owner (newest host wins), triggers: stop, killgame
+                  switches (kept, not consumed): pages (home screen pages, a test), no_pages, pages_probe
   apps/<slug>/    app.elf, app.json, <slug>.log, install.log, owner (newest run wins), triggers: stop
                   disabled: phoned doesn't start it
 ```
@@ -109,6 +110,38 @@ For each app, the NT cave allocates a grid item `{_cellphoneAppId, enabled}`. Th
 screen's app list every time the phone opens. App ids are `0x1000 + glyph * 0x40 + slot`; `app_tile` picks the
 icon from that range. The game doesn't name or launch these entries itself, so `homescreen_main` adds a name label and a
 second Cross hotkey, enabled only while one of ours has focus.
+
+## Home screen pages (0.2.9, a test: off unless `phoned/pages` exists)
+
+The home grid holds about 20 icons (4 columns, 5 rows). With more, our apps past that go to a second page:
+
+- Page 1 is the game's own list as always: its apps, then as many of ours as fit (`pages_take` in `grid_tick`). The
+  game's list is never cut; ours are just not appended.
+- Page 2 is `WPAN_Custom_Page2` (`framework._pages`): a copy of `WPAN_AppList`'s wrap panel with 8 tiles of our own,
+  added last to the grid like the card. Tile `i` shows the icon in its int and posts `PHONE_PG_<i>` when focused; phoned
+  treats that as a grid focus on the app in slot `i` (name label, Cross opens it).
+- Values: five objects of the models' class that phoned makes and names (`PG_NAMES`): `PhoneHome` (int 0 the page: 0
+  no page 2, 1, 2; int 1 the focus) and `PhoneTiles0..3` (two tiles' icons each: glyph + 1, 0 hides the tile).
+  phoned writes them to the control block (`PGVAL`, `PGENT`, `PGTY`, a generation in `PGREQ`) and the G cave
+  (`g.asm pgsvc`, at the start of each `gappend`) writes the ones that differ, after checking each object's class,
+  and posts their notices. None of the game's fields (`_tabCount`, `_currentTab`, `_focusedIndex`) are written.
+- L1 / R1: a tab control on the home screen (`customtab`, `HashParameter HOME_TAB`), enabled while there's a page 2.
+  The game's own `ChangePage` stays bound to its `_tabCount`. The game's page dots (`PAN_PageList`, `PRE_Pip1..8`)
+  are rebound to `PhoneHome`'s page.
+- Focus after a page change: the page value first, then the focus value goes 127 → 0 → 127 (each page's wrap panel
+  has a `setFocus` bound to it), as `FPAGE` does for app pages.
+- The page goes back to 1 whenever the game's list is made again (`GCNT` moves: the phone opened, an app came or went).
+- `phoned/pages` may hold a number: how many icons page 1 holds (4..32, default 20). A small one shows page 2 with few
+  apps. `no_pages` turns it all off; the layout only changes when the game loads the home screen (a game restart).
+- `phoned/pages.state`: the session, whether this game got the paged home screen, and the objects' handle entries, so
+  a phoned taking over keeps them (a name can't be registered twice in a session).
+- `phoned/pages_probe` (read only): logs the game's `_tabCount`, `_currentTab` and `_focusedIndex` as they change. It
+  finds them in the class's member table next to the app list's member slot (the walker's hit), 32 bytes per slot.
+
+Not known yet (needs the console): whether hidden page panels drop the focus so `setFocus` can take it, whether the
+tab control's event carries `HOME_TAB`, whether the game's script ever pages its own list, and how many rows really
+fit with the card showing. Not done: D-pad off the edge to change page, Circle on page 2 going back to page 1 (it does
+what Circle always does there), our own painted icons on page 2 (it shows the app's glyph).
 
 ## Events
 
@@ -280,6 +313,7 @@ second. `fpage_tick` waits for VDONE (`applied()`), not for the write.
 | `0x500–0x540` | text requests, walker hits, ring index |
 | `0x540–0x650` | load log ring (diagnostics) |
 | `0x700–0x764` | grid state, model owner |
+| `0x770–0x7d0` | home screen pages: PGREQ, PGDONE, PGTY, PGENT (5 handle entries), PGVAL (10 values) |
 | `0x7f0–0x7f8` | CTLVER (control-block layout), SESSION (game session id) |
 | `0x800–0xc40` | event ring |
 | `0xc40–0xe40` | walker ring |
