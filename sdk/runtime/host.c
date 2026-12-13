@@ -1707,9 +1707,15 @@ static void nc_collect(void) {   // the call is done (NCREQ 3, our fn): its resu
     if (e) nq_finish(g_nc.k, PH_NATIVE_OK, "");
     g_nc.phase = NC_IDLE;
 }
+// Apps' calls wait until the game is in play: its phone set up (live()) for NC_SETTLE_S. Calls during the game's boot
+// (the first console test: PLAYER_PED_ID through the always-on hook as the hooks went in) took the console down.
+#define NC_SETTLE_S 10
+static double g_nclive;   // since when live() (0: not live)
 static void nc_start(double t) {
     int k = -1;
-    for (int i = 0; i < NQ_N; i++) if (g_nq[i].st == NQ_WAIT && (k < 0 || g_nq[i].own > g_nq[k].own || (g_nq[i].own == g_nq[k].own && g_nq[i].seq < g_nq[k].seq))) k = i;
+    if (!live()) g_nclive = 0; else if (!g_nclive) g_nclive = t;
+    int apps_ok = g_nclive && t - g_nclive >= NC_SETTLE_S;
+    for (int i = 0; i < NQ_N; i++) if (g_nq[i].st == NQ_WAIT && (g_nq[i].own || apps_ok) && (k < 0 || g_nq[i].own > g_nq[k].own || (g_nq[i].own == g_nq[k].own && g_nq[i].seq < g_nq[k].seq))) k = i;
     if (k < 0) return;
     struct nq *e = &g_nq[k];
     if ((e->q.flags & PH_NATIVE_ANY_TIME) && !(g_hmask >> H_PP & 1)) { nq_finish(k, PH_NATIVE_NOGAME, "the always-on hook isn't on"); return; }
