@@ -1381,7 +1381,7 @@ static void pages_tick(double t) {
     if (!g_pgloaded) pages_load();
     pages_probe(t);
     if (t - tf > 1) { tf = t;   // the switch files (and page 1's size), once a second
-        char *c = fb_slurp(PG_ON, 32, NULL); int run = c && access(PG_OFF, F_OK), cap = hp_cap(c); free(c);
+        char *c = fb_slurp(PG_ON, 32, NULL); int run = c && access(PG_OFF, F_OK), cap = hp_cap(c, g_card >= 0 ? HP_CAP : HP_CAP_NOCARD); free(c);   // (the card takes ~1.5 icon rows)
         if (run != g_pgrun || cap != g_pgcap) { if (run != g_pgrun) L("pages: %s", run ? "on" : "off"); g_pgrun = run; g_pgcap = cap; g_gdirty = 1; } }
     if (!g_pglayout || g_pgst == 9) return;
     if (g_pgcheck && live() && g_htype) {   // a phoned before us made them: they must still be ours (names can't be made twice)

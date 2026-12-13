@@ -51,8 +51,8 @@ int main(void) {
     e[2] = 5; assert(hp_tab(e, T, L1, R1, 0) == 0 && hp_tab(e, T, L1, R1, 1) == -1);   // no hash: only on the home screen
     e[3] = T; assert(hp_tab(e, T, L1, R1, 0) == -1);
     e[1] = 7; assert(hp_tab(e, T, L1, R1, 1) == 0);
-    assert(hp_cap(NULL) == HP_CAP && hp_cap("") == HP_CAP && hp_cap("\n") == HP_CAP && hp_cap("12\n") == 12);
-    assert(hp_cap(" 8") == 8 && hp_cap("3") == HP_CAP && hp_cap("99") == HP_CAP && hp_cap("x") == HP_CAP && hp_cap("4") == 4 && hp_cap("32") == 32);
+    assert(hp_cap(NULL, HP_CAP) == HP_CAP && hp_cap("", HP_CAP) == HP_CAP && hp_cap("\n", HP_CAP) == HP_CAP && hp_cap("12\n", HP_CAP) == 12);
+    assert(hp_cap(" 8", HP_CAP) == 8 && hp_cap(NULL, HP_CAP_NOCARD) == HP_CAP_NOCARD && hp_cap("x", HP_CAP_NOCARD) == HP_CAP_NOCARD && hp_cap("3", HP_CAP) == HP_CAP && hp_cap("99", HP_CAP) == HP_CAP && hp_cap("x", HP_CAP) == HP_CAP && hp_cap("4", HP_CAP) == 4 && hp_cap("32", HP_CAP) == 32);
     puts("ok");
     return 0;
 }

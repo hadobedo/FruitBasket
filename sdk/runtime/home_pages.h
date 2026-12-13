@@ -7,7 +7,8 @@
 #include <stdlib.h>
 
 #define HP_SLOTS 8           // page 2's tiles (PH_MAXAPPS: every app of ours fits on it)
-#define HP_CAP 20            // icons page 1 holds: 4 columns, 5 rows with FruitBasket's row sizes (framework.home)
+#define HP_CAP 20            // icons page 1 holds with the card showing: 4 columns, 5 rows (seen on the console, 0.2.9)
+#define HP_CAP_NOCARD 24     // without the card: it's about 1.5 icon rows tall, so a 6th row fits
 #define HP_CAP_MIN 4
 #define HP_CAP_MAX 32
 #define HP_NVAL 10           // values: page, focus, then the 8 tiles' icons (PhoneHome, PhoneTiles0..3: two ints each)
@@ -52,11 +53,12 @@ static inline int hp_tab(const uint32_t e4[4], uint32_t tab, uint32_t l1, uint32
     return e4[1] == r1 ? 1 : -1;
 }
 
-// phoned/pages may hold a number: the icons page 1 holds (a test can make page 2 show with few apps). Else HP_CAP.
-static inline int hp_cap(const char *s) {
-    if (!s) return HP_CAP;
+// phoned/pages may hold a number: the icons page 1 holds (a test can make page 2 show with few apps). Else dflt
+// (HP_CAP or HP_CAP_NOCARD: whether the home screen shows a card).
+static inline int hp_cap(const char *s, int dflt) {
+    if (!s) return dflt;
     while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') s++;
-    if (*s < '0' || *s > '9') return HP_CAP;
+    if (*s < '0' || *s > '9') return dflt;
     char *end; long v = strtol(s, &end, 10);
-    return v >= HP_CAP_MIN && v <= HP_CAP_MAX ? (int)v : HP_CAP;
+    return v >= HP_CAP_MIN && v <= HP_CAP_MAX ? (int)v : dflt;
 }
