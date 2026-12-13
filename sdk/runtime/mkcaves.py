@@ -16,7 +16,7 @@ def nasm(src, dst): subprocess.check_call(['nasm', '-Werror', '-w-ea-absolute', 
 # cave -> (source, size limit (the runtime's buffer for it), C form)
 CAVES = [('LOAD', 'load.asm', 0x3c0, 'array'), ('EV', 'ev.asm', 100, 'array'), ('WK', 'wk.asm', 0xc0, 'define'),
          ('NT', 'nt.asm', 0x770, 'define'), ('G', 'g.asm', 0x640, 'define'), ('SB', 'sb.asm', 0x100, 'array'),
-         ('PP', 'pp.asm', 0x1c0, 'define'), ('SB2', 'sb2.asm', 0x40, 'array'),
+         ('PP', 'pp.asm', 0x1c0, 'define'), ('SB2', 'sb2.asm', 0x40, 'array'), ('R', 'r.asm', 0x300, 'define'),
          ('OWNTEX', 'owntex.asm', 1024, 'define')]   # position independent, reserved by tag for home icons
 
 src = open(os.path.join(HERE, 'nt.asm')).read()
@@ -41,7 +41,7 @@ for name, asm, limit, form in CAVES:
     # a RIP-relative one never does (its displacement is the short distance). So: no CTL address (new or old) in a cave.
     for o in range(len(code) - 3):
         v = int.from_bytes(code[o:o + 4], 'little')
-        assert not (CTL_VA <= v < CTL_VA + 0x1080 or 0xE7C2000 <= v < 0xE7C3080), \
+        assert not (CTL_VA <= v < CTL_VA + 0x2000 or 0xE7C2000 <= v < 0xE7C3080), \
             '%s +%#x: control-block address %#x encoded absolute (no index register or immediate with CTL: lea it first)' % (name, o, v)
     print('cave %-4s %4d / %4d bytes' % (name, len(code), limit))
     L.append('static const char %s_HEX[] = "%s";' % (name, code.hex()) if form == 'array' else '#define %s_HEX "%s"' % (name, code.hex()))

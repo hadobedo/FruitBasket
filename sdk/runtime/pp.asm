@@ -29,6 +29,7 @@ NCDONE equ CTL+0xed8
 VS2    equ CTL+0x424         ; (nt.asm: the values)
 VDONE  equ CTL+0x428
 TREQ   equ CTL+0x500
+RREQ   equ CTL+0x1100        ; (r.asm: list rows waiting)
 ORG PP_BODY
     inc dword [NCBEAT]           ; (not locked: a liveness count)
     mov r11, [fs:0]              ; r10 / r11 only until a request: the handler's argument registers stay as they came
@@ -51,6 +52,12 @@ ORG PP_BODY
     je .seen
     mov [r10], r11d
 .seen:
+    cmp dword [RREQ], 1          ; list rows (r.asm; served only here)
+    jne .vals
+    push r11                     ; the script id (R_BODY keeps the rest)
+    call R_BODY
+    pop r11
+.vals:
     mov r10d, [VS2]              ; changed values (nt.asm vsvc)
     cmp r10d, [VDONE]
     jne .svc
