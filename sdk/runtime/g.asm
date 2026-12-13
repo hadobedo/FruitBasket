@@ -26,6 +26,9 @@ GDONE equ CTL+0x3cc          ; u32 the generation the list has
 NEWARR equ 0x139aa30
 GIN   equ CTL+0x768          ; u32 1 while gappend runs: its notice can bring the script back into it (no nesting)
 GGAME equ CTL+0x764          ; u32 the game's own apps at the start of the list (before the first of ours)
+GWANT equ CTL+0x76c          ; u32 (host) the game's own apps a fresh list has once the game is done building it: ours
+                             ; go in only then (0: any). A later phone open found the list with 1 of 14 and put ours
+                             ; second, the game's own after them; the host lowers it when a list stays short (the story)
 NEW_LEN   equ 32
 ; home screen pages (host.c pages_*): the values of our page models (PhoneHome, PhoneTiles0..3: objects of the
 ; hint-widget class, two 8-byte ints at +8 / +0x18), applied when the host's generation PGREQ isn't PGDONE yet
@@ -58,9 +61,14 @@ gappend:
     call gscan                   ; r10d = where ours start (the count: none of ours)
     test r10d, r10d
     jz .gx                       ; (no game apps first: not a list we know)
-    mov [GGAME], r10d
     cmp r10d, [rdx+0x10]
-    je .apply                    ; a fresh list: all of it is the game's
+    jne .ours                    ; ours are in it already
+    cmp r10d, [GWANT]
+    jb .gx                       ; a fresh list the game is still filling: ours go in after its own
+    mov [GGAME], r10d
+    jmp .apply                   ; a fresh list: all of it is the game's
+.ours:
+    mov [GGAME], r10d
     mov eax, [GGEN]
     cmp eax, [GDONE]
     je .gx                       ; ours already, unchanged

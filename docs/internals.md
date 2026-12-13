@@ -135,6 +135,14 @@ zero or ours, or 20 requests in a row have skipped entries. `phoned/no_rows` at 
 Row events: each row is focusable and selectable as `PHONE_ROW_<i>` (and posts `PHONE_ROWF_<i>` when it gets focus).
 phoned sends them to the app on screen as `PH_EV_ROW` / `PH_EV_ROW_FOCUS` with the row in `pad[0]`.
 
+### Later phone opens: ours after the game's own
+
+The game fills a fresh home list over a few frames. Once phoned's objects exist (every open after the first), the G
+cave was fast enough to find the list with 1 of the game's 14 apps and put ours second, the game's own after them
+(and the page split, counting 1 game app, put nothing on page 2). The cave now only fills a fresh list once it has
+`GWANT` (`CTL+0x76c`) of the game's apps: the count phoned knows (grid_learn's, then `GGAME`). When the open phone's
+list stays short of it for 3 s (the story took an app away), phoned lowers it, so ours never wait for good.
+
 ## Home screen pages (0.2.9, a test: off unless `phoned/pages` exists)
 
 Page 1 holds 16 icons (4 rows of 4) under the card, 20 when no app has the card (it's about 1.5 icon rows tall). A

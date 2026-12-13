@@ -1304,6 +1304,7 @@ static int rows_event(const uint32_t e4[4]) {   // a list row's Cross or focus: 
 #define PGTY   (CTL + 0x778)   // u64 the objects' class (the models' class)
 #define PGENT  (CTL + 0x780)   // 5 x u64 handle-table entries
 #define PGVAL  (CTL + 0x7a8)   // 10 x u32: value 2i -> object i +8, 2i + 1 -> +0x18
+#define GWANT  (CTL + 0x76c)   // u32 the game's own apps a fresh list must have before ours go in (g.asm; 0: any)
 #define GGAME  (CTL + 0x764)   // u32 (G cave) the game's own apps in the list
 #define PG_NOBJ 5
 static int g_pglayout, g_pgloaded, g_pgcheck;   // this game's home screen has the page edits; pages.state read; its entries to check
@@ -1411,6 +1412,23 @@ static void pages_probe(double t) {   // read only: the game's own page values, 
         int64_t v = (int32_t)rdw(g_gobj + off[k]);
         if (v != last[k]) { last[k] = v; L("pages probe: %s = %ld", N[k], (long)v); }
     }
+}
+// GWANT: a fresh list gets ours only once it has the game's own apps (the game fills it over a few frames; later phone
+// opens found it with 1 and put ours in the middle). The count phoned knows (grid_learn's, then the G cave's); lowered
+// when the open phone's list stays short of it 3 s (the story took an app away), so ours never wait for good.
+static int g_gwant;   // (reset with each game: g_glgame's resets)
+static void gwant_tick(double t) {
+    static double tc, tshort; int want = g_gwant;
+    if (!g_gobj || t - tc < 0.25) return; tc = t;
+    int game = (int)rdw(GGAME), w = game > 0 && game <= GAME_MAX ? game : g_glgame;
+    if (w > want) { g_gwant = want = w; w32(GWANT, (uint32_t)want); }
+    if (rdw(GWANT) != (uint32_t)want) w32(GWANT, (uint32_t)want);   // (a new control block, a phoned that took over)
+    uint64_t l = rq(g_gobj + g_goff + 8), lt = rq(GLTY); uint32_t n = l && lt && rq(l) == lt ? rdw(l + 0x10) : 0;   // (the list's own type: not a stale object)
+    if (!want || !n || n >= (uint32_t)want) { tshort = 0; return; }
+    if (!tshort) { tshort = t; return; }
+    if (t - tshort < 3) return;
+    L("grid: the game's list stays at %u of its apps (%d before): ours go in after %u now", n, want, n);
+    g_gwant = (int)n; w32(GWANT, n); tshort = 0;
 }
 static void pages_tick(double t) {
     static double tf;
@@ -3392,7 +3410,7 @@ int main(void) {
             ot_recheck();
             g_mlost = 0; g_mstate = g_mreg = g_gstate = 0; memset(g_ust, 0, sizeof g_ust);
             g_mretry = g_mcan = g_gretry = 0; memset(g_uretry, 0, sizeof g_uretry); memset(g_ucan, 0, sizeof g_ucan); g_gobj = g_goff = g_gity = g_gbty = 0;
-            g_glgame = g_gheld = g_gshown = 0; memset(&g_ghold, 0, sizeof g_ghold); fo_forget(&g_ffast);
+            g_glgame = g_gheld = g_gshown = g_gwant = 0; memset(&g_ghold, 0, sizeof g_ghold); fo_forget(&g_ffast);
             { uint32_t q = rdw(AREQ); if (q == 1 || q == 5 || q == 8) w32(AREQ, 0); }   // a request still waiting would run on the freed class
             g_htype = 0; w64(ATYPE, 0);   // the load freed the class too: reading the old one faults the game (exit 0x8b);
                                           // the binding walker finds the new one the next time the phone is used
@@ -3420,7 +3438,7 @@ int main(void) {
                     slot->gen = 0;   // clients start again at generation 1 on PHONE_EV_GAME
                 }
                 g_mretry = g_mcan = g_gretry = 0; memset(g_uretry, 0, sizeof g_uretry); memset(g_ucan, 0, sizeof g_ucan); g_htype = g_gobj = g_goff = g_gity = g_gbty = 0;
-                g_glgame = g_gheld = g_gshown = 0; g_open_t = 0; memset(&g_ghold, 0, sizeof g_ghold); fo_forget(&g_ffast);
+                g_glgame = g_gheld = g_gshown = g_gwant = 0; g_open_t = 0; memset(&g_ghold, 0, sizeof g_ghold); fo_forget(&g_ffast);
                 g_gbusy = g_focus = 0; g_ngo = 0; g_gdirty = 1; g_tab3 = -2; g_alt = 0; g_page = 0; g_vpage = g_vtab = 0; g_armed = -1; g_active = -1; g_inapp = g_held = g_phoneseen = g_onpage = 0; memset(g_iset, 0, sizeof g_iset); memset(g_tset, 0, sizeof g_tset);
                 set_int(3, 0); card_update();   // values again for the new session
                 pages_lost(1);
@@ -3448,7 +3466,7 @@ int main(void) {
         if (phone_trigger("killgame")) { L("killgame: ending game process %d (rc %d)", (int)g_pid, kill(g_pid, SIGKILL)); continue; }
         if (state == 2) edit_poll();      // first: a load is waiting on it
         if (g_warm.fn && gm_prepare(g_warm.slot) < 0) g_warm.retry = t + 5;
-        wk_poll(&wseen); PROF(4); model_tick(t); ui_tick(t); nc_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); rows_tick(t); PROF(6); pics_tick(t); PROF(7);
+        wk_poll(&wseen); PROF(4); model_tick(t); ui_tick(t); nc_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); gwant_tick(t); rows_tick(t); PROF(6); pics_tick(t); PROF(7);
         pages_tick(t);   // home screen pages (phoned/pages)
         fo_seen(&g_ffast, rdw(AREQ), t);   // (the setup chain moving: 1 ms polls, first_open.h)
         { static double tf; if (t - tf > 1) { tf = t; int o = !access(FASTOFF, F_OK);
