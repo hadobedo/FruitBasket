@@ -56,7 +56,7 @@ assert {n for v in want.values() for n in v} == set(syms), 'every address the ca
 
 # ---- the control block: the same offsets everywhere, past the rows, in the free mapping ----
 def asm_off(src, n): return int(re.search(r'^%s\s+equ CTL\+(0x[0-9a-f]+)' % n, src, re.M).group(1), 16)
-for n in ('FREQ', 'FKIND', 'FRES', 'FDONE', 'FBAD', 'FMGR', 'FDUR', 'FCAT', 'FTXT'):
+for n in ('FREQ', 'FKIND', 'FRES', 'FDONE', 'FBAD', 'FMGR', 'FDUR', 'FCAT', 'FPIC', 'FTXD', 'FTXN', 'FTXT'):
     h = int(re.search(r'#define %s\s+\(CTL \+ (0x[0-9a-f]+)\)' % n, sec).group(1), 16)
     assert h == asm_off(fs, n), (n, hex(h), hex(asm_off(fs, n)))
 assert asm_off(pp, 'FREQ') == asm_off(fs, 'FREQ')

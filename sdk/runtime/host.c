@@ -3015,6 +3015,9 @@ static void nc_tick(double t) {
 #define FMGR  (CTL + 0x1818)   // u64 the manager phoned checked
 #define FDUR  (CTL + 0x1820)   // u32 float seconds
 #define FCAT  (CTL + 0x1824)   // u32 toast category
+#define FPIC  (CTL + 0x1828)   // u64 toast +0x50 IconTiledTextureId: a game picture's key, 0 none
+#define FTXD  (CTL + 0x1830)   // u64 toast +0x58 IconTXD (TxdHashString): the dictionary's key (MurmurHash3, as TiledTextureId), 0 none
+#define FTXN  (CTL + 0x1838)   // u32 toast +0x60 IconTXN (HashString): the texture's joaat, 0 none
 #define FTXT  (CTL + 0x1900)   // 2 x 0x100 texts
 #define FBLK_N 0x300           // the feed block: CTL + 0x1800 .. + 0x1b00 (past the rows, in the same free mapping: ctl.inc)
 #define FEED_MGRP 0xc71f9c0ull // the game's pointer to its feed manager (01.002.001; FEED_MGR in sdk/game)
@@ -3025,6 +3028,7 @@ static void nc_tick(double t) {
 #define FT_TAKE 2.0            // written and not taken by the always-on hook by then: withdrawn
 #define FT_SETTLE 0.5          // after a withdrawal: a hook that took it just before still finishes it
 static int sym_matched(const char *name, uint64_t addr), sym_done(void);   // (game addresses, below)
+static int ot_icon(const char *slug, uint64_t *key, uint32_t *member);   // (owntex.c) the app's home icon, when it's in the game
 static const struct { const char *name; uint64_t addr; } FT_SYMS[] = {   // what fs.asm calls and stores (sdk/game/01.002.001.txt)
     { "FEED_POST", 0x25cc510 }, { "FEED_BASE_CTOR", 0x25cb260 }, { "GAME_NEW", 0x46b700 }, { "GAME_STR_ASSIGN", 0x25fe9b0 },
     { "FEED_MGR", FEED_MGRP }, { "FEED_TOAST_VTABLE", 0xa4fb3d0 }, { "FEED_TOAST_VTABLE2", 0xa4e36d0 },
@@ -3127,6 +3131,9 @@ static void ft_tick(double t) {
         int help = (g_ft.q.flags & PH_TOAST_HELP) != 0;
         memcpy(txt, g_ft.q.text[0], PH_TOASTLEN - 1); if (!help) memcpy(txt + 0x100, g_ft.q.text[1], PH_TOASTLEN - 1);
         g_ft.done0 = rdw(FDONE); g_ft.bad0 = rdw(FBAD);
+        uint64_t ikey = 0; uint32_t imem = 0;   // the toast's picture: the app's home icon, else FruitBasket's, else none
+        if (!help && !ot_icon(g_ft.q.h.slug, &ikey, &imem)) ot_icon("fruitbasket", &ikey, &imem);
+        if (w64(FPIC, 0) || w64(FTXD, ikey) || w32(FTXN, imem)) { ft_finish(0, "writing the request failed"); return; }
         if (w32(FKIND, help ? 4 : 12) || w32(FDUR, fd) || w32(FCAT, help ? 0 : FT_CAT_GENERAL) || w64(FMGR, FEED_OBJ) || w32(FRES, 0) ||
             dw(FTXT, txt, sizeof txt) || w32(FREQ, 1)) { ft_finish(0, "writing the request failed"); return; }
         g_ft.st = FT_RUN; g_ft.wt = t; return;

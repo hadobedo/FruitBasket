@@ -48,6 +48,7 @@ static int ctl_vm_writable(uint64_t a, size_t n) { (void)a; (void)n; return g_vm
 static int live(void) { return g_live; }
 static int sym_matched(const char *name, uint64_t addr) { (void)name; (void)addr; return g_symsdone && g_symsok; }
 static int sym_done(void) { return g_symsdone; }
+static int ot_icon(const char *slug, uint64_t *key, uint32_t *member) { (void)slug; (void)key; (void)member; return 0; }
 static struct ph_toastack g_ack; static int g_acks;   // the answers phoned sent
 #define sendto fake_sendto
 static ssize_t fake_sendto(int s, const void *b, size_t n, int f, const struct sockaddr *to, socklen_t tl) {

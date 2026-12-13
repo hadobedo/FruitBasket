@@ -184,6 +184,14 @@ static uint64_t ot_member(int k, uint32_t handle) {
     return ot_rq(members);
 }
 
+static int ot_icon(const char *slug, uint64_t *key, uint32_t *member) {   // game toasts show it (only while it's in the gallery: ready)
+    if (!g_icons) return 0;
+    for (int k = 0; k < PH_MAXAPPS; k++)
+        if (ot.ready[k] && !ot.closing[k] && !ot.failed[k] && !strncmp(ot.r[k].slug, slug, sizeof ot.r[k].slug)) {
+            *key = ICONS[k].key; *member = ICONS[k].member; return 1;   // (the dictionary and the texture share the name)
+        }
+    return 0;
+}
 static uint64_t ot_slot(int k) { return ot.id.at + offsetof(struct ot_area, slot) + k * sizeof(struct ot_slot); }
 static uint64_t ot_snap(void) { return ot.id.at + offsetof(struct ot_area, snap); }
 static int ot_owner_ok(void) {

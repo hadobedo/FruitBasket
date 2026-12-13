@@ -20,6 +20,9 @@ FBAD  equ CTL+0x1814         ; u32 (cave) requests refused here (manager not FMG
 FMGR  equ CTL+0x1818         ; u64 the feed manager phoned checked (the static object at 0xb38e960 in 01.002.001)
 FDUR  equ CTL+0x1820         ; u32 float: seconds on screen (+0x44; -1 stays)
 FCAT  equ CTL+0x1824         ; u32 toast category (+0x2c; Toast_FeedCat_General 0x33104e7c)
+FPIC  equ CTL+0x1828         ; u64 toast +0x50 IconTiledTextureId (a game picture key), 0 none
+FTXD  equ CTL+0x1830         ; u64 toast +0x58 IconTXD (the dictionary key), 0 none
+FTXN  equ CTL+0x1838         ; u32 toast +0x60 IconTXN (the texture joaat), 0 none
 FTXT  equ CTL+0x1900         ; 2 x 0x100 UTF-8, NUL-terminated: title (help: the text), body; empty: no string
 FMGRP equ 0xc71f9c0          ; the game's pointer to the feed manager (native path)
 %include "ntsyms.inc"        ; save, restore (nt.asm)
@@ -74,6 +77,12 @@ fsvc:                        ; entered like a call (rsp 8 mod 16); keeps every r
     xor eax, eax
     mov ecx, 14
     rep stosq
+    mov rax, [FPIC]
+    mov [r13+0x50], rax
+    mov rax, [FTXD]
+    mov [r13+0x58], rax
+    mov eax, [FTXN]
+    mov [r13+0x60], eax
     mov byte [r13+0x7d], 1
     mov qword [r13+0x80], 0x0fffffff
     lea rdi, [r13+0x90]      ; TitleRaw
