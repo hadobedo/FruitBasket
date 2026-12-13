@@ -383,8 +383,9 @@ in play yet (still loading), it's dropped after 5 seconds. Otherwise you get one
 | `PHONE_TOAST_BAD` | no text |
 | `PHONE_TOAST_NOHOST` | FruitBasket didn't answer |
 
-`phone_toasts_supported()` says whether they're on. **For now they're off unless `phoned/toasts_test` exists**: I
-will turn them on once they're tested on a console. Keep `phone_notify` for anything that has to show up. Plain
+A toast shows your app's home screen icon on its right (FruitBasket's if your app has none).
+`phone_toasts_supported()` says whether they're on (players can turn them off with `phoned/no_toasts`). Keep
+`phone_notify` for anything that has to show up. They don't show while GTA hides its HUD (cutscenes, the idle camera). Plain
 payloads can call `fb_toast(title, body)` and `fb_help_text(text)` from [fbcode.h](../sdk/runtime/fbcode.h).
 [apps/toasttest](../apps/toasttest) is a small test app.
 

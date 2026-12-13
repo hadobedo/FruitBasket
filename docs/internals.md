@@ -20,7 +20,7 @@ a control block (CTL) in free memory. Apps talk to the host over UDP.
   phoned/         phoned.log, owner (newest host wins), triggers: stop, killgame
                   switches (kept, not consumed): pages (home screen pages, a test), no_pages, pages_probe,
                   no_fast_setup (the first phone open's setup as before 0.2.9),
-                  toasts_test (game toasts on: a test until console-checked), no_toasts (game toasts off)
+                  no_toasts (game toasts off)
   apps/<slug>/    app.elf, app.json, <slug>.log, install.log, owner (newest run wins), triggers: stop
                   disabled: phoned doesn't start it
 ```
@@ -144,7 +144,7 @@ cave was fast enough to find the list with 1 of the game's 14 apps and put ours 
 `GWANT` (`CTL+0x76c`) of the game's apps: the count phoned knows (grid_learn's, then `GGAME`). When the open phone's
 list stays short of it for 3 s (the story took an app away), phoned lowers it, so ours never wait for good.
 
-## Game toasts (0.2.9: off unless `phoned/toasts_test` exists)
+## Game toasts (0.2.9, on unless `phoned/no_toasts` exists)
 
 Apps can show the game's own notification at the top right (a toast: title and body) and its help text box at the top
 left (`phone_toast`, `phone_help_text`; payloads `fb_toast`, `fb_help_text` in `fbcode.h`). Both are C++ feed items,
@@ -185,18 +185,24 @@ phoned (`host.c` "game toasts") is the only writer of the feed block:
   places in the game's own natives that call or load them (`FT_SITES`: the rel32 calls and leas pin the targets), the
   manager pointer is `0xb38e960`, and its ring looks set up. Any mismatch: off for that game (no `PH_CAP_TOAST`).
 - The feed block must be zero or ours (FID) the first time, like the row block.
-- `phoned/toasts_test` turns posting on (checked on every request, so it can be flipped while the game runs);
-  `phoned/no_toasts` wins over it. Whatever the switches say, phoned logs the manager pointer and its ring once per
+- `phoned/no_toasts` turns posting off (checked on every request, so it can be flipped while the game runs). Either way, phoned logs the manager pointer and its ring once per
   value per game (read only).
 - `tests/game_toast_test.py` runs the real cave against stand-ins mapped at the game's addresses (stack alignment,
   every field, the fail-safe paths) and phoned's section against a fake game.
 
 Console-checked (2026-12-13, 01.002.001): toasts and help text show, also while the phone is up. A toast's body wraps
 to two lines and the game cuts the rest with "…". Toasts posted 2.5 s apart show one after another, each replacing the
-last. The toast's right side is the game's picture slot (an empty glossy frame for ours): the constructor reads
-`_Txd` into `+0x58` (8 bytes) and `_Txn` into `+0x60` (4 bytes), and a 64-bit value (hash `0x43af5227`) into `+0x50`;
-the stunt jump poster sets `+0x50` to `0x45a6a00e796dd897` and leaves Txd/Txn 0. Not known yet: what fills the slot,
-what a help text's duration 0 means, and the HUD font's glyphs past ASCII.
+last. The idle camera and cutscenes (black bars) hide the HUD and every toast with it.
+
+The toast's right side is a picture slot (`IMG_Icon` in `hud/feeds/toast/toast_template`), an empty glossy frame when
+nothing is set. The constructor's script fields: `+0x50` (8 bytes) is `IconTiledTextureId`, a game picture's key
+(MurmurHash3 x64, as `picture.key()`; the stunt jump poster sets `0x45a6a00e796dd897`, a helmet); `+0x58` `_Txd`
+(type `TxdHashString`, 8 bytes) is `IconTXD`, the dictionary's key, the same MurmurHash3 key; `+0x60` `_Txn` (type
+`HashString`) is `IconTXN`, the texture's joaat. With a dictionary that isn't loaded the slot shows white. phoned
+fills `+0x58` / `+0x60` (FTXD, FTXN) with the posting app's home icon (`ICONS[k].key` / `.member`: the gallery
+dictionary and its texture share the name) while it's ready in the gallery (`ot_icon`), else FruitBasket's, else
+nothing; `+0x50` stays 0. There's also `Toast_FeedCat_Skinny` (`0xfdeccf42`, `toast_skinny_template`), untried. Not
+known yet: what a help text's duration 0 means, and the HUD font's glyphs past ASCII.
 
 ## Home screen pages (0.2.9, on unless `phoned/no_pages` exists)
 

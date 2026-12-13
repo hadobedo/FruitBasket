@@ -1,5 +1,5 @@
 // Toast Test - the console test for the game's own toasts and help text (phone_toast / phone_help_text, FruitBasket
-// 0.2.9). Not served: make send APP=toasttest PS5=<ip>. phoned only posts them while phoned/toasts_test exists.
+// 0.2.9). Not served: make send APP=toasttest PS5=<ip>. phoned doesn't post them while phoned/no_toasts exists.
 // Buttons: "Toast" posts a toast (title "FruitBasket", body "Hello from the phone"), "Help text" a help text.
 // Triggers (create the file in /data/fruitbasket/apps/toasttest/; each runs once):
 //   toast / help   the same as the buttons (with the phone put away)
@@ -31,7 +31,7 @@ static void result(const char *what, int rc) {
 }
 static void toast(const char *what, const char *title, const char *body) { result(what, phone_toast(title, body)); }
 static void status(void) {
-    phone_text(0, phone_toasts_supported() ? "Game toasts: on" : "Game toasts: off in phoned (toasts_test)");
+    phone_text(0, phone_toasts_supported() ? "Game toasts: on" : "Game toasts: off in phoned");
     phone_text(1, g_last[0] ? g_last : "Press a button");
 }
 // ---- watch (read only): the feed manager's ring, as phoned's checks and fs.asm see it (docs/internals.md "Game toasts")

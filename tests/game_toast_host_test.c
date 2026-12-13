@@ -81,7 +81,7 @@ static void game_reset(void) {   // the game as phoned finds it: zero block, its
 int main(void) {
     char *q = getenv("TOAST_TEST_VERBOSE"); if (q) g_quiet = 0;
     double t = 1000;
-    touch("toasts_test", 0); touch("no_toasts", 0); game_reset();
+    touch("no_toasts", 1); game_reset();
 
     // ---- text cut (fbcode.h): at a whole UTF-8 character, NUL-padded ----
     char b[PH_TOASTLEN], src[400];
@@ -97,13 +97,13 @@ int main(void) {
     CHECK(fb_toast_cut(b, NULL) == 0 && fb_toast_cut(b, "") == 0 && b[0] == 0);
     CHECK(fb_toast_cut(b, "Hi") == 2 && !strcmp(b, "Hi"));
 
-    // ---- off by default: no switch file, no checks, no cap, nothing posted ----
+    // ---- turned off (phoned/no_toasts): no checks, no cap, nothing posted ----
     ft_tick(t); CHECK(!ft_cap() && g_ftok == 0);
     CHECK(ask(t, 0, "FruitBasket", "Hello") == PH_TOAST_OFF);
     ft_tick(t); CHECK(rdw(FREQ) == 0 && g_ft.st == FT_FREE && allz(ctl, sizeof ctl));   // (read only: the block is never written)
 
-    // ---- the test switch: checks pass, the cap is on ----
-    touch("toasts_test", 1);
+    // ---- on by default (no switch file): checks pass, the cap is on ----
+    touch("no_toasts", 0);
     g_symsdone = 0; ft_tick(t += 1); CHECK(g_ftok == 0 && !ft_cap());   // (the address table not checked yet: asked again)
     g_symsdone = 1; ft_tick(t + 0.5); CHECK(g_ftok == 0);   // (once a second)
     ft_tick(t += 1); CHECK(g_ftok == 1 && ft_cap());
@@ -197,8 +197,8 @@ int main(void) {
     CHECK(ask(t, 0, "a", "b") == PH_TOAST_OK); ft_tick(t); CHECK(rdw(FREQ) == 1 && *(char *)mem(FTXT, 1) == 'a');
     CHECK(hook(44)); ft_tick(t); CHECK(g_ft.st == FT_FREE);
 
-    // ---- the switch file taken away: off again (cap and requests) ----
-    touch("toasts_test", 0); CHECK(!ft_cap()); CHECK(ask(t + 5, 0, "a", "b") == PH_TOAST_OFF);
+    // ---- turned off again while the game runs (cap and requests) ----
+    touch("no_toasts", 1); CHECK(!ft_cap()); CHECK(ask(t + 5, 0, "a", "b") == PH_TOAST_OFF);
     printf("game toasts (phoned): ok\n");
     return 0;
 }

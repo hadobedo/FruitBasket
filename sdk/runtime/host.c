@@ -3002,10 +3002,9 @@ static void nc_tick(double t) {
 // per FT_GAP across every app, only while the game is in play (live() for NC_SETTLE_S, as apps' native calls), and only
 // once this game's checks passed: the address table (sym_matched: every function and vtable fs.asm uses), the game's
 // own callers of them (FT_SITES: the rel32 calls and leas in 16 bytes each), the feed manager (the static object, a sane
-// ring). Until the console test, posting is off unless phoned/toasts_test exists; phoned/no_toasts turns it off. The
+// ring). Posting is on unless phoned/no_toasts exists (console-checked 2026-12-13). The
 // manager's address is logged once per game (read only) whatever the switches say.
 #define NOTOASTS    PDIR "/no_toasts"
-#define TOASTS_TEST PDIR "/toasts_test"
 #define FREQ  (CTL + 0x1800)   // u32 1 = post (fs.asm: 2 busy, 0 done)
 #define FKIND (CTL + 0x1804)   // u32 12 toast, 4 help text
 #define FRES  (CTL + 0x1808)   // u32 (cave) the item's id, 0 refused
@@ -3050,7 +3049,7 @@ static double g_ftlast = -1e9, g_ftchk;   // the last accepted post; the last ch
 static int g_ftblk;            // the feed block this game: 0 not checked, 1 ours, -1 not usable
 static uint64_t g_ftmgr;       // the manager pointer last logged
 static double g_ftswt = -1e9;  // the last time ft_tick looked for the switch files (once a second: phoned's loop can run every ms)
-static int ft_switch(void) { return !access(TOASTS_TEST, F_OK) && access(NOTOASTS, F_OK); }   // (checked when asked: cheap, and a test flips it live)
+static int ft_switch(void) { return access(NOTOASTS, F_OK) != 0; }   // (checked when asked: cheap, and it can be flipped while the game runs)
 static int ft_cap(void) { return g_ftok > 0 && g_ftblk >= 0 && g_ftpid == g_pid && g_pid > 0 && g_nt && (g_hmask >> H_PP & 1) && ft_switch(); }
 static void ft_send(const struct ph_toast *q, const struct sockaddr_in *to, int st) {
     struct ph_toastack a; memset(&a, 0, sizeof a);
@@ -3090,7 +3089,7 @@ static void ft_log_mgr(void) {   // read only, once per value per game: the mana
     g_ftmgr = m; uint32_t r[3] = {0}, ids = 0;
     if (m) { dr(m + 0x1488, r, sizeof r); dr(m + 0x14c0, &ids, 4); }
     L("game toasts: feed manager %#lx (%s; ring %u, %u/%u read/written, %u ids)%s", (unsigned long)m, m == FEED_OBJ ? "the expected object" : m ? "NOT the expected object" : "not set yet",
-      r[0], r[1], r[2], ids, ft_switch() ? "" : ": posting off (phoned/toasts_test)");
+      r[0], r[1], r[2], ids, ft_switch() ? "" : ": posting off (phoned/no_toasts)");
 }
 static void ft_finish(int shown, const char *why) {   // the request is over (its answer went out when phoned took it)
     const char *k = g_ft.q.flags & PH_TOAST_HELP ? "help text" : "toast";
@@ -3672,7 +3671,7 @@ int main(void) {
     g_icons = access(ICON_OFF, F_OK) && errno == ENOENT;
     L("home icons: %s", g_icons ? "enabled" : "disabled, using the old icons");
     g_rows_off = !access(NOROWS, F_OK); if (g_rows_off) L("list rows: off (%s): apps with a list show their Needs screen", NOROWS);
-    L("game toasts: %s", !access(NOTOASTS, F_OK) ? "off (" NOTOASTS ")" : !access(TOASTS_TEST, F_OK) ? "on for testing (" TOASTS_TEST ")" : "off until console-tested (create " TOASTS_TEST " to try them)");
+    L("game toasts: %s", !access(NOTOASTS, F_OK) ? "off (" NOTOASTS ")" : "on");
     ids_load();
     { struct stat hs; if (!stat(HOSTPKG "/app.elf", &hs) && time(NULL) - hs.st_mtime < 30) { g_store_at = phone_now() + STORE_WAIT; L("just installed: checking the FruitBasket app in %.0f s", STORE_WAIT); } else store_ensure(); audiod_ensure(); }
     guard_load();
