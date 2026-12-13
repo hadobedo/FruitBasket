@@ -1,0 +1,62 @@
+// Home screen pages: the pure part (no game memory, no files). host.c drives it; tests/home_pages_test.py checks it.
+// Page 1 is the game's own app list (the game's apps, then as many of ours as fit). Our apps past that go to page 2:
+// eight fixed tiles of our own (framework.py _pages), each showing the icon of the app phoned puts in its slot.
+// GPL-3.0-or-later; see the repository LICENSE.
+#pragma once
+#include <stdint.h>
+#include <stdlib.h>
+
+#define HP_SLOTS 8           // page 2's tiles (PH_MAXAPPS: every app of ours fits on it)
+#define HP_CAP 20            // icons page 1 holds: 4 columns, 5 rows with FruitBasket's row sizes (framework.home)
+#define HP_CAP_MIN 4
+#define HP_CAP_MAX 32
+#define HP_NVAL 10           // values: page, focus, then the 8 tiles' icons (PhoneHome, PhoneTiles0..3: two ints each)
+#define HP_FOCUS_NONE 127    // the focus value at rest: every setFocus's index past its children (nothing to take)
+
+// How many of our n apps stay on page 1: the rest (at most HP_SLOTS) go to page 2. game = the game's own apps in the
+// list (0: not known yet: no split), cap = icons page 1 holds.
+static inline int hp_keep(int n, int game, int cap) {
+    if (n <= 0) return 0;
+    if (game <= 0 || cap <= 0) return n;
+    int room = cap - game; if (room < 0) room = 0;
+    if (n <= room) return n;
+    if (n - room > HP_SLOTS) return n - HP_SLOTS;   // (page 2 is full: the rest stays on page 1, past its last row)
+    return room;
+}
+
+// The page value the layout binds (PhoneHome int 0): 0 = no pages (page 1 alone, no dots), else the page shown (1, 2).
+static inline int hp_page_value(int on2, int page) { return on2 ? (page == 2 ? 2 : 1) : 0; }
+
+// L1 / R1 with two pages: either one goes to the other page.
+static inline int hp_flip(int page) { return page == 2 ? 1 : 2; }
+
+// The values phoned writes (g.asm pgsvc): value 2i is object i's +8, 2i + 1 its +0x18.
+static inline void hp_values(uint32_t v[HP_NVAL], int page, int focus, const int icon[HP_SLOTS]) {
+    v[0] = (uint32_t)page; v[1] = (uint32_t)focus;
+    for (int i = 0; i < HP_SLOTS; i++) v[2 + i] = icon[i] > 0 ? (uint32_t)icon[i] : 0;
+}
+
+// A page-2 tile's focus event (CELLPHONE {ev_focus, PHONE_PG_<i>}): its slot, else -1.
+static inline int hp_focus_slot(const uint32_t e4[4], uint32_t ev_focus, const uint32_t hash[HP_SLOTS]) {
+    if (e4[1] != ev_focus) return -1;
+    for (int i = 0; i < HP_SLOTS; i++) if (e4[2] == hash[i]) return i;
+    return -1;
+}
+
+// L1 / R1 from the home screen's tab control: -1 / +1, else 0. The tab controls post their own hashes for the two keys
+// (an app's too); ours is told by its HashParameter (HOME_TAB) when the event carries it, else by being on the home
+// screen (home = 1).
+static inline int hp_tab(const uint32_t e4[4], uint32_t tab, uint32_t l1, uint32_t r1, int home) {
+    if (e4[1] != l1 && e4[1] != r1) return 0;
+    if (e4[2] != tab && e4[3] != tab && !home) return 0;
+    return e4[1] == r1 ? 1 : -1;
+}
+
+// phoned/pages may hold a number: the icons page 1 holds (a test can make page 2 show with few apps). Else HP_CAP.
+static inline int hp_cap(const char *s) {
+    if (!s) return HP_CAP;
+    while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') s++;
+    if (*s < '0' || *s > '9') return HP_CAP;
+    char *end; long v = strtol(s, &end, 10);
+    return v >= HP_CAP_MIN && v <= HP_CAP_MAX ? (int)v : HP_CAP;
+}
