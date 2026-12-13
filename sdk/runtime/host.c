@@ -1305,11 +1305,10 @@ static int rows_event(const uint32_t e4[4]) {   // a list row's Cross or focus: 
 // own tiles (framework.py _pages), bound to five objects of the models' class that phoned makes and names: PhoneHome
 // (the page, the focus) and PhoneTiles0..3 (two tiles' icons each). The G cave writes their values (g.asm pgsvc), checked
 // against our class first. L1 / R1 (our tab control) switch; the game's page dots follow PhoneHome. Nothing of the game's
-// own (its list, _tabCount, _currentTab) is written. The probe (phoned/pages_probe) only reads.
+// own (its list, _tabCount, _currentTab) is written.
 #include "home_pages.h"
 #define PG_ON    PDIR "/pages"         // (on by default since 0.2.9) a number in it: the icons page 1 holds (else HP_CAP / _NOCARD)
 #define PG_OFF   PDIR "/no_pages"      // off, whatever else says (no page 2; the next game gets the game's own home screen)
-#define PG_PROBE PDIR "/pages_probe"   // log the game's own _tabCount, _currentTab, _focusedIndex and the tab events
 #define PG_STATE PDIR "/pages.state"   // "<session> <layout> <entries>": a phoned taking over in the same game keeps them
 #define PGREQ  (CTL + 0x770)   // u32 our generation (g.asm pgsvc applies the values when PGDONE isn't it)
 #define PGDONE (CTL + 0x774)   // u32 (cave) the generation applied
@@ -1471,31 +1470,6 @@ static void pages_sync(void) {     // the values, when they changed: one generat
     if (w32(PGREQ, gen)) return;
     memcpy(g_pgval, v, sizeof v); g_pgsent = 1; g_pggen = gen;
 }
-static uint64_t g_pgmslot; static int g_pgscan;   // probe: the app list's member slot (walker), scanned for the others
-static void pages_slot(uint64_t slot) { if (slot != g_pgmslot) { g_pgmslot = slot; g_pgscan = 0; } }
-static void pages_probe(double t) {   // read only: the game's own page values, from the member table next to the app list's
-    static const uint32_t H[3] = {0x6e272031u, 0xfa4805f1u, 0x0992be21u};   // joaat _tabCount, _currentTab, _focusedIndex
-    static const char *const N[3] = {"_tabCount", "_currentTab", "_focusedIndex"};
-    static double tf, tp; static int on; static uint64_t off[3]; static int64_t last[3] = {-1, -1, -1};
-    if (t - tf > 2) { tf = t; int o = !access(PG_PROBE, F_OK); if (o != on) { on = o; L("pages probe %s", on ? "on" : "off"); } }
-    if (!on || !g_pgmslot || !g_gobj || t - tp < 1) return;
-    tp = t;
-    if (!g_pgscan) {   // slots {u32 hash, owner, u64 offset, u64 type}, 32 bytes apart (wk.asm): look up to 128 each way
-        g_pgscan = 1; memset(off, 0, sizeof off); uint64_t me[4];
-        if (dr(g_pgmslot, me, sizeof me) || (uint32_t)me[0] != APP_LIST) { L("pages probe: the app list's slot doesn't read back"); return; }
-        int found = 0;
-        for (int dir = -1; dir <= 1; dir += 2) for (int j = 1; j <= 128; j++) {
-            uint64_t s[4]; if (dr(g_pgmslot + (int64_t)dir * j * 32, s, sizeof s) || s[1] != me[1]) break;   // (another class's)
-            for (int k = 0; k < 3; k++) if ((uint32_t)s[0] == H[k] && s[2] < 0x400 && !off[k]) { off[k] = s[2] + 8; found++; L("pages probe: %s at +%lx", N[k], (unsigned long)s[2]); }
-        }
-        if (!found) L("pages probe: none of the three next to the app list's slot %lx", (unsigned long)g_pgmslot);
-    }
-    if (rq(g_gobj) != rq(CTL + 0x718)) return;   // (moved: the walker gives the new one; GHTY)
-    for (int k = 0; k < 3; k++) if (off[k]) {
-        int64_t v = (int32_t)rdw(g_gobj + off[k]);
-        if (v != last[k]) { last[k] = v; L("pages probe: %s = %ld", N[k], (long)v); }
-    }
-}
 // GWANT: a fresh list gets ours only once it has the game's own apps (the game fills it over a few frames; later phone
 // opens found it with 1 and put ours in the middle). The count phoned knows (grid_learn's, then the G cave's); lowered
 // when the open phone's list stays short of it 3 s (the story took an app away), so ours never wait for good.
@@ -1516,7 +1490,6 @@ static void gwant_tick(double t) {
 static void pages_tick(double t) {
     static double tf;
     if (!g_pgloaded) pages_load();
-    pages_probe(t);
     if (t - tf > 1) { tf = t;   // the switch files (and page 1's size), once a second
         char *c = fb_slurp(PG_ON, 32, NULL); int run = access(PG_OFF, F_OK) != 0, cap = hp_cap(c, g_card >= 0 ? HP_CAP : HP_CAP_NOCARD); free(c);   // (the card takes ~1.5 icon rows)
         if (run != g_pgrun || cap != g_pgcap) { if (run != g_pgrun) L("pages: %s", run ? "on" : "off"); g_pgrun = run; g_pgcap = cap; g_gdirty = 1; } }
@@ -1570,7 +1543,7 @@ static void wk_poll(uint32_t *seen) {
         uint32_t h = (uint32_t)e[2];
         if ((h == HINT_SUB_RAW || h == HINT_HDR_RAW) && heap(e[0]) && e[3] < 0x100) {
             uint64_t ty = rq(e[0]); if (ty >> 40 == 0x8 && ty != g_htype) { g_htype = ty; L("hint-widget class %lx", (unsigned long)ty); } }
-        if (h == APP_LIST) { grid_seen(e[0], e[3]); pages_slot(e[1]); }
+        if (h == APP_LIST) grid_seen(e[0], e[3]);
         if (h == FOCIDX && heap(e[0]) && e[3] < 0x400) gfocus_seen(e[0], e[3]);
     }
 }

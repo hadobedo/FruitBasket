@@ -18,8 +18,8 @@ a control block (CTL) in free memory. Apps talk to the host over UDP.
 ```
 /data/fruitbasket/
   phoned/         phoned.log, owner (newest host wins), triggers: stop, killgame
-                  switches (kept, not consumed): pages (home screen pages, a test), no_pages, pages_probe,
-                  no_fast_setup (the first phone open's setup as before 0.2.9),
+                  switches (kept, not consumed): pages (page 1's icon count), no_pages, no_options,
+                  no_fast_setup (the first phone open's setup as before 0.2.9), logsync (crash hunting),
                   no_toasts (game toasts off)
   apps/<slug>/    app.elf, app.json, <slug>.log, install.log, owner (newest run wins), triggers: stop
                   disabled: phoned doesn't start it
@@ -231,13 +231,10 @@ Page 1 holds 16 icons (4 rows of 4) under the card, 20 when no app has the card 
   apps. `no_pages` turns it all off; the layout only changes when the game loads the home screen (a game restart).
 - `phoned/pages.state`: the session, whether this game got the paged home screen, and the objects' handle entries, so
   a phoned taking over keeps them (a name can't be registered twice in a session).
-- `phoned/pages_probe` (read only): logs the game's `_tabCount`, `_currentTab` and `_focusedIndex` as they change. It
-  finds them in the class's member table next to the app list's member slot (the walker's hit), 32 bytes per slot.
 
-Not known yet (needs the console): whether hidden page panels drop the focus so `setFocus` can take it, whether the
-tab control's event carries `HOME_TAB`, whether the game's script ever pages its own list, and whether 5 rows fit without
-the card. Not done: D-pad off the edge to change page, Circle on page 2 going back to page 1 (it does
-what Circle always does there), our own painted icons on page 2 (it shows the app's glyph).
+D-pad right off page 1's last icon goes to page 2's first, left off the first goes back (looping). Page 2's icons
+are painted with each app's own icon (their texture name comes from the tile's model). Not done: Circle on page 2
+going back to page 1 (it does what Circle always does there).
 
 ## First phone open (0.2.9)
 
