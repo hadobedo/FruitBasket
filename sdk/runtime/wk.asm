@@ -25,6 +25,8 @@ ORG WK_BODY
 .list:
     cmp r14d, 0x5bb4c195         ; UiHomeScreenApp._homeScreenDynamicAppList (the app grid's list)
     je .log
+    cmp r14d, 0x0992be21         ; UiHomeScreenApp._focusedIndex (the grid's setFocus: G cave's notice after ours)
+    je .log
     jmp SB_WK+SB_TAIL
 .log:
     push rax

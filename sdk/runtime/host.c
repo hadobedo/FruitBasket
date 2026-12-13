@@ -115,6 +115,8 @@ static const uint8_t PORIG[8] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56}
 #define TREQ  (CTL + 0x500)
 #define WCNT  (CTL + 0x510)
 #define WIDX  (CTL + 0x518)
+#define GFOFF (CTL + 0x514)   // u32 UiHomeScreenApp._focusedIndex's offset (+8) for the G cave's notice (0: none)
+#define FOCIDX 0x0992be21u    // joaat_cs _focusedIndex
 #define WHINT (CTL + 0x51c)   // u32 1: wk.asm stops logging the hint-widget texts (g_htype known)
 #define TDST  (CTL + 0x520)   // 4 x u32 object << 16 | offset
 #define GREQ  (CTL + 0x700)
@@ -1459,6 +1461,19 @@ static void pages_tick(double t) {
 }
 
 // ---- walker ring: hint-widget class + app list ----
+static uint64_t g_gfobj; static uint32_t g_gfoff;   // where the game keeps UiHomeScreenApp._focusedIndex (walker)
+static void gfocus_seen(uint64_t o, uint64_t off) {
+    if (o == g_gfobj && off + 8 == g_gfoff) return;
+    g_gfobj = o; g_gfoff = (uint32_t)off + 8;
+    L("grid: _focusedIndex on %lx +%lx (now %d)%s", (unsigned long)o, (unsigned long)off, (int32_t)rdw(o + off + 8), o == g_gobj ? "" : ", not the app list's object");
+}
+static void gfocus_tick(double t) {   // GFOFF for the G cave (phoned/no_focus_notice: none); its value logged as it changes
+    static double tc; static int32_t last = -99999; if (t - tc < 0.25) return; tc = t;
+    int on = g_gfobj && g_gfobj == g_gobj && access(PDIR "/no_focus_notice", F_OK);
+    uint32_t want = on ? g_gfoff : 0; if (rdw(GFOFF) != want) w32(GFOFF, want);
+    if (!g_gfobj) return;
+    int32_t v = (int32_t)rdw(g_gfobj + g_gfoff); if (v != last) { last = v; L("grid: _focusedIndex = %d", v); }
+}
 static void wk_poll(uint32_t *seen) {
     static double tw, tl; static uint32_t lost; double t = phone_now();
     if (t - tw > 1) { tw = t; uint32_t want = g_htype != 0; if (rdw(WHINT) != want) w32(WHINT, want); }   // (a new game, or a phoned that took over: learnt again)
@@ -1472,6 +1487,7 @@ static void wk_poll(uint32_t *seen) {
         if ((h == HINT_SUB_RAW || h == HINT_HDR_RAW) && heap(e[0]) && e[3] < 0x100) {
             uint64_t ty = rq(e[0]); if (ty >> 40 == 0x8 && ty != g_htype) { g_htype = ty; L("hint-widget class %lx", (unsigned long)ty); } }
         if (h == APP_LIST) { grid_seen(e[0], e[3]); pages_slot(e[1]); }
+        if (h == FOCIDX && heap(e[0]) && e[3] < 0x400) gfocus_seen(e[0], e[3]);
     }
 }
 
@@ -3414,7 +3430,7 @@ int main(void) {
             ot_recheck();
             g_mlost = 0; g_mstate = g_mreg = g_gstate = 0; memset(g_ust, 0, sizeof g_ust);
             g_mretry = g_mcan = g_gretry = 0; memset(g_uretry, 0, sizeof g_uretry); memset(g_ucan, 0, sizeof g_ucan); g_gobj = g_goff = g_gity = g_gbty = 0;
-            g_glgame = g_gheld = g_gshown = g_gwant = 0; memset(&g_ghold, 0, sizeof g_ghold); fo_forget(&g_ffast);
+            g_glgame = g_gheld = g_gshown = g_gwant = 0; g_gfobj = 0; g_gfoff = 0; memset(&g_ghold, 0, sizeof g_ghold); fo_forget(&g_ffast);
             { uint32_t q = rdw(AREQ); if (q == 1 || q == 5 || q == 8) w32(AREQ, 0); }   // a request still waiting would run on the freed class
             g_htype = 0; w64(ATYPE, 0);   // the load freed the class too: reading the old one faults the game (exit 0x8b);
                                           // the binding walker finds the new one the next time the phone is used
@@ -3442,7 +3458,7 @@ int main(void) {
                     slot->gen = 0;   // clients start again at generation 1 on PHONE_EV_GAME
                 }
                 g_mretry = g_mcan = g_gretry = 0; memset(g_uretry, 0, sizeof g_uretry); memset(g_ucan, 0, sizeof g_ucan); g_htype = g_gobj = g_goff = g_gity = g_gbty = 0;
-                g_glgame = g_gheld = g_gshown = g_gwant = 0; g_open_t = 0; memset(&g_ghold, 0, sizeof g_ghold); fo_forget(&g_ffast);
+                g_glgame = g_gheld = g_gshown = g_gwant = 0; g_gfobj = 0; g_gfoff = 0; g_open_t = 0; memset(&g_ghold, 0, sizeof g_ghold); fo_forget(&g_ffast);
                 g_gbusy = g_focus = 0; g_ngo = 0; g_gdirty = 1; g_tab3 = -2; g_alt = 0; g_page = 0; g_vpage = g_vtab = 0; g_armed = -1; g_active = -1; g_inapp = g_held = g_phoneseen = g_onpage = 0; memset(g_iset, 0, sizeof g_iset); memset(g_tset, 0, sizeof g_tset);
                 set_int(3, 0); card_update();   // values again for the new session
                 pages_lost(1);
@@ -3470,7 +3486,7 @@ int main(void) {
         if (phone_trigger("killgame")) { L("killgame: ending game process %d (rc %d)", (int)g_pid, kill(g_pid, SIGKILL)); continue; }
         if (state == 2) edit_poll();      // first: a load is waiting on it
         if (g_warm.fn && gm_prepare(g_warm.slot) < 0) g_warm.retry = t + 5;
-        wk_poll(&wseen); PROF(4); model_tick(t); ui_tick(t); nc_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); gwant_tick(t); rows_tick(t); PROF(6); pics_tick(t); PROF(7);
+        wk_poll(&wseen); PROF(4); model_tick(t); ui_tick(t); nc_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); gwant_tick(t); gfocus_tick(t); rows_tick(t); PROF(6); pics_tick(t); PROF(7);
         pages_tick(t);   // home screen pages (phoned/pages)
         fo_seen(&g_ffast, rdw(AREQ), t);   // (the setup chain moving: 1 ms polls, first_open.h)
         { static double tf; if (t - tf > 1) { tf = t; int o = !access(FASTOFF, F_OK);

@@ -26,6 +26,9 @@ GDONE equ CTL+0x3cc          ; u32 the generation the list has
 NEWARR equ 0x139aa30
 GIN   equ CTL+0x768          ; u32 1 while gappend runs: its notice can bring the script back into it (no nesting)
 GGAME equ CTL+0x764          ; u32 the game's own apps at the start of the list (before the first of ours)
+GFOFF equ CTL+0x514          ; u32 (host) UiHomeScreenApp._focusedIndex's offset in GOBJ (+8 applied; 0: none): after
+                             ; ours go in, its notice makes the game focus its list again (the new items dropped it to
+                             ; the card, the old highlight left on the top-left icon)
 GWANT equ CTL+0x76c          ; u32 (host) the game's own apps a fresh list has once the game is done building it: ours
                              ; go in only then (0: any). A later phone open found the list with 1 of 14 and put ours
                              ; second, the game's own after them; the host lowers it when a list stays short (the story)
@@ -158,6 +161,12 @@ gappend:
     mov rcx, [GOFF]
     lea rax, [rbx+rcx]
     call notice                  ; the list field changed
+    mov ecx, [GFOFF]
+    test ecx, ecx
+    jz .gx
+    mov rbx, [GOBJ]
+    lea rax, [rbx+rcx]
+    call notice                  ; and the focused index: the game's own setFocus runs again
 .gx:
     mov dword [GIN], 0
 .gnest:
