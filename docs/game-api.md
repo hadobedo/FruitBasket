@@ -1,4 +1,4 @@
-# Game access API (plan; phase 1 is built)
+# Game access API (plan; phases 1 to 3 are built, 2 and 3 not yet tried on the console)
 
 Apps can draw on the phone, but every app that touches the game itself does it on its own: raw
 `kernel_proc_copyout` / `copyin`, hard-coded addresses, and native calls by writing FruitBasket's control block
@@ -51,12 +51,13 @@ const char *phone_game_version(void);                             // "01.002.001
   `fb_game_version`; the lock comes from [sdk/kwrap.mk](../sdk/kwrap.mk) plus `kwrap_enable()` at the top of main.
 - The game's pid comes from phoned (FruitBasket 0.2 and newer); with an older host the calls return `PHONE_GAME_GONE`.
 
-### Native calls (phase 2, needs a new phoned: `PH_CAP_NATIVE`)
+### Native calls (phase 2: built, see [Native calls](apps.md#native-calls); needs a new phoned: `PH_CAP_NATIVE`)
 
 ```c
 int phone_native(uint64_t fn, const uint64_t *args, int argc, uint64_t ret[3], unsigned flags);
-// flags: PHONE_NATIVE_ANY_TIME (phone closed too, today's NCREQ 4), else only while the phone is out (NCREQ 1)
-// returns 0, or PHONE_NATIVE_BUSY / _TIMEOUT / _NOGAME / _OLDHOST / _WRONG_GAME
+// flags: PHONE_NATIVE_ANY_TIME (phone closed too, NCREQ 4), else only while the phone is out (NCREQ 1);
+//        | PHONE_NATIVE_WAIT(s) (default 20 s) | PHONE_NATIVE_SCRIPT(id) (ANY_TIME on that script only)
+// returns 0, or PHONE_NATIVE_BUSY / _TIMEOUT / _NOGAME / _BAD / _OLDHOST / _WRONG_GAME
 ```
 
 - The app sends one `PH_NATIVE` message. **phoned is the only writer of the control block**: it queues requests
@@ -67,8 +68,10 @@ int phone_native(uint64_t fn, const uint64_t *args, int argc, uint64_t ret[3], u
   hot-swap). Call it from a worker thread, not `app_tick`, which keeps ticking meanwhile.
 - With an older phoned (no `PH_CAP_NATIVE`) it returns `PHONE_NATIVE_OLDHOST`. The raw block stays documented as
   deprecated for one release so PedSwitcher 0.1.5 keeps working, then phoned stops reading app-written requests.
+- Built as planned: payloads get `fb_native` / `fb_native_ex` in `fbcode.h`. Each call uses its own socket, so the
+  answer reaches the thread that asked. How the queue behaves: [internals.md](internals.md#native-calls).
 
-### Shared game addresses (phase 3)
+### Shared game addresses (phase 3: built, see [Game addresses](apps.md#game-addresses))
 
 ```c
 uint64_t phone_sym(const char *name);   // address for the running game build, 0 if unknown
@@ -81,15 +84,22 @@ uint64_t phone_sym(const char *name);   // address for the running game build, 0
   `RADIO_OBJECT`... Apps add their own names to the shared file by PR, the way the store's mirrors work.
 - After a game update, fixing the table in FruitBasket fixes every app that only uses `phone_sym`. An app missing a
   name shows its Needs screen instead of guessing.
+- Built: writable data (most of FruityMusic's) can't be checked where it is, so those lines carry an `@site`, an
+  instruction that refers to the address, and phoned checks that instead. phoned writes what matched to
+  `/data/fruitbasket/phoned/syms`; `phone_sym` and `phone_syms_ready` (payloads: `fb_sym(pid, name)`, `fbgame.h`) read
+  it. The table holds PedSwitcher's 18 natives and 54 of FruityMusic's addresses. Nothing in the code refers to
+  three of FruityMusic's directly: the decoder vtable's Read slot and the pad's held word are in as their bases
+  (`AUDIO_DECODER_VTABLE` + 0x50, `PAD0` + 0x30), the run flags at `0xE130E64` are left out. Details: [internals.md](internals.md#game-addresses).
 
 ## Order of work
 
 1. **Phase 1 (built):** kwrap in `app.mk` (`sdk/kwrap.mk` for payloads), `phone_game_read` / `_write` / `_version`, `App(game=)`.
    Client-only, no phoned change, no console risk beyond normal testing. Then PedSwitcher drops its own `rd` / `wr`
    and its version check, and FruityMusic its kwrap copy and gains a version check.
-2. **Phase 2:** `PH_NATIVE` in phoned and `phone_native`. phoned's own native calls move onto the same queue. Then
-   PedSwitcher moves to it.
-3. **Phase 3:** the address table and `phone_sym`, then move PedSwitcher's 25 and FruityMusic's 75 addresses into it.
+2. **Phase 2 (built):** `PH_NATIVE` in phoned and `phone_native`. phoned's own native calls move onto the same queue.
+   Then PedSwitcher moves to it.
+3. **Phase 3 (built):** the address table and `phone_sym`. Then PedSwitcher and FruityMusic move their addresses to it
+   (their own releases, not done yet).
 4. Then delete the copied headers in both apps: they build against the submodule's `sdk/runtime`.
 
 ## Tests
@@ -97,6 +107,7 @@ uint64_t phone_sym(const char *name);   // address for the running game build, 0
 - Host: a fake game (a buffer standing in for its memory and the control block) for `phone_game_*` and a fake NC
   responder for the queue: two apps and phoned calling at once, a call withdrawn on timeout, the game restarting
   mid-call, an older phoned.
+  Built: `tests/game_api_test.py`, `tests/native_test.py` (the queue) and `tests/gametable_test.py` (the table).
 - Console, in this order: PedSwitcher's copy / reset on the new calls; then PedSwitcher and a test app calling natives
   at the same time while phoned allocates data space; then a game restart mid-call. **One thread at a time reads game
   memory in every test build until phase 1 is in.**

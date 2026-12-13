@@ -120,6 +120,24 @@ sends each one to the active app.
 At install, the host reads the title's content version from its `param.json` and a CRC-32C of 64 code bytes after
 each hook site (`SITES` in `host.c`). On a mismatch it logs one line and installs nothing.
 
+## Game addresses
+
+`sdk/game/<content version>.txt` is the table apps share (`phone_sym`, `fb_sym`): `NAME ADDRESS BYTES`, the first 16
+bytes at the address, or `NAME ADDRESS @SITE BYTES` for writable data and vtables (their bytes change, or are filled in
+as the game loads), checked at an instruction that refers to them. `sdk/tools/gametable.py` builds phoned's copy
+(`build/gamesyms.h`), checks the files (`make test`), and with the game's own eboot verifies them or adds entries
+(it finds the @site itself). Only these 16-byte signatures come from the game.
+
+Once per game process (`sym_tick`) phoned picks the table of the game's version (not readable: the one that matches
+best), reads each entry's 16 bytes through its page tables and writes `/data/fruitbasket/phoned/syms`: `game <pid>
+<version>`, then `NAME 0x<address>` for each match (`# left out: NAME` for the others; the first 8 also go to its
+log). No game: `game 0`. A file rather than a message: apps read it from any thread, even while phoned is busy, and
+`fb_sym` checks the pid, so an address from an older game process is never handed out.
+
+The 01.002.001 table's bytes come from the unpacked eboot.bin (all `PPSA38500-v*.originals` copies are the same file;
+phoned's five site CRCs match it). It holds PedSwitcher's natives and FruityMusic's functions, vtables and data.
+Moving the apps to it is their own later step. `tests/gametable_test.py` checks the files and phoned's check.
+
 ## Updating while the game runs
 
 Each hook site jumps to a fixed springboard entry (`sb.asm`, `spring.inc`, at `0x805ae000`, 4 × 0x40). The entry
@@ -174,9 +192,31 @@ Still needs a game restart: the framework UI edits (the game loads those files o
 
 ## Native calls
 
-An app runs a game function on the script thread through the NC block: it writes the handler (NCFN), the argument
-count and slots (NCARGC, NCARGS), then sets NCREQ. A cave claims it (NCREQ 2), calls `NCFN(ctx)`, puts the result in
-NCRET, and sets NCREQ 3. One call at a time: an app waits for 3 (or 0) before its next request.
+A game function runs on the script thread through the NC block: the handler (NCFN), the argument count and slots
+(NCARGC, NCARGS), then NCREQ. A cave claims it (NCREQ 2), calls `NCFN(ctx)`, puts the result in NCRET, and sets NCREQ
+3. The block holds one call.
+
+Since 0.2.9 phoned is the only writer (`nq_*` / `nc_*` in `host.c`). Apps send `PH_NATIVE` (`phone_native`, payloads
+`fb_native`); phoned answers `PH_NATIVEACK` with `PH_NATIVE_QUEUED` at once (the client knows it's alive), then the
+result. Each client call has its own socket, so the answer reaches the thread that asked. The client sends again every
+second; the same token and id is one call, run once, and a finished call's answer is kept 10 s for a lost reply.
+
+- One queue of 16 for every app and phoned's own calls (data space, GPU memory: `nq_own`), which go first. Otherwise
+  first come, first served.
+- One call at a time, moved on one step per main-loop pass (`nq_tick`), never waited on: written (NCREQ 1 / 4) →
+  taken (2) → done (3: NCRET and the argument slots read back, NCREQ 0).
+- A call not taken by its deadline (default 20 s from when phoned got it, at most 120 s) is withdrawn (NCREQ 0). For
+  0.15 s after that nothing new is written: a cave that took it just before the withdrawal still finishes it (NCDONE
+  moves, NCREQ 3, our NCFN) and its result counts.
+- A call taken and not done a second past its deadline answers TIMEOUT, and the block stays held until the cave lets
+  go: nothing is ever written over a running call.
+- A game change ends queued and running calls with NOGAME (`nq_game_gone`). Calls are refused until the new game's
+  hooks are in.
+- Payloads that write the block themselves (PedSwitcher 0.1.5; deprecated, one more release): phoned writes only while
+  NCREQ is 0 or 3, waits 0.1 s before taking over a result that isn't its own (another NCFN), and answers BUSY if one
+  writes over its call. The two can still collide in the moment between their checks and their writes, as before.
+- `tests/native_test.py`: two apps and phoned's own calls at once, withdrawals, a game change mid-call, a call that
+  never ends, an old payload's raw call, a full queue, an older phoned.
 
 The block's address is in `/data/fruitbasket/phoned/ctl` (`ctl <address> <layout>`, written when phoned starts): read
 it with `fb_ctl()` (`fbcode.h`) and add the `FB_NC_*` offsets (`proto.h`). Never hard-code it: 0.2.2 and older had the
@@ -243,7 +283,7 @@ second. `fpage_tick` waits for VDONE (`applied()`), not for the write.
 | `0x7f0–0x7f8` | CTLVER (control-block layout), SESSION (game session id) |
 | `0x800–0xc40` | event ring |
 | `0xc40–0xe40` | walker ring |
-| `0xe40–0xe98` | native call (NCREQ, NCARGC, NCFN, NCRET; NCSID, NCWHO, NCVIA, NCBEAT, NCSEEN; arguments at `0x650–0x6d0`) |
+| `0xe40–0xe98` | native call (NCREQ, NCARGC, NCFN, NCRET; NCSID, NCWHO, NCVIA, NCBEAT, NCSEEN; arguments at `0x650–0x6d0`): phoned writes it (apps: `PH_NATIVE`) |
 | `0xe98–0xea0` | always-on hook's springboard: SBIN2, SBEN2 |
 | `0xea8–0xee0` | native call: NCCTX, NCDONE |
 | `0xee0–0xf00` | springboards: SBIN, SBEN (4 × u32 each: nt, load, ev, wk) |
@@ -290,7 +330,8 @@ mapped at `0x801a0000`: its code ends at `0x805ac04e` (phoned checks its last 16
 Data (`fb_data_alloc`, `phone_data_alloc`, `PH_DATA`): no fixed "free" area of the game's writable memory is proven
 unused (VI-Patch and frame generation keep their state at the end of the eboot's `.bss`), so phoned gets 64 KB of the
 game's own heap once per game process: `operator new` (load.asm's `NEWF`) called on a script thread through the
-always-on hook (`NCREQ 4`), via a 23-byte thunk in the code space (`fb.newthunk`). It needs that hook running. Blocks
+always-on hook (`NCREQ 4`, through the native-call queue: a `PH_DATA` asked meanwhile is answered when the heap has
+answered, up to 3 s), via a 23-byte thunk in the code space (`fb.newthunk`). It needs that hook running. Blocks
 are 16-aligned and zeroed when new, by tag like code; the ledger's `D` line is the heap block, `d` lines are the blocks.
 - `tests/codepool_test.py` runs both allocators on a made-up game.
 
@@ -301,6 +342,8 @@ it, recheck:
 
 - the hook sites, cave areas, CTL and the game functions the caves call (`runtime/*.asm`, `host.c`)
 - `GAME_VERSION` and the `SITES` CRCs in `host.c`
+- a new `sdk/game/<version>.txt`: find each name again, then `sdk/tools/gametable.py add <eboot> <table> NAME 0xADDR ...`
+  and `gametable.py verify`. Every app that uses `phone_sym` then works without its own update
 - `make check GTA6_UI_DIR=<folder>`: it names any element the edits no longer find. The folder is the phone UI
   archive extracted from your own copy with [vicerpf](https://github.com/0x000NULL/vicerpf):
   `vicerpf extract data.rpf -o ui -r` (without a vicerpf name list), then `ui/data.rpf/7586dd004de05e68.rpf`
