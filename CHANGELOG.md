@@ -3,6 +3,7 @@
 ## 0.2.9
 
 - FruitBasket and app logs no longer fill up your drive
+- For developers: apps can show [PS5 popups](docs/apps.md#notifications) over the game
 - For developers: apps can read and write the game's memory from any thread without freezing the console, and say which game version they're made for. See [The game's memory](docs/apps.md#the-games-memory)
 - For developers: apps can call the game's natives without getting in each other's way, and look up game addresses that FruitBasket checks against your game version. See [Native calls](docs/apps.md#native-calls) and [Game addresses](docs/apps.md#game-addresses)
 - For developers: apps can [save settings](docs/apps.md#settings) with a few lines of code

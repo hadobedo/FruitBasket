@@ -14,7 +14,7 @@ $(FB_PAYLOAD_BUILD)/app_gen.h: $(PAYLOAD_JSON) $(FB_PAYLOAD_SDK)/tools/payload.p
 	python3 $(FB_PAYLOAD_SDK)/tools/payload.py $@ $(PAYLOAD_JSON)
 $(FB_PAYLOAD_BUILD)/install_gen.h: $(PAYLOAD_ELF) $(PAYLOAD_JSON) $(FB_PAYLOAD_SDK)/tools/embed.py $(FB_PAYLOAD_SDK)/tools/repo.py | $(FB_PAYLOAD_BUILD)
 	python3 $(FB_PAYLOAD_SDK)/tools/embed.py --installer $@ APP_ELF=$(PAYLOAD_ELF) APP_JSON=$(PAYLOAD_JSON)
-build/install-$(FB_PAYLOAD_NAME).elf: $(FB_PAYLOAD_BUILD)/app_gen.h $(FB_PAYLOAD_BUILD)/install_gen.h $(FB_PAYLOAD_SDK)/runtime/install.c $(FB_PAYLOAD_SDK)/runtime/proto.h
+build/install-$(FB_PAYLOAD_NAME).elf: $(FB_PAYLOAD_BUILD)/app_gen.h $(FB_PAYLOAD_BUILD)/install_gen.h $(FB_PAYLOAD_SDK)/runtime/install.c $(FB_PAYLOAD_SDK)/runtime/fbnotify.h $(FB_PAYLOAD_SDK)/runtime/proto.h
 	$(PS5_PAYLOAD_SDK)/bin/prospero-clang -target x86_64-sie-ps5 -Wl,--build-id=sha1 -O2 -Wall -I$(FB_PAYLOAD_SDK)/runtime -I$(FB_PAYLOAD_BUILD) -o $@ $(FB_PAYLOAD_SDK)/runtime/install.c -lSceNotification
 
 .PHONY: release

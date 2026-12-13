@@ -21,6 +21,7 @@
 #include "phone.h"
 #include "pad_input.h"
 #include "fbcode.h"
+#include "fbnotify.h"
 #include "app_gen.h"
 #ifndef APP_TAGGED
 #define APP_TAGGED 0
@@ -72,6 +73,11 @@ void phone_log(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt); log_line(fmt, ap); va_end(ap);
 }
 #define L phone_log
+int phone_notify(const char *message) {
+    int status = fb_notify(message);
+    if (status == FB_NOTIFY_LIMITED) L("notification dropped: one popup per 3 seconds");
+    return status;
+}
 const char *phone_dir(void) { return DIR; }
 
 // ---- settings ----

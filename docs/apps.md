@@ -282,6 +282,16 @@ Call `phone_pref_save()` to save now. Set and save return 0 on success or -1 on 
 
 Up to 64 settings. Keys are 1–63 bytes without `=`. Values can be empty or up to 255 bytes. Keep both on one line.
 
+### Notifications
+
+`phone_notify("Download finished")` shows a PS5 popup over the game, even with the phone closed.
+It doesn't add a message to GTA's phone feed. Use UTF-8. Messages longer than 3074 bytes get cut
+at a character boundary.
+
+Zero means the PS5 accepted the request. Each running app can send one popup every three seconds.
+Extra calls return `-2` and leave a line in the app log. Other nonzero results mean an error.
+Plain payloads can call `fb_notify(message)` from [fbnotify.h](../sdk/runtime/fbnotify.h) with the same limit.
+
 ### App audio
 
 Players set the TV and controller volume and the controller delay in

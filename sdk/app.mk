@@ -27,7 +27,7 @@ include $(SDK_DIR)/kwrap.mk   # every kernel_* call in the app behind one lock (
 
 all: $(B)/$(APP).elf
 
-$(B)/$(APP).elf: app.c $(APP_SRCS) $(RT)/client.c $(RT)/fblog.h $(RT)/phone.h $(RT)/proto.h $(RT)/audio_proto.h $(RT)/pad_input.h $(RT)/fbgame.h $(FB_KWRAP_SRC) $(B)/screen.h $(B)/app_gen.h $(B)/pictures.h
+$(B)/$(APP).elf: app.c $(APP_SRCS) $(RT)/client.c $(RT)/fbnotify.h $(RT)/fblog.h $(RT)/phone.h $(RT)/proto.h $(RT)/audio_proto.h $(RT)/pad_input.h $(RT)/fbgame.h $(FB_KWRAP_SRC) $(B)/screen.h $(B)/app_gen.h $(B)/pictures.h
 	$(CC) $(CFLAGS) -o $@ $(RT)/client.c $(FB_KWRAP_SRC) app.c $(APP_SRCS) $(APP_LIBS) $(FB_KWRAP_LDFLAGS) -lSceSystemService -lSceUserService -lpthread
 
 $(B)/screen.h $(B)/app_gen.h $(B)/pictures.h $(B)/app.json &: layout.py $(LAYOUT_DEPS) $(RT)/proto.h
@@ -42,7 +42,7 @@ $(B)/install_gen.h: $(B)/$(APP).elf $(B)/app.json $(INCLUDE_ELF) $(INCLUDE_JSON)
 	python3 $(SDK_DIR)/tools/embed.py --installer $@ APP_ELF=$(B)/$(APP).elf APP_JSON=$(B)/app.json $(if $(wildcard $(B)/icon.bc7),APP_ICON=$(B)/icon.bc7) $(if $(INCLUDE_ELF),INC_ELF=$(INCLUDE_ELF) INC_JSON=$(INCLUDE_JSON))
 $(B)/inc_gen.h: $(INCLUDE_JSON) $(SDK_DIR)/tools/payload.py FORCE
 	python3 $(SDK_DIR)/tools/payload.py --prefix INC $@ $(INCLUDE_JSON)
-$(B)/install-$(APP).elf: $(RT)/install.c $(RT)/proto.h $(B)/app_gen.h $(B)/install_gen.h $(B)/inc_gen.h
+$(B)/install-$(APP).elf: $(RT)/install.c $(RT)/fbnotify.h $(RT)/proto.h $(B)/app_gen.h $(B)/install_gen.h $(B)/inc_gen.h
 	$(CC) $(CFLAGS) -o $@ $(RT)/install.c -lkernel_sys
 
 # send to the console's ELF loader: make send PS5=192.168.1.x

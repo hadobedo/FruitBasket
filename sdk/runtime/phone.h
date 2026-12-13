@@ -79,6 +79,7 @@ double phone_now(void);                    // seconds (wall clock, sub-second re
 int phone_repeat(void);                    // in app_event(): how many times the same event (and direction) came just
                                            // before this one, each within PHONE_REPEAT_S (0.35 s): 0 = a fresh press,
                                            // rising while the button is held or tapped fast. Fine steps at 0, coarse later
+int phone_notify(const char *message);   // PS5 popup. 0 submitted, -2 rate limited (one per 3 seconds), other errors nonzero
 void phone_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   // -> <dir>/<slug>.log
 const char *phone_dir(void);               // /data/fruitbasket/apps/<slug>: the app's files, log + triggers
 

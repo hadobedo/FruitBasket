@@ -24,10 +24,7 @@
 #endif
 
 #define DIR FB_APPS "/" APP_SLUG
-struct notify_req { char pad[45]; char message[3075]; };   // (the payload SDK's hello_world sample's layout)
-int sceKernelSendNotificationRequest(int, struct notify_req *, size_t, int);
-// the plain popup phoned sends too (shows over a game; the sceNotificationSend toast didn't show)
-static void notify(const char *msg) { struct notify_req r; memset(&r, 0, sizeof r); snprintf(r.message, sizeof r.message, "%s", msg); sceKernelSendNotificationRequest(0, &r, sizeof r, 0); }
+#include "fbnotify.h"
 static int put_in(const char *dir, const char *name, const uint8_t *b, size_t n) {
     char tmp[160], dst[160]; snprintf(tmp, sizeof tmp, "%s/.%s.tmp", dir, name); snprintf(dst, sizeof dst, "%s/%s", dir, name);
     FILE *f = fopen(tmp, "wb"); if (!f) return -1;
@@ -65,6 +62,6 @@ int main(void) {
     snprintf(msg, sizeof msg, r ? "%s %s: install failed" : s ? "%s %s installed (not started: no ELF loader on 9021)" : "%s %s installed", APP_NAME, APP_VERSION);
 #endif
     if (lg) { fprintf(lg, "%s (FruitBasket %s, %u bytes)\n", msg, FB_VERSION, (unsigned)APP_ELF_SIZE); fclose(lg); }
-    notify(msg);
+    fb_notify_send(msg);
     return r;
 }

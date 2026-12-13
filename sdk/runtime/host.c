@@ -2531,9 +2531,8 @@ static void guard_tick(double t) {
 // running name, "clean" asks it through <dir>/stop; once it's gone the new one is sent ("game": with the next game).
 // No "stop" or "update": it can't be replaced, it starts after a restart. <dir>/started (fbutil.h fb_started_put) holds
 // the file last sent; with none (an older phoned, or sent by hand), an app.elf newer than <dir>/booted counts as changed.
-struct notify_req { char pad[45]; char message[3075]; };   // (the payload SDK's hello_world sample's layout)
-int sceKernelSendNotificationRequest(int, struct notify_req *, size_t, int);
-static void notify(const char *msg) { struct notify_req r; memset(&r, 0, sizeof r); snprintf(r.message, sizeof r.message, "%s", msg); sceKernelSendNotificationRequest(0, &r, sizeof r, 0); L("notified: %s", msg); }
+#include "fbnotify.h"
+static void notify(const char *msg) { fb_notify_send(msg); L("notified: %s", msg); }
 #define UPD_WAIT 20.0   // seconds for the old copy to end
 enum { UPD_NONE, UPD_ENDING, UPD_GAME, UPD_STUCK, UPD_NEVER };
 static int file_sha(const char *path, char h[65]) {
