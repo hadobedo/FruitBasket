@@ -258,6 +258,24 @@ for the screen, like animations, there), `PHONE_EV_GAME` when the game process c
 
 The rest is plain C on the PS5 payload SDK: sockets, files and threads all work.
 
+### Settings
+
+Read settings in `app_init` and change them in `app_event` (any thread works):
+
+```c
+int volume = phone_pref_int("volume", 80);
+char name[64];
+phone_pref_text("station", name, sizeof name, "Radio");
+phone_pref_set_int("volume", volume + 1);
+phone_pref_set_text("station", "Jazz");
+```
+
+The first read or change loads `settings.txt` in your app's folder, one `key=value` per line. Missing keys and
+bad numbers give you the default. Changes save together half a second after the last change and when the app stops.
+Call `phone_pref_save()` to save now. Set and save return 0 on success or -1 on failure.
+
+Up to 64 settings. Keys are 1–63 bytes without `=`. Values can be empty or up to 255 bytes. Keep both on one line.
+
 ### App audio
 
 Players set the TV and controller volume and the controller delay in

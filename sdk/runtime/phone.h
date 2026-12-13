@@ -14,6 +14,7 @@
 // (The models are shared by all apps: the host shows the values of the app whose grid entry has focus.)
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 
 // ---- implemented by the app ----
 void app_init(void);             // once, when the payload starts (the host or the game may not be running yet)
@@ -80,6 +81,14 @@ int phone_repeat(void);                    // in app_event(): how many times the
                                            // rising while the button is held or tapped fast. Fine steps at 0, coarse later
 void phone_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   // -> <dir>/<slug>.log
 const char *phone_dir(void);               // /data/fruitbasket/apps/<slug>: the app's files, log + triggers
+
+// Settings (any thread): loaded on first use, saved half a second after the last change. Set and save return 0 or -1.
+int phone_pref_int(const char *key, int fallback);
+void phone_pref_text(const char *key, char *buf, size_t n, const char *fallback);
+int phone_pref_set_int(const char *key, int value);
+int phone_pref_set_text(const char *key, const char *value);
+int phone_pref_save(void);                 // write pending changes now
+
 void phone_require(int i, int met);        // requirement i of App(requires=...) is there (1) or missing (0): while one
                                            // is missing (for 3 s) the app shows its "Needs" screen; unreported = met
 int phone_needs(void);                     // 1 while the Needs screen is up

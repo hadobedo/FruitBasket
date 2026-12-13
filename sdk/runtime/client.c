@@ -2,6 +2,8 @@
 // icon, events, screen file) with the phone host (phoned) over UDP (proto.h), keeps it registered, sends its values and
 // calls app_event() for its button events. See phone.h and docs/apps.md.
 #include <stdint.h>
+#include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -71,6 +73,89 @@ void phone_log(const char *fmt, ...) {
 }
 #define L phone_log
 const char *phone_dir(void) { return DIR; }
+
+// ---- settings ----
+#define PREF_FILE DIR "/settings.txt"
+static pthread_mutex_t pref_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct pref { char key[64], value[256]; } prefs[64];
+static int nprefs, prefs_loaded;
+static double prefs_due;
+
+static struct pref *pref_find(const char *key) {
+    for (int i = 0; i < nprefs; i++) if (!strcmp(prefs[i].key, key)) return &prefs[i];
+    return NULL;
+}
+static int pref_put(const char *key, const char *value) {
+    if (!*key || strpbrk(key, "=\r\n") || strlen(key) >= sizeof prefs[0].key ||
+        strpbrk(value, "\r\n") || strlen(value) >= sizeof prefs[0].value) return -1;
+    struct pref *p = pref_find(key);
+    if (p && !strcmp(p->value, value)) return 0;
+    if (!p) {
+        if (nprefs == 64) return -1;
+        p = &prefs[nprefs++]; strcpy(p->key, key);
+    }
+    strcpy(p->value, value); return 1;
+}
+static void prefs_load(void) {
+    if (prefs_loaded) return;
+    prefs_loaded = 1;
+    FILE *f = fopen(PREF_FILE, "r"); if (!f) return;
+    char line[sizeof(struct pref) + 3];
+    while (fgets(line, sizeof line, f)) {
+        if (!strchr(line, '\n') && !feof(f)) {
+            int c; while ((c = fgetc(f)) != EOF && c != '\n') {}
+            continue;
+        }
+        line[strcspn(line, "\r\n")] = 0;
+        char *eq = strchr(line, '=');
+        if (eq) { *eq = 0; pref_put(line, eq + 1); }
+    }
+    fclose(f);
+}
+void phone_pref_text(const char *key, char *buf, size_t n, const char *fallback) {
+    pthread_mutex_lock(&pref_lock); prefs_load();
+    struct pref *p = pref_find(key);
+    snprintf(buf, n, "%s", p ? p->value : fallback);
+    pthread_mutex_unlock(&pref_lock);
+}
+int phone_pref_int(const char *key, int fallback) {
+    char buf[sizeof prefs[0].value], *end;
+    phone_pref_text(key, buf, sizeof buf, "");
+    long v = strtol(buf, &end, 10);
+    return end == buf || *end || v < INT_MIN || v > INT_MAX ? fallback : (int)v;
+}
+int phone_pref_set_text(const char *key, const char *value) {
+    pthread_mutex_lock(&pref_lock); prefs_load();
+    int changed = pref_put(key, value);
+    if (changed > 0) prefs_due = phone_now() + 0.5;
+    pthread_mutex_unlock(&pref_lock);
+    return changed < 0 ? -1 : 0;
+}
+int phone_pref_set_int(const char *key, int value) {
+    char buf[16]; snprintf(buf, sizeof buf, "%d", value);
+    return phone_pref_set_text(key, buf);
+}
+static int prefs_flush(double now, int force) {
+    pthread_mutex_lock(&pref_lock);
+    int ok = 1;
+    if (prefs_due && (force || now >= prefs_due)) {
+        char tmp[sizeof PREF_FILE + 32]; snprintf(tmp, sizeof tmp, PREF_FILE ".%d.tmp", (int)getpid());
+        FILE *f = fopen(tmp, "w");
+        ok = f != NULL;
+        if (f) {
+            for (int i = 0; ok && i < nprefs; i++) ok = fprintf(f, "%s=%s\n", prefs[i].key, prefs[i].value) >= 0;
+            ok = ok && !fflush(f) && !fsync(fileno(f));
+            if (fclose(f)) ok = 0;
+            if (ok) ok = !rename(tmp, PREF_FILE);
+            if (!ok) unlink(tmp);
+        }
+        prefs_due = ok ? 0 : now + 5;
+    }
+    pthread_mutex_unlock(&pref_lock);
+    return ok ? 0 : -1;
+}
+int phone_pref_save(void) { return prefs_flush(phone_now(), 1); }
+
 static int g_codest;
 int phone_code_status(void) { return g_codest; }
 uint64_t phone_code_alloc(const char *tag, uint32_t len, uint64_t near) {
@@ -499,8 +584,10 @@ int main(void) {
         if (!g_reg) { if (t - treg > 1) { treg = t; send_reg(); } }
         app_tick(t);   // then its values go out in the same tick, not the next one
         if (g_reg) { if (t - tvals > 5) { tvals = t; send_values(1); } else send_values(0); }   // all again now and then (UDP)
+        if (prefs_flush(t, 0)) L("could not save settings, retrying in 5 seconds");
         game_tick(t); needs_tick(t); screen_tick(t); pics_tick(t);
     }
+    if (phone_pref_save()) L("could not save settings on stop");
     struct ph_hdr b; hdr(&b, PH_BYE, sizeof b); tx(&b, sizeof b);
     L("---- %s stop", APP_NAME); log_close();
     return 0;
