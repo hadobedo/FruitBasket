@@ -566,7 +566,7 @@ static void render_list(void) {
     A2[0][0] = A2[1][0] = C2[0][0] = C2[1][0] = 0;
     static char icon[ROWS][128];
     pthread_mutex_lock(&g_mu); int nsrc = g_nsrc; struct src srcs[MAXSRC]; memcpy(srcs, g_src, sizeof srcs);
-    int napps[MAXSRC] = {0}; pthread_mutex_lock(&g_mu); for (i = 0; i < MAXSRC && i < g_nsrc; i++) napps[i] = napps_of(g_pkg, g_npkg, i); pthread_mutex_unlock(&g_mu);
+    int napps[MAXSRC] = {0}; for (i = 0; i < MAXSRC && i < g_nsrc; i++) napps[i] = napps_of(g_pkg, g_npkg, i);   // (g_mu is held)
     pthread_mutex_unlock(&g_mu);
     total = g_page == 1 ? g_nview : g_page == 2 ? g_niv : nsrc;
     if (g_off[g_page] >= total) g_off[g_page] = total ? (total - 1) / ROWS * ROWS : 0;

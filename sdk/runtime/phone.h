@@ -80,9 +80,10 @@ int phone_repeat(void);                    // in app_event(): how many times the
                                            // before this one, each within PHONE_REPEAT_S (0.35 s): 0 = a fresh press,
                                            // rising while the button is held or tapped fast. Fine steps at 0, coarse later
 int phone_notify(const char *message);   // PS5 popup. 0 submitted, -2 rate limited (one per 3 seconds), other errors nonzero
-// The game's own notifications (FruitBasket 0.2.9 hosts with PH_CAP_TOAST; off until console-tested): a toast at the top
+// The game's own notifications (FruitBasket 0.2.9 hosts with PH_CAP_TOAST; players can turn them off: phoned/no_toasts): a toast at the top
 // right (title and body, ~5 s) or the help text box at the top left. One per 2 seconds across every app. UTF-8, up to
-// 255 bytes each (cut at a character). Returns at once: 0 = phoned has it and shows it within a few frames (or drops it
+// 255 bytes each (cut at a character). Returns once phoned answers (a few ms; ~2.4 s when it's gone: call it off
+// the main loop if that matters): 0 = phoned has it and shows it within a few frames (or drops it
 // when the game isn't in play within 5 s), else PHONE_TOAST_*.
 #define PHONE_TOAST_LIMITED (-2)   // one per 2 seconds (every app together)
 #define PHONE_TOAST_BUSY    (-3)   // another app's is on its way

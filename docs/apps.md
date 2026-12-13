@@ -201,7 +201,7 @@ player types, then presses Done or backs out. Call it from `app_tick` or `app_ev
 keyboard closes you get `PHONE_EV_TEXT`:
 
 ```c
-phone_text_input("Search songs", "", 64);           // 0: it's opening
+if (phone_text_input("Search songs", "", 64) != 0) show_error();   // BUSY / FAILED right away; 0: opening
 
 void app_event(int ev) {
     if (ev == PHONE_EV_TEXT) {
@@ -399,7 +399,8 @@ show one after another.
 
 Don't post more than you need: the game shows one at a time, and toasts from all apps share the same 2-second limit.
 
-Both return at once. `0` means FruitBasket has it and the game should show it within a few frames. If the game isn't
+Both return as soon as FruitBasket answers, normally in a few milliseconds (about 2.4 seconds if FruitBasket isn't
+running). `0` means FruitBasket has it and the game should show it within a few frames. If the game isn't
 in play yet (still loading), it's dropped after 5 seconds. Otherwise you get one of these:
 
 | Result | Why |
