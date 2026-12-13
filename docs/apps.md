@@ -156,7 +156,40 @@ Rich labels (`rich=True`) take the game's codes: `~n~` new line, `~COLOR_PHONE_O
 
 A text holds up to 511 bytes, and `~n~` breaks the line, so a list is one multi-line label over a column of focusable
 rows. A line of text is 51 units tall at 38 pt. Make each row a whole number of lines tall, or the text drifts off
-the rows. See FruityMusic's `phone/layout.py` ([FruityMusic](https://github.com/hadobedo/FruityMusic)).
+the rows. See FruityMusic's `phone/layout.py` ([FruityMusic](https://github.com/hadobedo/FruityMusic)). With
+FruitBasket 0.2.9 you can use a real list instead (see [Lists](#lists)).
+
+### Lists
+
+`list_view('LIST_Songs', rows=24, icons=[...], value='number')` puts a list on the page. It has up to 32 rows and you
+fill them from C. Each row has an icon, a title, a second line and a value on the right. The D-pad steps through the
+rows and the page scrolls with the selector.
+
+```c
+phone_list_row(0, i, 2, "Apples", "Row 1 of 24");   // icon 2 = the second of icons=[...], 0 = no icon
+phone_list_value(0, i, 7);                          // the number on the right
+phone_list_count(0, 12);                            // rows 0-11 show, the rest are hidden
+phone_list_focus(0, 0);                             // move the selector to row 0
+```
+
+In `app_event()`, Cross on a row gives `PHONE_EV_ROW(i)` and the selector landing on a row gives
+`PHONE_EV_ROW_FOCUS(i)`. Check them with `PHONE_EV_IS_ROW(ev)` / `PHONE_EV_IS_ROW_FOCUS(ev)` and get the row with
+`PHONE_EV_ROW_OF(ev)`. They don't count toward your 96 events.
+
+- `icons`: game texture names or `app.picture()` names
+- `value`: `None`, `'number'` (up to `value_max`), `'time'` (milliseconds as m:ss) or `'meter'` (a bar out of `value_max`)
+- `empty='Nothing here yet'` shows a text while there are no rows. `subtitle=False` drops the second line,
+  `chevron=False` the arrow
+- `row=` draws your own row content instead (see the docstring in [ui.py](../sdk/layout/phonekit/ui.py))
+
+Texts are up to 255 bytes each. Only change what changed: the rows go out a few at a time, and setting a row to the
+same text again costs nothing.
+
+One list per app. The rows belong to FruitBasket and every app shares them, so the app on screen gets them.
+Lists need FruitBasket 0.2.9, and the build adds that requirement. On an older FruitBasket the app shows its Needs
+screen. To show something else there, use `list_view(..., required=False)` and check `phone_lists_supported()`.
+
+`apps/listdemo` is a full example. Preview it with `python3 sdk/tools/render.py apps/listdemo --rows 8`.
 
 ### Pages
 
@@ -444,6 +477,8 @@ its bytes from the game's eboot. Payloads use `fb_sym(pid, name)` from [fbgame.h
   the first eight loads per game, FruitBasket's swaps and failures. Delete the file and restart the host to turn it off
 - Chasing a console crash: create an empty `/data/fruitbasket/phoned/logsync` and restart the host. Each log line then
   goes to the drive at once, so the end of the log survives. It writes a lot, so delete the file when you're done
+- Lists acting up: create an empty `/data/fruitbasket/phoned/no_rows` and restart the host. Lists are then off, and
+  apps with a list show their Needs screen. Delete the file and restart the host to turn them back on
 - Stop an app: create the file `/data/fruitbasket/apps/<slug>/stop`. Stop the host: `/data/fruitbasket/phoned/stop`
 - Name the UI files the game loaded: `python3 sdk/tools/loadid.py phoned.log`
 
@@ -453,6 +488,7 @@ its bytes from the game's eboot. Payloads use `fb_sym(pid, name)` from [fbgame.h
 - 6 ints and 10 texts per app (text 3 belongs to the card app only), each text up to 511 bytes. Long text needs
   several labels: FruitBasket's README page splits a README into sections and pages (`apps/fruitbasket`)
 - 96 events per app, 16 pages per single-screen app
+- one list per app, up to 32 rows (FruitBasket 0.2.9, see [Lists](#lists))
 - no native calls or shared game addresses in the SDK yet: see [the plan](game-api.md)
 - ints 4–6, texts 6–9, events past 32, pages past 8 and `ui.PAGE2()` need FruitBasket 0.2.0. The build lists what
   needs it and adds the requirement: on an older FruitBasket the app shows its Needs screen. `phone_page()` is

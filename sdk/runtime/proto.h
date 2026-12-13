@@ -40,6 +40,7 @@
 #define PH_EV_HIDDEN 0xF5      // it went away: the app left (home screen, another app), the game's phone gone
 #define PH_MAXPAGES 8          // screens per app (pages: tabs, About); the screen file is their concatenation
 #define PH_VPAGES   16         // pages of a single-screen app (panels of one screen; PH_CAP_EXT hosts, else 8)
+#define PH_CAP_ROWS        0x1000 // PH_ROW / PH_ROWS: list rows (ui.list_view) on the host's row models (FruitBasket 0.2.9)
 #define PH_CAP_HOOKW        0x400 // PH_HOOKW: phoned writes a payload's jump at its hook site in the game's code (0.2.9)
 #define PH_CAP_NATIVE       0x200 // PH_NATIVE: native calls through phoned's queue (FruitBasket 0.2.9)
 #define PH_CAP_AUDIO        0x100 // audiod ready
@@ -128,6 +129,18 @@ struct ph_ack { struct ph_hdr h; uint32_t app_id; uint8_t have_screen, live, foc
 #define PH_ACK_V5 offsetof(struct ph_ack, shown)  // an ack with the game, without shown (0.2.0 .. 0.2.3)
 struct ph_pad { struct ph_hdr h; uint32_t sequence; uint16_t held; uint8_t active, pad; };
 struct ph_event { struct ph_hdr h; uint8_t ev, pad[3]; };
+#define PH_EV_ROW       0x60   // list rows (PH_CAP_ROWS hosts, only to apps that sent PH_ROWS): Cross on row pad[0]
+#define PH_EV_ROW_FOCUS 0x61   // row pad[0] got the selector
+
+// List rows (PH_CAP_ROWS): one list per app (ui.list_view), up to PH_ROWS_MAX rows. The host keeps the latest of each
+// row per app and writes the shown app's into its row models (PhoneRow0.., PhoneList). Resend now and then (UDP); the
+// same values again change nothing. ROWS: how many rows show (the rest are hidden) and a selector move (focus_seq
+// changed: move it to row focus). Sent once the ack has PH_CAP_ROWS; an older host ignores both.
+#define PH_ROWS_MAX 32
+#define PH_ROWTEXT  256        // a row's title / second line with the NUL (longer: cut)
+enum { PH_ROW = 32, PH_ROWS };   // app -> host (outside the enum above: room for its own new types)
+struct ph_row { struct ph_hdr h; uint8_t list, row, pad[2]; int32_t icon, value; char text[2][PH_ROWTEXT]; };   // icon: 0 none, i: icons[i - 1]
+struct ph_rows { struct ph_hdr h; uint8_t list, pad[3]; uint32_t count; int32_t focus; uint32_t focus_seq; };
 
 // Code space in the game for any payload (FruitBasket 0.2; fbcode.h): CODE asks for len bytes of executable game memory
 // by tag; CODEACK answers (no registration needed, h.token echoed). The same tag in the same game process gets the same

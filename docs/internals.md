@@ -110,6 +110,29 @@ screen's app list every time the phone opens. App ids are `0x1000 + glyph * 0x40
 icon from that range. The game doesn't name or launch these entries itself, so `homescreen_main` adds a name label and a
 second Cross hotkey, enabled only while one of ours has focus.
 
+## Lists
+
+`ui.list_view` binds to 33 more objects of the same class, made by phoned the first time an app with a list sends its
+rows (`PH_ROW` / `PH_ROWS`, `host.c` "list rows"): `PhoneRow0`..`PhoneRow31` (+8 int: 0 hidden, 1 shown, 1 + i icon i;
++0x18 int the value; +0x10 the title, +0x20 the second line) and `PhoneList` (+8 the selector's row, +0x18 how many
+rows show). They're made one at a time through the NT cave's allocation (AREQ 1, ASEL 2, the grid's GC root slot), so
+the NT cave didn't change. Their handle entries are kept at RENT with RID set: a phoned started later in the same game
+adopts them (their names are taken). Every app shares them; the app on screen has its rows in them.
+
+The writes go through the always-on hook, not the notify cave (it's full): the R cave (`r.asm`, at `0x805afc00`) runs
+from the PP hook while RREQ is 1 and applies up to 16 entries `{object << 16 | field, int or text buffer}` from RDST
+(texts from 8 buffers of 0x80 at RTXT, the RawText builder, barrier and notice as for app values). An entry whose
+object isn't live is skipped and counted in RMISS; phoned sends it again. phoned never waits on it: it writes the next
+request once RREQ is back to 0. A row's texts go in before its ints, so a row shows with its text. Moving the selector
+writes PhoneList +8 as 63 (no row), the row, then 63 again: `setFocus` acts on a change of its index.
+
+The rows need the PP hook, so `PH_CAP_ROWS` is only in the ack while it's on. phoned turns lists off for the rest of a
+game (no cap: apps with a list show their Needs screen) when an object can't be made, one goes away, the row block isn't
+zero or ours, or 20 requests in a row have skipped entries. `phoned/no_rows` at start turns them off altogether.
+
+Row events: each row is focusable and selectable as `PHONE_ROW_<i>` (and posts `PHONE_ROWF_<i>` when it gets focus).
+phoned sends them to the app on screen as `PH_EV_ROW` / `PH_EV_ROW_FOCUS` with the row in `pad[0]`.
+
 ## Events
 
 A button posts a CELLPHONE script event with its name's hash. The EV cave copies script events to a ring. The host
@@ -288,13 +311,14 @@ second. `fpage_tick` waits for VDONE (`applied()`), not for the write.
 | `0xea8–0xee0` | native call: NCCTX, NCDONE |
 | `0xee0–0xf00` | springboards: SBIN, SBEN (4 × u32 each: nt, load, ev, wk) |
 | `0xf00–0x1080` | notices, model requests |
+| `0x1100–0x1800` | list rows, past CTL_N in the same free page: RREQ, RDONE, RMISS, RID; RDST (16 entries), RENT (33 handle entries), RTXT (8 × 0x80). phoned checks it once a game: zero or ours (RID) |
 
 A 0.2.0 host keeps 0x3d0–0x420 across a layout reset. An older host taking over in the same game session keeps only
 0x3d0–0x400 and zeroes PhoneExt's and PhoneExt2's GC root slots: going back to an older phoned needs a game restart.
 
 Caves: phoned's code is in the top 8 KB of the code space below (`spring.inc`): springboards `0x805ae000`, always-on
 springboard `0x805ae100`, NT `0x805ae200`, G `0x805aea00`, LOAD `0x805af100`, EV `0x805af500`, WK `0x805af600`, PP
-`0x805af700` (to `0x805af8c0`; the rest is room to grow). The host only writes a cave whose area is free or already
+`0x805af700` (to `0x805af8c0`; up to `0x805afc00` is room to grow), R `0x805afc00` (list rows, to `0x805aff00`). The host only writes a cave whose area is free or already
 holds our code, and only when that module is the known build. Before 0.2.0 phoned's code was in the eboot's code
 padding (`0x9369b00`–`0x936bbc0`; the eboot is mapped at `0x400000`, its padding is `0x93692dc`–`0x936c000`), which is
 also where VI-Patch, GTAVI Unlock FPS and frame generation put theirs (their lists use eboot-relative addresses:

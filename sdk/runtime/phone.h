@@ -142,4 +142,18 @@ int phone_native(uint64_t fn, const uint64_t *args, int argc, uint64_t ret[3], u
 uint64_t phone_sym(const char *name);       // its address in this game, 0: not in the table / not this build's / not
                                            // checked yet. Look names up once per game (PHONE_EV_GAME), after phone_syms_ready
 int phone_syms_ready(void);                // 1 once phoned has checked this game's addresses (a second or so after it starts)
+// ---- lists (ui.list_view in layout.py; FruitBasket 0.2.9 hosts: PH_CAP_ROWS). One list per app, up to 32 rows, each
+// an icon, a title, a second line and a value. Set them any time: the client keeps the latest and sends what changed.
+#define PHONE_ROWS_MAX 32
+#define PHONE_EV_ROW(i)        (0x100 + (i))   // event: Cross on row i
+#define PHONE_EV_ROW_FOCUS(i)  (0x140 + (i))   // event: row i got the selector (ui.list_view(focus_events=True))
+#define PHONE_EV_IS_ROW(ev)        ((ev) >= 0x100 && (ev) < 0x100 + PHONE_ROWS_MAX)
+#define PHONE_EV_IS_ROW_FOCUS(ev)  ((ev) >= 0x140 && (ev) < 0x140 + PHONE_ROWS_MAX)
+#define PHONE_EV_ROW_OF(ev)    ((ev) & 0x3f)   // the row of either
+void phone_list_count(int list, int count);   // rows 0..count-1 show, the rest are hidden (list: 0)
+void phone_list_row(int list, int row, int icon, const char *title, const char *subtitle);   // icon: 0 none, i: the
+                                           // list's icons[i - 1] (layout.py); texts up to 255 bytes (cut at a character)
+void phone_list_value(int list, int row, int32_t v);   // the row's value (ui.list_view(value=...): a number, m:ss, a bar)
+void phone_list_focus(int list, int row);  // move the selector to the row (while the list has it)
+int phone_lists_supported(void);           // 1: the host shows lists (PH_CAP_ROWS); 0: older, or lists are off there
 // triggers the client handles: <dir>/stop (leave the phone and exit)

@@ -8,6 +8,7 @@
   python3 render.py --tree          # also print the laid-out tree (type, name, x/y/w/h in screen units)
   python3 render.py --focus BTN_NEXT | --focus none
   python3 render.py --sample TITLE="Some Song" --sample STATUS="Paused"
+  python3 render.py --rows 3         # a ui.list_view with 3 sample rows (default 6; 0: empty)
 
 Source choice: by default the deployed bytes (out2/app_sandbox_main.rbf) are parsed with rbftree.parse. That is the
 exact file the console gets, it already contains the surrounding game screen (header grid, scroll viewer) that
@@ -235,8 +236,22 @@ def text_look(e):
     if e.point_size: st['size'] = e.point_size * POINT_SCALE
     if e.color: st['color'] = color_of(e.color)
     return st
+TEXTS = {}                  # 'Model.field' -> text a RawText binding shows (sample list rows: --rows)
+INTS = {}                   # 'Model.field' -> int, for bindings shown as text (the list rows' values)
+def bound_text(e):
+    for m, p, conv in e.bindings:
+        if m != 'RawText': continue
+        if p in TEXTS: return TEXTS[p]
+        if p in INTS:
+            v, ct = INTS[p], attrs(conv).get('type') if conv is not None else None
+            if ct == 'rage__fwuiTimeStringValueConversion': return '%d:%02d' % (v // 60000, v // 1000 % 60)
+            mx = attrs(conv).get('MaxValue') if conv is not None else None
+            return str(min(v, mx) if mx is not None else v)
+    return None
 def display_text(e):
-    if e.raw_text is not None:
+    b = bound_text(e)
+    if b is not None: s = b
+    elif e.raw_text is not None:
         s = re.sub(r'@@JFM_(\w+)@@', lambda m: SAMPLE.get(m.group(1), m.group(0)), e.raw_text)
     elif e.loc_text is not None: s = '[' + e.loc_text + ']'
     else: s = ''
@@ -254,7 +269,9 @@ class Layout:
     def shown(self, e):
         """Rendered?  Visible=false collapses; a Visible binding to *.focusable.Focused shows only on the focused
         one; a Visible binding to an int seeded with --int shows while its comparison holds (unseeded: ignored)."""
-        if e.visible is False: return False
+        if e.visible is False:   # hidden until a binding says so: shown when a seeded int's comparison holds
+            return any(m == 'Visible' and p in self.values for m, p, conv in e.bindings) and \
+                all(bool_of(conv, self.values[p]) for m, p, conv in e.bindings if m == 'Visible' and p in self.values)
         for m, p, conv in e.bindings:
             if m != 'Visible': continue
             if p and p.endswith('focusable.Focused'):
@@ -270,7 +287,10 @@ class Layout:
             if m == 'Alpha' and p in self.values: return mapped(conv, self.values[p]) / 100.0
         return 1.0 if e.alpha is None else e.alpha / 100.0
 
-    def takes_space(self, e): return e.visible is not False   # bound visibility (focus ring) keeps its slot
+    def takes_space(self, e):   # bound visibility (focus ring) keeps its slot; a hidden list row shown by a seeded int takes one
+        if e.visible is False: return self.shown(e)
+        if any(m == 'Visible' and p in self.values and p.startswith('PhoneRow') for m, p, c in e.bindings): return self.shown(e)
+        return True
 
     def measure(self, e, aw, ah):
         if not self.takes_space(e): e.desired = (0, 0); return 0, 0
@@ -423,6 +443,28 @@ def mapped(conv, v):
     if v not in table: return int(attrs(conv).get('Default', 100))
     return table[v]
 
+def tex_of(conv, v):
+    """An int -> texture name dictionary converter (ui.icon_map): the texture for v."""
+    d = s_kid(conv, 'Dictionary') if conv is not None else None
+    for it in (s_kids(d, 'Item') if d is not None else []):
+        if str(attrs(it).get('key')) == str(v): return s_text(it)
+    return None
+def sample_rows(root, n):
+    """--rows: seed a ui.list_view's row models (PhoneRow<i>, PhoneList) with n sample rows."""
+    paths = {p for e in root.walk() for m, p, c in e.bindings if p}
+    if not any(p.startswith('PhoneRow') for p in paths): return {}
+    icons = max((len(s_kids(s_kid(c, 'Dictionary'), 'Item')) for e in root.walk() for m, p, c in e.bindings
+                 if m == 'TiledTextureId' and p and p.startswith('PhoneRow') and c is not None and s_kid(c, 'Dictionary') is not None), default=0)
+    names = ['Apples', 'Bananas', 'Cherries', 'Dates', 'Figs', 'Grapes', 'Kiwis', 'Lemons']
+    vals = {'PhoneList._widgetSubheaderText': n, 'PhoneList._widgetHeaderText': 63}
+    for i in range(32):
+        vals['PhoneRow%d._widgetHeaderText' % i] = (1 + (1 + i % icons if icons else 0)) if i < n else 0
+        vals['PhoneRow%d._widgetSubheaderText' % i] = (i * 7) % 23 if i < n else 0
+        TEXTS['PhoneRow%d._widgetHeaderRawText' % i] = '%s %d' % (names[i % 8], i + 1)
+        TEXTS['PhoneRow%d._widgetSubheaderRawText' % i] = 'Row %d of %d' % (i + 1, n)
+    INTS.update({k: v for k, v in vals.items() if k.endswith('_widgetSubheaderText') and k.startswith('PhoneRow')})
+    return vals
+
 def emit(e, L, debug, parent_xy, out, used_fonts, depth=0):
     if not L.shown(e): return
     x, y, w, h = e.rect; px, py = parent_xy
@@ -453,7 +495,8 @@ def emit(e, L, debug, parent_xy, out, used_fonts, depth=0):
         if e.value is not None and abs(e.value - METER_MARK) < 1e-6:
             frac = float(SAMPLE['ELAPSED_S']) / max(1.0, float(SAMPLE['TOTAL_S']))
         else:
-            mx = e.maximum or (100.0 if (e.value or 0) > 1 else 1.0); frac = (e.value or 0) / mx
+            val = next((L.values[p] for m, p, c in e.bindings if m == 'Value' and p in L.values), e.value)
+            mx = e.maximum or (100.0 if (val or 0) > 1 else 1.0); frac = (val or 0) / mx
         frac = max(0.0, min(1.0, frac))
         tr, fl = e.meter_track or {}, e.meter_fill or {}
         tcol = color_of(tr.get('color'), '#333'); ta = tr.get('alpha'); ta = 1.0 if ta is None else ta / 100.0   # Alpha read as percent (guess)
@@ -462,7 +505,8 @@ def emit(e, L, debug, parent_xy, out, used_fonts, depth=0):
         inner = ('<div class="mt" style="background:%s;border-radius:%spx"></div>'
                  '<div class="mf" style="width:%s%%;background:%s;border-radius:%spx"></div>') % (rgba(tcol, ta), fmt(rad), fmt(frac * 100), fcol, fmt(rad))
     elif e.type in ('UIImage', 'UIIcon', 'UICircle'):
-        cls.append('ph'); inner = '<span>%s</span>' % html.escape(e.name)
+        tex = next((tex_of(c, L.values[p]) for m, p, c in e.bindings if m == 'TiledTextureId' and p in L.values), None)
+        cls.append('ph'); inner = '<span>%s</span>' % html.escape(tex or e.name)
     if e.type == 'rage__fwuiScrollViewer': style.append('overflow:hidden')
     if e.focusable and e is L.focused: cls.append('focused')
     tip = '%s %s\nrect x=%s y=%s w=%s h=%s\nLP %s ha=%s va=%s%s%s%s' % (
@@ -593,6 +637,7 @@ def main():
     ap.add_argument('--int', action='append', default=[], metavar='PATH=N',
                     help='seed an int for its Visible / Alpha bindings, e.g. --int PhoneApp._widgetHeaderText=11 '
                          '(repeatable; bindings to unseeded ints are ignored)')
+    ap.add_argument('--rows', type=int, default=6, help='sample rows in a ui.list_view (default 6, 0: empty)')
     ap.add_argument('--out', default=None, help='default: <app>/build/preview/app.html')
     ap.add_argument('--scale', type=float, default=0.5, help='display scale of the phone in the HTML (default 0.5)')
     ap.add_argument('--no-png', action='store_true')
@@ -610,6 +655,7 @@ def main():
     if 'PhoneNav._widgetHeaderText' in values: values.setdefault('PhoneExt._widgetHeaderText', values['PhoneNav._widgetHeaderText'])   # (ui.PAGE2: the page again)
 
     root, src = load_tree(args)
+    for k, v in sample_rows(root, max(0, min(32, args.rows))).items(): values.setdefault(k, v)
     focusables = [e for e in root.walk() if e.focusable]
     if args.focus == 'none': focused = None
     elif args.focus:

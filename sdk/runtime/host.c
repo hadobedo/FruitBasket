@@ -90,6 +90,8 @@ _Static_assert(NFILES == 3, "framework files: launcher, home, tile");
 #define PSITE 0x6f5d2e0ull   // always-on (GET_ENTITY_COORDS, pp.asm)
 #define PSITE_025 0x707c1d0ull   // PLAYER_PED_ID: only adopt a previous host's jump, never install one here
 #define PCAVE 0x805af700ull
+#define RCAVE 0x805afc00ull   // list rows (r.asm), called by the always-on hook: written and compared with it
+#define R_MAX 0x300
 static const uint8_t ORIG[8]  = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56};
 static const uint8_t EORIG[8] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56};
 static const uint8_t WORIG[8] = {0xc6, 0x85, 0x5b, 0xfd, 0xff, 0xff, 0x01, 0xc7};
@@ -313,6 +315,7 @@ static const struct hook { const char *name; uint64_t site; const uint8_t *orig;
     { "walker", WSITE, WORIG, 2, WCAVE, 0xc0, WK_HEX, (const char *const[]){ "\xc6\x85\x5b\xfd", 0 } },   // (old: earlier builds' first bytes)
     { "always-on", PSITE, PORIG, 1, PCAVE, 0x1c0, PP_HEX, (const char *const[]){ 0 } } };
 static uint8_t g_hc[NHOOK][0x770], g_gc[G_MAX], g_sb[SB_N], g_sb2[SB2_N]; static int g_hn[NHOOK], g_gn;   // this build's code
+static uint8_t g_rc[R_MAX]; static int g_rn;   // the list rows' code (r.asm)
 static unsigned g_hmask = HCORE;   // the hooks this phoned runs (H_PP: once its site is ours, with this build's springboard)
 static uint64_t sbin(int h) { return h == H_PP ? SBIN2 : SBIN + 4 * h; }
 static uint64_t sben(int h) { return h == H_PP ? SBEN2 : SBEN + 4 * h; }
@@ -324,6 +327,7 @@ static int hooks_decode(void) {
     if (hexb(SB_HEX, g_sb, sizeof g_sb) != SB_N || hexb(SB2_HEX, g_sb2, sizeof g_sb2) != SB2_N) { L("springboards: not %d bytes", SB_N); return -1; }
     for (int h = 0; h < NHOOK; h++) if ((g_hn[h] = hexb(HK[h].hex, g_hc[h], HK[h].max)) < 0) { L("%s code too big for its area", HK[h].name); return -1; }
     if ((g_gn = hexb(G_HEX, g_gc, G_MAX)) < 0) { L("grid code too big for its area"); return -1; }
+    memset(g_rc, 0, sizeof g_rc); if ((g_rn = hexb(R_HEX, g_rc, R_MAX)) < 0) { L("list rows code too big for its area"); return -1; }
     return 0;
 }
 static uint64_t sb_entry(int h) { return h == H_PP ? SPRING2 : SPRING + 0x40ull * h; }
@@ -332,6 +336,7 @@ static uint64_t sb_entry(int h) { return h == H_PP ? SPRING2 : SPRING + 0x40ull 
 static int hook_same(int h) {   // 1: the game has this build's code for hook h (notify: and the grid code it calls)
     uint8_t cur[0x770]; if (prw(HK[h].code, cur, HK[h].max, 0) || memcmp(cur, g_hc[h], HK[h].max)) return 0;
     if (h == H_NT) { uint8_t g[G_MAX]; if (prw(GCAVE, g, G_MAX, 0) || memcmp(g, g_gc, G_MAX)) return 0; }
+    if (h == H_PP) { uint8_t r[R_MAX]; if (prw(RCAVE, r, R_MAX, 0) || memcmp(r, g_rc, R_MAX)) return 0; }   // (the code it calls)
     return 1;
 }
 static int area_free(uint64_t a, int n, const uint8_t *mine, const char *const *old) {   // zero, or our code (this or an earlier build)
@@ -356,6 +361,7 @@ static int hooks_drain(unsigned mask) {   // the hooks in mask off, then wait (<
 static int hooks_on(unsigned mask) { int e = 0; for (int h = 0; h < NHOOK; h++) if (mask >> h & 1) e |= w32(sben(h), 1); return e; }
 static int hook_write(int h) {   // only while hook h is off and drained, or not reachable yet (the whole area: see hook_same)
     if (h == H_NT && prw(GCAVE, g_gc, G_MAX, 1)) return -1;
+    if (h == H_PP && prw(RCAVE, g_rc, R_MAX, 1)) return -1;   // (before the hook that calls it)
     return prw(HK[h].code, g_hc[h], HK[h].max, 1);
 }
 static uint32_t session_new(void) { uint32_t v = (uint32_t)(phone_now() * 1000.0) ^ ((uint32_t)getpid() << 16); return v ? v : 1; }
@@ -512,6 +518,7 @@ static int pp_add(void) {   // its site is the game's own (unreachable code and 
     uint8_t cur[SB2_N], j[8];
     if (prw(SPRING2, cur, SB2_N, 0) || !(allz(cur, SB2_N) || !memcmp(cur, g_sb2, SB2_N))) { L("always-on hook: springboard area not free: off"); return -1; }
     if (!area_free(PCAVE, g_hn[H_PP], g_hc[H_PP], HK[H_PP].old)) { L("always-on hook: code area not free: off"); return -1; }
+    if (!area_free(RCAVE, g_rn, g_rc, (const char *const[]){ 0 })) { L("always-on hook: list rows code area not free: off"); return -1; }
     if (w32(SBEN2, 0) || w32(SBIN2, 0) || hook_write(H_PP)) { L("always-on hook: code write failed: off"); return -1; }
     if (prw(SPRING2, g_sb2, SB2_N, 1) || prw(SPRING2, cur, SB2_N, 0) || memcmp(cur, g_sb2, SB2_N)) { L("always-on hook: springboard write failed: off"); return -1; }
     jmp_at(j, PORIG, PSITE, SPRING2, HK[H_PP].nops);
@@ -1065,6 +1072,188 @@ request_box: {
     }
 }
 
+// ---- list rows (PH_ROW / PH_ROWS, ui.list_view): row models shared by every app, the shown app's rows written ----
+// 33 objects of the models' class, made (one AREQ at a time, through the grid's GC root slot HSLOT3) and named the first
+// time an app with a list registers: PhoneRow0..31 (+8 int: 0 hidden, 1 shown, 1 + i icon i; +0x18 int: the value;
+// +0x10 title, +0x20 second line) and PhoneList (+8 int: the selector's row, RFOCUS_NONE between moves; +0x18 int:
+// how many rows show). Writes go through the always-on hook (r.asm, RREQ), never the notify cave: phoned waits for it
+// to take each request (nothing blocks), and an entry the cave skipped (object not live) is sent again. phoned/no_rows
+// at start, an object that can't be made or a block that isn't usable turn PH_CAP_ROWS off: apps with a list show their
+// Needs screen (or their own text: ui.list_view(required=False)).
+#define NOROWS PDIR "/no_rows"
+#define RREQ  (CTL + 0x1100)   // u32 1 = apply RDST (r.asm; 2 busy, 0 done)
+#define RDONE (CTL + 0x1104)   // u32 (cave) requests applied
+#define RMISS (CTL + 0x1108)   // u32 (cave) entries skipped
+#define RID   (CTL + 0x110c)   // u32 HOST_ID: phoned made this game's row objects (RENT)
+#define RDST  (CTL + 0x1110)   // 16 x {u32 object << 16 | field, u32 int value / RTXT buffer}
+#define RENT  (CTL + 0x1190)   // 33 x u64 handle-table entries
+#define RTXT  (CTL + 0x1300)   // 8 x 0x80 text buffers
+#define RBLK_N 0x700           // the row block: CTL + 0x1100 .. + 0x1800 (past CTL_N, in the same free mapping: ctl.inc)
+#define NRO   (PH_ROWS_MAX + 1)
+#define RO_LIST PH_ROWS_MAX
+#define RFOCUS_NONE 63         // the list's setFocus index between moves (past the rows: nothing to take)
+#define RMISS_MAX 20           // requests in a row with skipped entries: the row objects count as gone
+static int g_rows_off;                     // phoned/no_rows
+static int g_rwant;                        // an app has a list: make the row objects
+static int g_rfail;                        // the rows can't work this game: no PH_CAP_ROWS until the game changes
+static int g_rblk;                         // the row block this game: 0 not checked, 1 ok, -1 not usable
+static int g_rst[NRO], g_rk = -1, g_rretry, g_rmisses; static double g_rt;   // per object: 0 none, 2 making, 4 ready, 9 failed
+static int32_t g_rv[NRO][2]; static uint8_t g_rvset[NRO][2], g_rvsent[NRO][2];   // the shared row values: sent 1 posted, 2 in
+static char g_rtv[NRO][2][PH_ROWTEXT]; static uint8_t g_rtset[NRO][2], g_rtsent[NRO][2];
+static int g_rpend, g_rpn; static uint32_t g_rpmiss; static double g_rpt; static uint16_t g_rpidx[16];   // the request in RREQ: its entries (object << 2 | text << 1 | j)
+static struct approws { uint32_t token; int has, dirty, fnew; int32_t icon[PH_ROWS_MAX], value[PH_ROWS_MAX], focus; uint32_t count, fseq;
+                        char text[PH_ROWS_MAX][2][PH_ROWTEXT]; } g_ar[PH_MAXAPPS];   // each app's rows, as its run (token) sent them
+static uint32_t g_rshown;                  // the token whose rows the models hold
+static int g_rfphase, g_rfrow;             // a selector move: 1 RFOCUS_NONE going in, 2 the row going in, 3 RFOCUS_NONE again
+static int rows_cap(void) { return !g_rows_off && !g_rfail && g_rblk >= 0 && (!g_nt || (g_hmask >> H_PP & 1)); }
+static void rows_set_int(int o, int j, int32_t v) { if (g_rvset[o][j] && g_rv[o][j] == v) return; g_rv[o][j] = v; g_rvset[o][j] = 1; g_rvsent[o][j] = 0; }
+static void rows_set_text(int o, int j, const char *s) {
+    char b[PH_ROWTEXT]; memset(b, 0, sizeof b); strncpy(b, s, sizeof b - 1);
+    if (g_rtset[o][j] && !strcmp(b, g_rtv[o][j])) return;
+    memcpy(g_rtv[o][j], b, sizeof b); g_rtset[o][j] = 1; g_rtsent[o][j] = 0;
+}
+static int rows_applied(int o, int j) { return g_rvset[o][j] && g_rvsent[o][j] == 2; }
+static void rows_game_reset(void) {        // a new game, or the game freed the models: every object and value again
+    memset(g_rst, 0, sizeof g_rst); g_rk = -1; g_rretry = g_rmisses = 0; g_rfail = 0; g_rblk = 0; g_rpend = 0;
+    memset(g_rvset, 0, sizeof g_rvset); memset(g_rtset, 0, sizeof g_rtset); g_rshown = 0; g_rfphase = 0;
+}
+static void rows_receive(struct app *a, int k, ssize_t n, const void *msg) {   // PH_ROW / PH_ROWS of app slot k (its run or the staged one)
+    const struct ph_hdr *h = msg; struct approws *r = &g_ar[k];
+    if (r->token != h->token) { memset(r, 0, sizeof *r); r->token = h->token; }
+    if (!r->has) { r->has = 1; L("app %s has a list%s", a->slug, rows_cap() ? "" : " (lists are off: it shows its Needs screen)"); }
+    g_rwant = 1;
+    if (h->type == PH_ROWS && n >= (ssize_t)sizeof(struct ph_rows)) {
+        const struct ph_rows *m = msg; if (m->list) return;
+        uint32_t c = m->count < PH_ROWS_MAX ? m->count : PH_ROWS_MAX; if (c != r->count) { r->count = c; r->dirty = 1; }
+        if (m->focus_seq != r->fseq) { r->fseq = m->focus_seq; r->focus = m->focus; r->fnew = r->focus >= 0 && r->focus < PH_ROWS_MAX; r->dirty = 1; }
+    } else if (h->type == PH_ROW && n >= (ssize_t)sizeof(struct ph_row)) {
+        const struct ph_row *m = msg; if (m->list || m->row >= PH_ROWS_MAX) return;
+        int i = m->row; char t[2][PH_ROWTEXT]; memcpy(t, m->text, sizeof t); t[0][PH_ROWTEXT - 1] = t[1][PH_ROWTEXT - 1] = 0;
+        if (r->icon[i] != m->icon || r->value[i] != m->value || strcmp(t[0], r->text[i][0]) || strcmp(t[1], r->text[i][1])) {
+            r->icon[i] = m->icon; r->value[i] = m->value; memcpy(r->text[i], t, sizeof t); r->dirty = 1; }
+    }
+}
+static void rows_show(int k) {             // app k's rows into the shared values (texts of hidden rows stay as they are)
+    struct approws *r = &g_ar[k];
+    for (int i = 0; i < PH_ROWS_MAX; i++) {
+        int on = (uint32_t)i < r->count, ic = r->icon[i] < 0 || r->icon[i] > 250 ? 0 : r->icon[i];
+        if (on) { rows_set_text(i, 0, r->text[i][0]); rows_set_text(i, 1, r->text[i][1]); }
+        rows_set_int(i, 0, on ? 1 + ic : 0); rows_set_int(i, 1, r->value[i]);
+    }
+    rows_set_int(RO_LIST, 1, (int32_t)r->count);
+    if (!g_rvset[RO_LIST][0]) { rows_set_int(RO_LIST, 0, RFOCUS_NONE); }
+    if (r->fnew) { r->fnew = 0; g_rfrow = r->focus; g_rfphase = 1; rows_set_int(RO_LIST, 0, RFOCUS_NONE); }
+    r->dirty = 0; g_rshown = r->token;
+}
+static void rows_make(double t) {          // the row objects, one at a time, once an app has a list
+    if (!g_rwant || !rows_cap() || !g_nt || !(g_hmask >> H_PP & 1) || g_gbusy || !live() || g_gstate == 1 || g_gstate == 2) return;
+    for (int k = 2; k < NMODEL; k++) if (g_ust[k] != 4 && g_ust[k] != 9) return;   // the app models first (ui_tick)
+    if (!g_rblk) {
+        int w = ctl_vm_writable(RREQ, RBLK_N); static uint8_t b[RBLK_N];
+        if (!w || dr(RREQ, b, RBLK_N)) { L("list rows: the row block %#llx isn't writable game memory: lists off this game", (unsigned long long)RREQ); g_rblk = -1; return; }
+        uint32_t id; memcpy(&id, b + (RID - RREQ), 4);
+        if (id != HOST_ID && !allz(b, RBLK_N)) { L("list rows: the row block isn't zero and isn't ours: lists off this game"); g_rblk = -1; return; }
+        if (id == HOST_ID && rdw(RREQ) == 1) w32(RREQ, 0);   // (an earlier phoned's request: its values are sent again)
+        g_rblk = 1;
+    }
+    if (g_rk >= 0) {                       // waiting for object g_rk (AREQ 1, ASEL 2: as a grid item)
+        uint32_t r = rdw(AREQ); int o = g_rk;
+        if (r == 1) { waiting("list rows", g_rt, t); return; }
+        if (r == 3) {
+            uint64_t e = handle_entry(HSLOT3);
+            if (e && ent_ok(e) && !w64(RENT + 8 * o, e)) { g_rst[o] = 4; if (o == RO_LIST) L("list rows: %d row models made", NRO); }
+            else { L("list rows: object %d's handle entry not live: lists off this game", o); g_rst[o] = 9; g_rfail = 1; }
+            g_rk = -1; w32(ASEL, 0); w32(AREQ, 9); return;
+        }
+        if (r == 4 || t - g_rt > 10) {     // 4: failed before its name was registered (retried); else stuck in the cave
+            L("list rows: object %d failed (AREQ %u)", o, r); g_rk = -1; w32(ASEL, 0); w32(AREQ, 9);
+            if (r == 4 && g_rretry++ < MRETRY) { g_rst[o] = 0; g_rt = t; return; }
+            g_rst[o] = 9; g_rfail = 1; L("list rows: off this game (apps with a list show their Needs screen)"); return;
+        }
+        return;
+    }
+    int o = 0; while (o < NRO && g_rst[o]) o++;
+    if (o == NRO) {                        // all made: check now and then that they still are
+        static double tc; if (t - tc > 1) { tc = t; for (int i = 0; i < NRO; i++) if (g_rst[i] == 4 && !ent_ok(rq(RENT + 8 * i))) {
+            L("list rows: object %d gone: lists off this game", i); g_rst[i] = 9; g_rfail = 1; } }
+        return;
+    }
+    if (rdw(RID) == HOST_ID && ent_ok(rq(RENT + 8 * o))) {   // (an earlier phoned made it this game: its name is taken)
+        g_rst[o] = 4; if (o == RO_LIST) L("list rows: adopted the row models"); return; }
+    if (g_rretry && t - g_rt < MRETRY_S) return;
+    if (rdw(AREQ) != 9 || rdw(TREQ) || !g_htype || rq(ATYPE) != g_htype) return;
+    char nm[16]; if (o == RO_LIST) snprintf(nm, sizeof nm, "PhoneList"); else snprintf(nm, sizeof nm, "PhoneRow%d", o);
+    uint64_t init[4] = {o == RO_LIST ? 8 : 0, o == RO_LIST ? RFOCUS_NONE : 0, 0, 0};   // (the list: no selector move at its first load)
+    if (w32(RID, HOST_ID) || w64(RENT + 8 * o, 0) || w64(HSLOT3, 0) || dw(AINIT, init, sizeof init) || w32(AZERO, 0x20) || w32(ANAME, joaat_cs(nm)) || w32(ASEL, 2)) return;
+    if (w32(AREQ, 1)) return;
+    g_rk = o; g_rst[o] = 2; g_rt = t;
+}
+static void rows_sync(double t) {          // changed row values -> RDST / RTXT, one request at a time (r.asm)
+    if (g_rblk != 1) return;
+    uint32_t q = rdw(RREQ);
+    if (g_rpend) {
+        if (q) { static double said; if (t - g_rpt > 5 && t - said > 60) { said = t; L("list rows: the always-on hook hasn't taken a request for %.0f s", t - g_rpt); } return; }
+        uint32_t miss = rdw(RMISS); int bad = miss != g_rpmiss;
+        for (int i = 0; i < g_rpn; i++) { int o = g_rpidx[i] >> 2, tx = g_rpidx[i] >> 1 & 1, j = g_rpidx[i] & 1;
+            uint8_t *st = tx ? &g_rtsent[o][j] : &g_rvsent[o][j]; if (*st == 1) *st = bad ? 0 : 2; }
+        g_rpend = 0; g_rmisses = bad ? g_rmisses + 1 : 0;
+        if (g_rmisses >= RMISS_MAX) { L("list rows: the row objects keep missing: lists off this game"); g_rfail = 1; return; }
+    }
+    if (q || g_gbusy) return;
+    uint32_t dst[32] = {0}; int n = 0, nb = 0; uint16_t idx[16];
+    for (int o = 0; o < NRO && n < 16; o++) {
+        if (g_rst[o] != 4) continue;
+        int full = 0;
+        for (int j = 0; j < 2 && !full; j++) if (g_rtset[o][j] && !g_rtsent[o][j]) {
+            size_t len = strlen(g_rtv[o][j]); int need = (int)((len + 1 + 0x7f) / 0x80);
+            if (n == 16 || nb + need > 8) { full = 1; break; }
+            if (dw(RTXT + nb * 0x80, g_rtv[o][j], (size_t)need * 0x80)) return;
+            dst[2 * n] = (uint32_t)o << 16 | (j ? 0x20 : 0x10); dst[2 * n + 1] = (uint32_t)nb; idx[n++] = (uint16_t)(o << 2 | 2 | j); nb += need;
+        }
+        if (full) break;                   // (a row's ints never go in before its texts)
+        for (int j = 0; j < 2 && n < 16; j++) if (g_rvset[o][j] && !g_rvsent[o][j]) {
+            dst[2 * n] = (uint32_t)o << 16 | (j ? 0x18 : 0x08); dst[2 * n + 1] = (uint32_t)g_rv[o][j]; idx[n++] = (uint16_t)(o << 2 | j); }
+    }
+    if (!n) return;
+    g_rpmiss = rdw(RMISS);
+    if (dw(RDST, dst, sizeof dst) || w32(RREQ, 1)) return;
+    for (int i = 0; i < n; i++) { int o = idx[i] >> 2, j = idx[i] & 1; if (idx[i] & 2) g_rtsent[o][j] = 1; else g_rvsent[o][j] = 1; g_rpidx[i] = idx[i]; }
+    g_rpn = n; g_rpend = 1; g_rpt = t;
+}
+static void rows_tick(double t) {
+    if (g_rows_off) return;
+    rows_make(t);
+    if (g_active >= 0 && A[g_active].used && g_ar[g_active].has && g_ar[g_active].token == A[g_active].token &&
+        (g_ar[g_active].dirty || g_rshown != A[g_active].token)) rows_show(g_active);
+    // a selector move: setFocus acts on a change of its index, so RFOCUS_NONE first, then the row, then RFOCUS_NONE (a
+    // later screen load then moves nothing)
+    if (g_rfphase == 1 && rows_applied(RO_LIST, 0)) { rows_set_int(RO_LIST, 0, g_rfrow); g_rfphase = 2; }
+    else if (g_rfphase == 2 && rows_applied(RO_LIST, 0)) { rows_set_int(RO_LIST, 0, RFOCUS_NONE); g_rfphase = 0; }
+    rows_sync(t);
+}
+static uint32_t g_rowh[PH_ROWS_MAX], g_rowfh[PH_ROWS_MAX];   // the rows' events: PHONE_ROW_<i> (Cross), PHONE_ROWF_<i> (focus)
+static void row_event_send(struct app *a, int ev, int row) {
+    struct ph_event m; memset(&m, 0, sizeof m);
+    m.h.type = PH_EVENT; m.h.ver = PH_VER; m.h.len = sizeof m; m.h.token = a->token; strncpy(m.h.slug, a->slug, sizeof m.h.slug - 1); m.ev = (uint8_t)ev; m.pad[0] = (uint8_t)row;
+    sendto(g_sock, &m, sizeof m, 0, (const struct sockaddr *)&a->addr, sizeof a->addr);
+    if (ev == PH_EV_ROW) lag_sent();
+}
+static int rows_event(const uint32_t e4[4]) {   // a list row's Cross or focus: 1 if it was one (the shown app's, if it has a list)
+    if (!g_rowh[0]) for (int i = 0; i < PH_ROWS_MAX; i++) { char b[24]; snprintf(b, sizeof b, "phone_row_%d", i); g_rowh[i] = joaat(b); snprintf(b, sizeof b, "phone_rowf_%d", i); g_rowfh[i] = joaat(b); }
+    int ev = -1, row = 0;
+    for (int i = 0; i < PH_ROWS_MAX && ev < 0; i++) {
+        if (e4[1] == EV_FOCUS && e4[2] == g_rowfh[i]) { ev = PH_EV_ROW_FOCUS; row = i; }
+        else if (e4[1] == g_rowh[i] || e4[2] == g_rowh[i] || e4[3] == g_rowh[i]) { ev = PH_EV_ROW; row = i; }
+    }
+    if (ev < 0) return 0;
+    struct app *a = g_active >= 0 && A[g_active].used ? &A[g_active] : NULL;
+    if (a && g_ar[g_active].has && g_ar[g_active].token == a->token) {
+        if (ev == PH_EV_ROW) L("list row %d -> %s", row, a->slug);
+        row_event_send(a, ev, row);
+    }
+    return 1;
+}
+
 // ---- walker ring: hint-widget class + app list ----
 static void wk_poll(uint32_t *seen) {
     uint32_t wi = rdw(WIDX); if (wi - *seen > 16) *seen = wi - 16;
@@ -1089,6 +1278,7 @@ static void reply(struct app *a, const struct sockaddr_in *to, int type, const c
     m.h.type = type; m.h.ver = PH_VER; m.h.len = sizeof m; m.h.token = token; strncpy(m.h.slug, slug, sizeof m.h.slug - 1);
     m.caps = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE | PH_CAP_COMMIT | PH_CAP_COMMIT_64K | PH_CAP_NATIVE | PH_CAP_HOOKW; m.game = g_pid > 0 ? g_pid : 0;
     if (audio_until > phone_now()) m.caps |= PH_CAP_AUDIO;
+    if (rows_cap()) m.caps |= PH_CAP_ROWS;
     if (a) { m.app_id = a->id; m.have_screen = a->ready; for (int i = 0; i < a->npics; i++) if (a->pic[i].done) m.pics |= 1u << i; m.live = live() && gobj_of(a->id) != NULL; m.focused = g_focus == 1 && g_active == (int)(a - A); m.shown = (uint8_t)a->shown; }
     if (a && a->legacy_page) {   // #9 builds read bits 2/4/8 as page/visible/pad, not shown/live/commit
         m.caps = PH_CAP_EXT | (a->live_picture ? 2 : 0) | (live_page_visible(a) ? 4 : 0) | (a->live_pad ? 8 : 0);
@@ -2266,6 +2456,7 @@ static void net_poll(double t) {
             case PH_INT: if (m.i.i == PH_I_CARD_HOTKEY) s->card_hotkey = m.i.v != 0; else if (m.i.i == PH_I_CARD_SHOW) s->card_off = !m.i.v; else if (m.i.i < PH_INTS) s->iv[m.i.i] = m.i.v; break;
             case PH_TEXT: if (m.x.i < PH_TEXTS) { m.x.s[PH_TEXTLEN - 1] = 0; memcpy(s->tv[m.x.i], m.x.s, PH_TEXTLEN); } break;
             case PH_PIC: pic_chunk(s, &m.p, n); break;
+            case PH_ROW: case PH_ROWS: rows_receive(s, k, n, &m); break;
             case PH_PING: reply(s, &from, PH_ACK, s->slug, s->token); break;
             case PH_BYE: stage_free(s); break;
             }
@@ -2295,6 +2486,7 @@ static void net_poll(double t) {
                 if (g_card == (int)(a - A)) card_update(); } break;
         case PH_PIC: pic_chunk(a, &m.p, n); break;
         case PH_COMMIT: if (n == (ssize_t)sizeof m.tick) commit_receive(a, &m.tick, t); break;
+        case PH_ROW: case PH_ROWS: rows_receive(a, (int)(a - A), n, &m); break;
         case PH_PING: reply(a, &from, PH_ACK, a->slug, a->token); break;
         case PH_BYE: if (g_stage[a - A].used) { L("app %s: its old run stopped (the new one is coming in)", a->slug); break; }   // (shown until the new one replaces it)
             app_drop((int)(a - A), "stopped"); break;
@@ -2483,6 +2675,8 @@ static void on_event(uint32_t e4[4]) {
     if (g_active >= 0 && A[g_active].single && A[g_active].tabs && (e4[1] == TAB_L1 || e4[1] == TAB_R1)) {
         int t = A[g_active].tabs, c = g_vpage < t ? g_vpage : g_vtab;   // (a sub-page: from its last tab)
         g_inapp = 1; vpage_set(e4[1] == TAB_R1 ? (c + 1) % t : (c + t - 1) % t, e4[1] == TAB_R1 ? "R1" : "L1"); return; }
+    // a list row's Cross / focus (ui.list_view: fixed hashes, never a grid focus)
+    if (rows_event(e4)) { if (g_held) { g_held = 0; L("grid focus %08x before a list row's event: ignored", g_hold4[2]); } g_inapp = 1; return; }
     // an app's own focus event (ui uiFocusedScriptEventBehavior, e.g. FruitBasket's rows) comes as EV_FOCUS too, its hash
     // where a grid focus has the app id: the active app's, not the grid's
     if (e4[1] == EV_FOCUS && g_active >= 0) for (int i = 0; i < A[g_active].nev; i++) if (e4[2] == A[g_active].ev[i]) {
@@ -2952,6 +3146,7 @@ int main(void) {
     { char c[64]; int n = snprintf(c, sizeof c, "ctl %#llx %08x\n", (unsigned long long)CTL, CTL_LAYOUT); fb_put(FB_CTL_FILE, c, (size_t)n); }   // (apps: fbutil.h fb_ctl)
     g_icons = access(ICON_OFF, F_OK) && errno == ENOENT;
     L("home icons: %s", g_icons ? "enabled" : "disabled, using the old icons");
+    g_rows_off = !access(NOROWS, F_OK); if (g_rows_off) L("list rows: off (%s): apps with a list show their Needs screen", NOROWS);
     ids_load();
     { struct stat hs; if (!stat(HOSTPKG "/app.elf", &hs) && time(NULL) - hs.st_mtime < 30) { g_store_at = phone_now() + STORE_WAIT; L("just installed: checking the FruitBasket app in %.0f s", STORE_WAIT); } else store_ensure(); audiod_ensure(); }
     guard_load();
@@ -2996,7 +3191,7 @@ int main(void) {
             g_htype = 0; w64(ATYPE, 0);   // the load freed the class too: reading the old one faults the game (exit 0x8b);
                                           // the binding walker finds the new one the next time the phone is used
             g_gbusy = g_focus = 0; g_ngo = 0; g_gdirty = 1; g_tab3 = -2; g_armed = -1; g_inapp = g_held = g_phoneseen = 0; memset(g_iset, 0, sizeof g_iset); memset(g_tset, 0, sizeof g_tset);
-            sync_reset(); set_int(3, 0); card_update();
+            sync_reset(); set_int(3, 0); card_update(); rows_game_reset();
         }
         if (t - tseen > (state == 2 ? 1.0 : 0.02)) {
             tseen = t; pid_t p = find_gta();
@@ -3006,7 +3201,7 @@ int main(void) {
                 ot_game_gone();
                 li = 0xffffffffu; samples = 8;
                 g_pid = p; state = 0; g_mstate = g_mreg = g_gstate = 0; memset(g_ust, 0, sizeof g_ust);
-                g_warm.fn = 0; g_warm.call = 0; g_warm.retry = 0; nq_game_gone();
+                g_warm.fn = 0; g_warm.call = 0; g_warm.retry = 0; nq_game_gone(); rows_game_reset();
                 live_forget();
                 for (int k = 0; k < PH_MAXAPPS; k++) {
                     struct app *a = &A[k]; a->waiting = 0; a->flip = 0;
@@ -3044,7 +3239,7 @@ int main(void) {
         if (phone_trigger("killgame")) { L("killgame: ending game process %d (rc %d)", (int)g_pid, kill(g_pid, SIGKILL)); continue; }
         if (state == 2) edit_poll();      // first: a load is waiting on it
         if (g_warm.fn && gm_prepare(g_warm.slot) < 0) g_warm.retry = t + 5;
-        wk_poll(&wseen); PROF(4); model_tick(t); ui_tick(t); nc_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); PROF(6); pics_tick(t); PROF(7);
+        wk_poll(&wseen); PROF(4); model_tick(t); ui_tick(t); nc_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); rows_tick(t); PROF(6); pics_tick(t); PROF(7);
         if (g_rollreq && state == 2) { g_rollreq = 0; if (!area_roll()) state = 1; }   // the app area is full (place_screen)
         if (state == 1) {   // the buffer comes with the game's next file load: until then everything else runs as usual (events,
             int r = fill();  // values, focus; screens and pages check the buffer themselves), not just the model and grid steps
