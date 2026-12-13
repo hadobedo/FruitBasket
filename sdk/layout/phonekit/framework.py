@@ -122,10 +122,8 @@ def home(pages=False):
         row = rows.kid('Item', r); row.kid('type').check_text('SIZING_TYPE_PIXEL'); row.set_double('size', px)
     # the name labels (the game's and ours) over rows 7 + 8: row 6 stays empty, the app list gets its room
     span = t.named('RECT_HomeScreenBG').kid('DependencyLayoutParams').geta('rowSpan').clone(); span.set_raw(struct.pack('<q', 2))
-    def to_bottom(g):   # (with pages: row 6, right under the icons; the page dots go below it, in the game's row 8)
-        d = g.kid('DependencyLayoutParams')
-        if pages: d.set_int('row', 6)
-        else: d.set_int('row', 7); d.append(span.clone())
+    def to_bottom(g):
+        d = g.kid('DependencyLayoutParams'); d.set_int('row', 7); d.append(span.clone())
         g.kid('SpecializedLayoutParams').kid('rows').kid('Item').set_double('minSize', NAME_H)
     # the game shows no name for an app it doesn't know: a copy of GRD_AppName shows the focused custom app's (text 3)
     nm = t.named('GRD_AppName').clone(); nm.kid('Name').set_text('GRD_CustomAppName')
@@ -269,6 +267,7 @@ PG_SLOTS = 8
 PG_FOCUS_EV = ['PHONE_PG_%d' % i for i in range(PG_SLOTS)]
 PG_TAB = 'HOME_TAB'
 PG_FOCUS_NONE = 127
+PG_DOTS_H = 28.0   # the bottom grid row (16 px without pages) with the page dots in it
 PG_F1, PG_F2 = 0, 64   # the focus value after a page change to page 1 / 2 (home_pages.h HP_FOCUS_P1 / _P2)
 GRID_LIST, GRID_P2 = 4, 9   # the home grid's children: the game's 7 (WPAN_AppList is 4), the card, our name, page 2
 PG_PAINTED = len(GLYPHS) + 1   # a tile's int for an app's painted icon r (after glyph + 1): phoned's NGLYPHS + 1 + r
@@ -327,12 +326,14 @@ def _pages(t, grid, scr, lr):
     # the game's page dots, on our page value: shown with a page 2, dot 1 / 2 lit on page 1 / 2 (dots 3..8: never)
     def rebind(link, path, was):
         p_ = link.kid('BindingSetup').kid('Path'); p_.check_text(was); p_.set_text(path)
-    # (the dots stay in the game's row 8, at the bottom: the name pill is in row 6 above them with pages (to_bottom);
-    # hidden until our page value says so, not all 8 dots while the home screen loads)
+    # (the game's dots sit in row 8, where our name pill is: moved to row 9, the bottom one, made taller for them, so
+    # the pill is right above them. Not the pill into row 6: a name grid in that AUTO row crashed the game as the home
+    # screen loaded, 0.2.9 test. Hidden until our page value says so, not all 8 dots while the home screen loads)
     # the game's name label keeps its last game app's name on page 2 (its own _showAppName stays on): see-through there
     an = kids(kid(ui.bind_alpha(page, {2: 0}, default=100), 'LinkRequests'), 'Item')[0]
     t.named('GRD_AppName').kid('BindingSet').kid('LinkRequests').append(an)
-    pan = t.named('PAN_PageList'); pan.set_bool('Visible', False)
+    pan = t.named('PAN_PageList'); pan.kid('DependencyLayoutParams').set_int('row', 9); pan.set_bool('Visible', False)
+    grid.kid('SpecializedLayoutParams').kid('rows').kid('Item', 9).set_double('size', PG_DOTS_H)
     pl = pan.kid('BindingSet').kid('LinkRequests').kid('Item')
     rebind(pl, page, 'UiHomeScreenApp._tabCount'); pl.kid('Converter').kid('TargetValue').set_int('value', 0)
     for n in range(1, 9):
