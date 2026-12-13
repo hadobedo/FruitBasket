@@ -2,9 +2,12 @@
 
 ## 0.2.8
 
-- **Phone apps can play sounds through your TV and controller!**
-- Open App audio in FruitBasket to turn sound off, set the TV and controller volumes separately or adjust the controller delay
-- Apps stop playing when you leave them by default. You can let them play while the phone is out and pick which ones can play after you put it away
+- **Phone apps can play sounds through your TV and controller!** Sound should start after you restart the game once
+- Gully Bird is the first app with sounds, update it to hear your flaps, points and crashes
+- Open App audio in FruitBasket (Credits & Settings) to turn sound off, set the TV and controller volumes or change the controller delay
+- Apps stop playing when you leave them. You can let them play while the phone is out, and pick which ones keep playing after you put it away
+- Works alongside FruityMusic, so your music keeps playing under app sounds
+- For developers: play sounds from your app with a few lines of code. See [App audio](docs/apps.md#app-audio)
 
 ## 0.2.7
 
