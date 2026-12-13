@@ -267,6 +267,7 @@ PG_SLOTS = 8
 PG_FOCUS_EV = ['PHONE_PG_%d' % i for i in range(PG_SLOTS)]
 PG_TAB = 'HOME_TAB'
 PG_FOCUS_NONE = 127
+PG_PAINTED = len(GLYPHS) + 1   # a tile's int for an app's painted icon r (after glyph + 1): phoned's NGLYPHS + 1 + r
 def PG_PAGE(): return PG_MODEL + '._widgetHeaderText'
 def PG_FOCUS(): return PG_MODEL + '._widgetSubheaderText'
 def PG_ICON(i): return '%s.%s' % (PG_TILE_MODELS[i // 2], '_widgetHeaderText' if i % 2 == 0 else '_widgetSubheaderText')
@@ -285,6 +286,10 @@ def _pg_tile(i):
               image('IMG_PgPicture%d_%d' % (i, g), tex, FILL(m=(8, 8, 8, 8)), binding=alpha([g + 1])))
         im[3].append(['A', 'Alpha', 0x10, struct.pack('<q', 0)])   # (before its binding: no icon drawn)
         ims.append(im)
+    for r, name in enumerate(ICON_NAMES):   # an app's own painted icon (page 1's app_tile: tile id ICON_BASE + r)
+        im = ui.dictionary_image('IMG_PgHome%d_%d' % (i, r), name, name, FILL(m=(8, 8, 8, 8)))
+        im[3].append(['A', 'Alpha', 0x10, struct.pack('<q', 0)]); im[3].append(alpha([PG_PAINTED + r]))
+        ims.append(im)
     icon = panel('PAN_PgIcon%d' % i, [shadow, disc] + ims, FILL())
     foc = ui.ITEM('uiFocusedScriptEventBehavior', ui.V('Name', 'focusEvent'), ui.V('EventChannel', 'CELLPHONE'), ui.V('HashParameter', PG_FOCUS_EV[i]))
     return panel('PAN_PgTile%d' % i, [ring, icon], LP(144, 144, ha='HALIGN_LEFT', va='VALIGN_TOP'), [ui.focusable(), foc],
@@ -302,6 +307,8 @@ def _pages(t, grid, scr, lr):
     p2.insert_before('SpecializedLayoutParams', ui.S('BindingSet', ui.S('LinkRequests', bool_link('Visible', page, 2),
                                                                        ui._link('BehaviorSet.Behaviors.setFocus.FocusIndex', focus))))
     p2.append(ui.CHILDREN(*[_pg_tile(i) for i in range(PG_SLOTS)]))
+    # (the game's list moves its focus with D-pad through the items it makes; our own tiles need moving by position)
+    p2.beh('navigable').append(ui.S('NavData', ui.V('Flags', 'NAV_FLAGS_RAYCAST')))
     grid.kid('Children').append(p2)
     # page 1: the game's list, hidden on page 2; its first icon takes the focus when page 1 comes back
     wp.behaviors().append(ui.ITEM('uiSetFocusOnNavigableBehavior', ui.V('Name', 'setFocus')))
@@ -313,6 +320,9 @@ def _pages(t, grid, scr, lr):
         p_ = link.kid('BindingSetup').kid('Path'); p_.check_text(was); p_.set_text(path)
     # (the game's dots sit in row 8, where our name pill is: moved to row 6, the empty one between the icons and the
     # name; hidden until our page value says so, not all 8 dots while the home screen loads)
+    # the game's name label keeps its last game app's name on page 2 (its own _showAppName stays on): see-through there
+    an = kids(kid(ui.bind_alpha(page, {2: 0}, default=100), 'LinkRequests'), 'Item')[0]
+    t.named('GRD_AppName').kid('BindingSet').kid('LinkRequests').append(an)
     pan = t.named('PAN_PageList'); pan.kid('DependencyLayoutParams').set_int('row', 6); pan.set_bool('Visible', False)
     pl = pan.kid('BindingSet').kid('LinkRequests').kid('Item')
     rebind(pl, page, 'UiHomeScreenApp._tabCount'); pl.kid('Converter').kid('TargetValue').set_int('value', 0)

@@ -1342,7 +1342,7 @@ static void pages_alloc(double t) {   // one object at a time, through the model
 static int pages_applied(void) { return (int32_t)(rdw(PGDONE) - g_pggen) >= 0; }
 static void pages_sync(void) {     // the values, when they changed: one generation for the G cave
     int icon[HP_SLOTS]; uint32_t v[HP_NVAL];
-    for (int i = 0; i < HP_SLOTS; i++) { int k = g_pgslot[i]; icon[i] = k >= 0 && A[k].used ? A[k].glyph + 1 : 0; }
+    for (int i = 0; i < HP_SLOTS; i++) { int k = g_pgslot[i]; icon[i] = k < 0 || !A[k].used ? 0 : A[k].id == ICON_BASE + (uint32_t)k ? NGLYPHS + 1 + k : A[k].glyph + 1; }   // (its painted icon, as on page 1)
     hp_values(v, hp_page_value(g_pgrun && g_pgn2 > 0, g_pgpage), g_pgfocus, icon);
     if (g_pgsent && !memcmp(v, g_pgval, sizeof v)) return;
     uint64_t ty = g_htype; if (!ty) return;
