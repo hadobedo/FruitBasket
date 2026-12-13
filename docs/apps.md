@@ -461,7 +461,8 @@ void app_event(int ev) { if (ev == PHONE_EV_GAME) player_ped_id = 0; ... }
 FruitBasket keeps one table of game addresses for every app: [sdk/game/01.002.001.txt](../sdk/game/01.002.001.txt).
 phoned checks each one against the running game and `phone_sym(name)` gives you the ones that match, or 0. After a
 game update, fixing the table in FruitBasket fixes every app that uses it, and an address that no longer matches
-gives 0 instead of crashing the game. If one you need is 0, show your Needs screen (`phone_require`).
+gives 0 instead of crashing the game. If one you need is 0, show your Needs screen (`phone_require`). A mod's jump written
+through [hook sites](#hook-sites) doesn't count against it: phoned checks the bytes the game had there.
 
 `phone_syms_ready()` is 1 once phoned has checked the running game (a second or so after it starts). Look your names
 up then, once per game. Need an address that isn't there? Add it by PR: `python3 sdk/tools/gametable.py add` fills in
@@ -489,7 +490,6 @@ its bytes from the game's eboot. Payloads use `fb_sym(pid, name)` from [fbgame.h
   several labels: FruitBasket's README page splits a README into sections and pages (`apps/fruitbasket`)
 - 96 events per app, 16 pages per single-screen app
 - one list per app, up to 32 rows (FruitBasket 0.2.9, see [Lists](#lists))
-- no native calls or shared game addresses in the SDK yet: see [the plan](game-api.md)
 - ints 4–6, texts 6–9, events past 32, pages past 8 and `ui.PAGE2()` need FruitBasket 0.2.0. The build lists what
   needs it and adds the requirement: on an older FruitBasket the app shows its Needs screen. `phone_page()` is
   ignored there. `phone_host_caps()` says what the host has (`PH_CAP_EXT`)

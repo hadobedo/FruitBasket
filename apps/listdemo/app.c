@@ -40,7 +40,7 @@ void app_tick(double now) {
 }
 void app_event(int ev) {
     if (PHONE_EV_IS_ROW(ev)) { int i = PHONE_EV_ROW_OF(ev); g_last = i; g_taps[i]++; phone_list_value(0, i, g_taps[i]); phone_log("row %d pressed (%d)", i, g_taps[i]); }
-    else if (PHONE_EV_IS_ROW_FOCUS(ev)) g_focus = PHONE_EV_ROW_OF(ev);
+    else if (PHONE_EV_IS_ROW_FOCUS(ev)) { g_focus = PHONE_EV_ROW_OF(ev); phone_log("row %d focused", g_focus); }
     else if (ev == EV_LISTDEMO_FEWER) { g_count = g_count >= 4 ? g_count - 4 : 0; phone_list_count(0, g_count); }
     else if (ev == EV_LISTDEMO_MORE) { g_count = g_count + 4 <= NROWS ? g_count + 4 : NROWS; phone_list_count(0, g_count); }
     else if (ev == EV_LISTDEMO_TOP) phone_list_focus(0, 0);

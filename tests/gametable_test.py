@@ -38,6 +38,9 @@ static int prw(uint64_t va, void *b, size_t n, int w) {   /* the game's code: 0x
     if (va == 0x2000 && n == 16) { memcpy(b, data_site, 16); return 0; }
     return -1;
 }
+/* phoned's hook ledger (host.c hk_*): a mod's jump at a table entry, with the game's bytes it replaced */
+static struct { char tag[32]; uint64_t at; uint32_t n; uint8_t orig[16]; } g_hk[4]; static int g_hkn;
+static void hk_load(void) {}
 /*@HOST@*/
 static void put(const char *name, const char *text) {
     char p[512]; snprintf(p, sizeof p, "%s/%s", DIR, name); FILE *f = fopen(p, "w"); fputs(text, f); fclose(f); }
@@ -66,6 +69,11 @@ int main(void) {
     put("param.json", "{\"titleId\": \"PPSA38500\", \"contentVersion\": \"01.003.000\"}");
     g_pid = 8; sym_tick(t += 1); CHECK(fb_syms_ready(8) && !fb_sym(8, "CODE_A"));
     remove(DIR "/param.json"); g_pid = 9; sym_tick(t += 1); CHECK(fb_sym(9, "CODE_A") == 0x1010);
+    /* a mod's jump written through phoned's hook sites at CODE_A: still a match (the ledger has the game's bytes) */
+    code[0x12] = 0xe9; code[0x13] = 0xaa; g_hkn = 1; g_hk[0].at = 0x1012; g_hk[0].n = 2; g_hk[0].orig[0] = 0x12; g_hk[0].orig[1] = 0x13;
+    g_pid = 10; sym_tick(t += 1); CHECK(fb_sym(10, "CODE_A") == 0x1010);
+    g_hkn = 0; g_pid = 11; sym_tick(t += 1); CHECK(fb_syms_ready(11) && !fb_sym(11, "CODE_A"));   /* without it: not this build */
+    code[0x12] = 0x12; code[0x13] = 0x13;
     g_pid = -1; sym_tick(t += 1); CHECK(!fb_syms_ready(9) && !fb_sym(9, "CODE_A"));   /* the game closed */
     puts("game table ok");
     return 0;

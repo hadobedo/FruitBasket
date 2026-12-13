@@ -1288,7 +1288,7 @@ static int rows_event(const uint32_t e4[4]) {   // a list row's Cross or focus: 
     if (ev < 0) return 0;
     struct app *a = g_active >= 0 && A[g_active].used ? &A[g_active] : NULL;
     if (a && g_ar[g_active].has && g_ar[g_active].token == a->token) {
-        if (ev == PH_EV_ROW) L("list row %d -> %s", row, a->slug);
+        L("list row %d %s %s", row, ev == PH_EV_ROW ? "->" : "focused:", a->slug);
         row_event_send(a, ev, row);
     }
     return 1;
@@ -2905,7 +2905,11 @@ static int sym_check(const struct gsym *t, int n, uint8_t *ok, int *unread) {   
     int m = 0; *unread = 0;
     for (int i = 0; i < n; i++) {
         uint8_t b[16]; ok[i] = 0;
-        if (prw(t[i].site ? t[i].site : t[i].addr, b, sizeof b, 0)) { (*unread)++; continue; }
+        uint64_t at = t[i].site ? t[i].site : t[i].addr;
+        if (prw(at, b, sizeof b, 0)) { (*unread)++; continue; }
+        hk_load();   // a mod's jump phoned wrote there (fb_hook_write): compared as the game's own bytes, kept in the ledger
+        for (int h = 0; h < g_hkn; h++) for (uint32_t k = 0; k < g_hk[h].n; k++) {
+            uint64_t x = g_hk[h].at + k; if (x >= at && x < at + sizeof b) b[x - at] = g_hk[h].orig[k]; }
         if (!memcmp(b, t[i].b, sizeof b)) { ok[i] = 1; m++; }
     }
     return m;
