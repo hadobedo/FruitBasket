@@ -975,6 +975,16 @@ static void grid_seen(uint64_t o, uint64_t off) {
     uint64_t go[3] = {o, off + 8, rq(o)}; dw(GOBJ, go, sizeof go);
 }
 #define GAME_MAX 32           // the game's own apps change through the story: g.asm counts them in each list (GGAME, CTL+0x764)
+// First phone open of a game (first_open.h, docs/internals.md "First phone open"): the game's own apps as phoned counted
+// them in the list it learnt (the G cave's GGAME only comes with the first list we publish, and the page split needs
+// it); the first list waits for page 2 and icons on their way (FO_HOLD_MAX at most); 1 ms polls while the setup moves.
+// phoned/no_fast_setup: none of this (the lazy path as before 0.2.9).
+#include "first_open.h"
+#define FASTOFF PDIR "/no_fast_setup"
+static int g_glgame;                       // the game's apps in the list grid_learn read (0: not learnt this game)
+static int g_fastoff;                      // phoned/no_fast_setup
+static struct fo_hold g_ghold; static int g_gheld, g_gshown; static double g_open_t;   // the grid's hold; a list shown this game; the phone's first event
+static struct fo_fast g_ffast;             // AREQ's last change (the setup chain moving)
 static void grid_learn(double t) {
     static double tg; static uint64_t said; static uint32_t saidn, saidwhy;
     if (!g_gobj || g_gity || t - tg < 1) return; tg = t;
@@ -996,7 +1006,7 @@ static void grid_learn(double t) {
     if (n < 4) GFAIL(8);
     uint64_t itl = rq(dq[5 + n - 1] + 8);
     uint64_t ty[2] = {rq(it0), dq[4]}; uint32_t last = rdw(itl + 8);
-    g_gity = ty[0]; g_gbty = ty[1];
+    g_gity = ty[0]; g_gbty = ty[1]; g_glgame = (int)n;
     w64(GLTY, lo[0]); dw(GITY, ty, 16); w32(GLAST, last);
     L("grid: types list %lx item %lx box %lx, %u game apps now, last app %08x", (unsigned long)lo[0], (unsigned long)g_gity, (unsigned long)g_gbty, n, last);
     return;
@@ -1018,6 +1028,8 @@ static int grid_before(int a, int b) {
 static struct gobj *gobj_of(uint32_t id) { for (int i = 0; i < g_ngo; i++) if (GO[i].id == id) return &GO[i]; return NULL; }
 static int g_gpend, g_inapp;   // GTAB changed: GGEN (an open phone's list) once no app is on screen (its icons would draw over it)
 static int g_gstate; static double g_gt; static uint64_t g_gsavety; static uint32_t g_gid; static uint64_t g_gitem;
+static int ot_icon_coming(int k);          // owntex.c: app k's painted icon is on its way (its tile id changes when it's in)
+static int pages_pending(void);            // page 2 is wanted this game but its objects or the game's count aren't there yet
 static int grid_publish(const uint64_t *tab, int n) {
     if (!n) {
         uint32_t previous = 0, appended = 0;
@@ -1047,8 +1059,18 @@ static void grid_tick(double t) {          // make the objects apps still lack (
         if (g_ngo < 32) { GO[g_ngo].id = g_gid; GO[g_ngo].item_e = g_gitem; GO[g_ngo].box_e = e; g_ngo++; }
         g_gstate = 0; g_gdirty = 1; L("grid: entry objects for app %x", g_gid); return;
     }
+    // the game's first list waits (FO_HOLD_MAX at most) for page 2 and for icons on their way: one list with the final
+    // split and the painted icons, not one per step; an app whose icon is coming gets no objects for its glyph's id
+    // meanwhile. Once a list is in, every change is listed at once as before (an app that left goes at once).
+    int first = !g_fastoff && !g_gshown, icons = 0, pages = first && pages_pending();
+    for (int k = 0; k < PH_MAXAPPS && first; k++) icons |= A[k].used && A[k].ready && ot_icon_coming(k);
+    int hold = !g_fastoff && fo_hold(&g_ghold, icons || pages, t, FO_HOLD_MAX);
+    if (hold && !g_gheld) { g_gheld = 1; L("grid: the list waits for%s%s", pages ? " page 2" : "", icons ? pages ? " and icons" : " icons" : ""); }
+    if (!hold && g_gheld && g_ghold.expired) { g_gheld = 0; L("grid: stopped waiting after %.0f s (%s%s%s): shown as it is", FO_HOLD_MAX, pages ? "page 2" : "", pages && icons ? ", " : "", icons ? "icons" : ""); }
+    else if (!hold) g_gheld = 0;
     for (int k = 0; k < PH_MAXAPPS; k++) {
         if (!A[k].used || !A[k].ready || gobj_of(A[k].id)) continue;
+        if (hold && ot_icon_coming(k)) continue;   // (its icon's id gets the objects)
         if (rdw(AREQ) != 9 || rdw(TREQ)) return;
         g_gid = A[k].id; g_gitem = 0;
         uint64_t init[4] = {8, A[k].id, 0x18, 0x100}, ty = g_gity;     // item: {id, label 0}, enabled
@@ -1063,13 +1085,16 @@ static void grid_tick(double t) {          // make the objects apps still lack (
         if (dr(GGEN, &generation, sizeof generation) || w32(GGEN, generation + 1)) return;
         g_gpend = 0; L("grid: the home screen's list updated");
     }
-    if (!g_gdirty) return;
+    if (!g_gdirty || hold) return;
     uint64_t tab[PH_MAXAPPS * 2]; int n = 0, ord[PH_MAXAPPS], no = 0;
     for (int k = 0; k < PH_MAXAPPS; k++) if (A[k].used && A[k].ready && gobj_of(A[k].id)) ord[no++] = k;
     for (int i = 1; i < no; i++) for (int j = i; j > 0 && grid_before(ord[j], ord[j - 1]); j--) { int x = ord[j]; ord[j] = ord[j - 1]; ord[j - 1] = x; }
     no = pages_take(ord, no);   // (home screen pages: the rest go to page 2)
     for (int i = 0; i < no; i++) { struct gobj *g = gobj_of(A[ord[i]].id); tab[n * 2] = g->item_e; tab[n * 2 + 1] = g->box_e; n++; }
-    if (grid_publish(tab, n) > 0) L("grid: %d app%s", n, n == 1 ? "" : "s");
+    if (grid_publish(tab, n) > 0) {
+        L("grid: %d app%s", n, n == 1 ? "" : "s");
+        if (!g_gshown && no) { g_gshown = 1; if (g_open_t > 0) L("grid: the first list of this game, %.2f s after the phone opened", t - g_open_t); }
+    }
     return;
 request_box: {
         if (rdw(AREQ) != 9 || rdw(TREQ)) { g_gstate = 9; g_gfail = t; L("grid: busy between item and box"); return; }
@@ -1319,12 +1344,16 @@ static void pages_lost(int game) { // the models went (a loading change), or the
     else if (g_pglayout) pages_save();
 }
 static int pages_take(const int *ord, int no) {   // grid_tick: how many of the ordered apps stay on page 1
-    int keep = g_pgst == 6 && g_pgrun ? hp_keep(no, g_pggame, g_pgcap) : no, was = g_pgn2;
+    int game = g_pggame ? g_pggame : g_fastoff ? 0 : g_glgame;   // (the G cave's count; before our first list, the one phoned read)
+    int keep = g_pgst == 6 && g_pgrun ? hp_keep(no, game, g_pgcap) : no, was = g_pgn2;
     g_pgn2 = 0; for (int i = 0; i < HP_SLOTS; i++) g_pgslot[i] = -1;
     for (int i = keep; i < no && g_pgn2 < HP_SLOTS; i++) g_pgslot[g_pgn2++] = ord[i];
     if (!g_pgn2) g_pgpage = 1;
-    if (g_pgn2 != was) L("pages: %d app%s on page 2 (%d game apps, page 1 holds %d)", g_pgn2, g_pgn2 == 1 ? "" : "s", g_pggame, g_pgcap);
+    if (g_pgn2 != was) L("pages: %d app%s on page 2 (%d game apps, page 1 holds %d)", g_pgn2, g_pgn2 == 1 ? "" : "s", game, g_pgcap);
     return keep;
+}
+static int pages_pending(void) {   // grid_tick: hold the first list for page 2 (the split is only right with it)
+    return g_pglayout && g_pgrun && g_pgst != 9 && (g_pgst != 6 || !(g_pggame ? g_pggame : g_glgame));
 }
 static void pages_alloc(double t) {   // one object at a time, through the models' allocation (AREQ, handle slot HSLOT3)
     if (g_pgst >= 1 && g_pgst <= PG_NOBJ) {
@@ -2835,7 +2864,7 @@ static int pages_event(uint32_t e4[4]) {   // home screen pages: a page-2 tile's
     return 1;
 }
 static void on_event(uint32_t e4[4]) {
-    if (!g_phoneseen) { g_phoneseen = 1; g_inapp = 0; }   // the first phone event: in an app only if this event says so (one
+    if (!g_phoneseen) { g_phoneseen = 1; g_inapp = 0; g_open_t = phone_now(); }   // the first phone event: in an app only if this event says so (one
                                                          // a takeover kept would flash on screen as the phone opens on home)
     if (pages_event(e4)) return;
     // ui.page_link: focusing a tab / About posts PAGE_<n>: the next load of the app screen (Cross follows the reload link)
@@ -3345,7 +3374,7 @@ int main(void) {
     while (stat(PDIR "/stop", &st)) {
         { int pend = 0; for (int i = 0; i < NV; i++) pend |= (g_iset[i] && !g_isent[i]) || (g_tset[i] && !g_tsent[i]);
           if (pend) usleep(1000);
-          else { struct pollfd pf = { g_sock, POLLIN, 0 }; poll(&pf, 1, g_active >= 0 && A[g_active].flip ? 1 : state == 2 ? (g_inapp ? 4 : 20) : 5); } }   // check VDONE within a millisecond while a flip is pending
+          else { struct pollfd pf = { g_sock, POLLIN, 0 }; poll(&pf, 1, (g_active >= 0 && A[g_active].flip) || (g_pid > 0 && !g_fastoff && fo_fast(&g_ffast, phone_now(), FO_FAST_S)) ? 1 : state == 2 ? (g_inapp ? 4 : 20) : 5); } }   // 1 ms: VDONE while a flip is pending; the one-time setup moving (first_open.h)
         PROF_BEGIN(); g_passprev = g_passt; g_passt = g_pt;
         double t = phone_now();
         if (g_active >= 0 && A[g_active].flip) commit_flip(&A[g_active], t);
@@ -3363,6 +3392,7 @@ int main(void) {
             ot_recheck();
             g_mlost = 0; g_mstate = g_mreg = g_gstate = 0; memset(g_ust, 0, sizeof g_ust);
             g_mretry = g_mcan = g_gretry = 0; memset(g_uretry, 0, sizeof g_uretry); memset(g_ucan, 0, sizeof g_ucan); g_gobj = g_goff = g_gity = g_gbty = 0;
+            g_glgame = g_gheld = g_gshown = 0; memset(&g_ghold, 0, sizeof g_ghold); fo_forget(&g_ffast);
             { uint32_t q = rdw(AREQ); if (q == 1 || q == 5 || q == 8) w32(AREQ, 0); }   // a request still waiting would run on the freed class
             g_htype = 0; w64(ATYPE, 0);   // the load freed the class too: reading the old one faults the game (exit 0x8b);
                                           // the binding walker finds the new one the next time the phone is used
@@ -3390,6 +3420,7 @@ int main(void) {
                     slot->gen = 0;   // clients start again at generation 1 on PHONE_EV_GAME
                 }
                 g_mretry = g_mcan = g_gretry = 0; memset(g_uretry, 0, sizeof g_uretry); memset(g_ucan, 0, sizeof g_ucan); g_htype = g_gobj = g_goff = g_gity = g_gbty = 0;
+                g_glgame = g_gheld = g_gshown = 0; g_open_t = 0; memset(&g_ghold, 0, sizeof g_ghold); fo_forget(&g_ffast);
                 g_gbusy = g_focus = 0; g_ngo = 0; g_gdirty = 1; g_tab3 = -2; g_alt = 0; g_page = 0; g_vpage = g_vtab = 0; g_armed = -1; g_active = -1; g_inapp = g_held = g_phoneseen = g_onpage = 0; memset(g_iset, 0, sizeof g_iset); memset(g_tset, 0, sizeof g_tset);
                 set_int(3, 0); card_update();   // values again for the new session
                 pages_lost(1);
@@ -3419,6 +3450,9 @@ int main(void) {
         if (g_warm.fn && gm_prepare(g_warm.slot) < 0) g_warm.retry = t + 5;
         wk_poll(&wseen); PROF(4); model_tick(t); ui_tick(t); nc_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); rows_tick(t); PROF(6); pics_tick(t); PROF(7);
         pages_tick(t);   // home screen pages (phoned/pages)
+        fo_seen(&g_ffast, rdw(AREQ), t);   // (the setup chain moving: 1 ms polls, first_open.h)
+        { static double tf; if (t - tf > 1) { tf = t; int o = !access(FASTOFF, F_OK);
+            if (o != g_fastoff) { g_fastoff = o; L("first open: %s", o ? "no_fast_setup: the lazy setup (lists as each step is done)" : "fast setup on"); } } }
         if (g_rollreq && state == 2) { g_rollreq = 0; if (!area_roll()) state = 1; }   // the app area is full (place_screen)
         if (state == 1) {   // the buffer comes with the game's next file load: until then everything else runs as usual (events,
             int r = fill();  // values, focus; screens and pages check the buffer themselves), not just the model and grid steps
