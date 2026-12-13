@@ -387,7 +387,6 @@ struct app {
     uint8_t *own; uint32_t osize; int onp; uint32_t opoff[PH_MAXPAGES], opsz[PH_MAXPAGES];   // (stale: its own screen, back for the next game)
     uint8_t live_picture, live_page, live_visible, live_pad, legacy_page;
     uint32_t fallback;   // original tile id while the owned icon isn't ready
-    double icon_t;       // when its owned icon came in (owntex ot_show; 0: none): page 2 shows it only if it was in before
                          // the home screen was built (an image looked up before its texture exists stays blank)
     int npics; struct pic {
         uint32_t crc; uint8_t icon, legacy;   // static home icon: no borrowed texture when key is zero
@@ -970,10 +969,9 @@ static void card_update(void) {            // the card shows the first ready app
 static uint64_t g_gobj, g_goff, g_gity, g_gbty;
 struct gobj { uint32_t id; uint64_t item_e, box_e; };
 static struct gobj GO[32]; static int g_ngo;
-static double g_home_t;   // when this phone open's home screen (its app list) was first seen
 static void grid_seen(uint64_t o, uint64_t off) {
     if (!heap(o) || off > 0x400 || (o == g_gobj && off == g_goff)) return;
-    g_gobj = o; g_goff = off; g_home_t = phone_now(); L("grid: app list on %lx +%lx", (unsigned long)o, (unsigned long)off);
+    g_gobj = o; g_goff = off; L("grid: app list on %lx +%lx", (unsigned long)o, (unsigned long)off);
     uint64_t go[3] = {o, off + 8, rq(o)}; dw(GOBJ, go, sizeof go);
 }
 #define GAME_MAX 32           // the game's own apps change through the story: g.asm counts them in each list (GGAME, CTL+0x764)
@@ -1181,17 +1179,23 @@ static void rows_show(int k) {             // app k's rows into the shared value
     if (r->fnew) { r->fnew = 0; g_rfrow = r->focus; g_rfphase = 1; rows_set_int(RO_LIST, 0, RFOCUS_NONE); }
     r->dirty = 0; g_rshown = r->token;
 }
+static int rows_block(void) {             // the row block, checked once a game (the lists' and page 2's icon names)
+    if (!g_rblk) {
+        int w = ctl_vm_writable(RREQ, RBLK_N); static uint8_t b[RBLK_N];
+        if (!w || dr(RREQ, b, RBLK_N)) { L("list rows: the row block %#llx isn't writable game memory: lists off this game", (unsigned long long)RREQ); return g_rblk = -1; }
+        uint32_t id; memcpy(&id, b + (RID - RREQ), 4);
+        if (id != HOST_ID && !allz(b, RBLK_N)) { L("list rows: the row block isn't zero and isn't ours: lists off this game"); return g_rblk = -1; }
+        if (id == HOST_ID && rdw(RREQ) == 1) w32(RREQ, 0);   // (an earlier phoned's request: its values are sent again)
+        if (w32(RID, HOST_ID)) return 0;   // (ours from now: a later phoned keeps it)
+        g_rblk = 1;
+    }
+    return g_rblk;
+}
+static int g_pgtpend;                      // page 2's icon names: a request of ours in the row block (pages_texts)
 static void rows_make(double t) {          // the row objects, one at a time, once an app has a list
     if (!g_rwant || !rows_cap() || !g_nt || !(g_hmask >> H_PP & 1) || g_gbusy || !live() || g_gstate == 1 || g_gstate == 2) return;
     for (int k = 2; k < NMODEL; k++) if (g_ust[k] != 4 && g_ust[k] != 9) return;   // the app models first (ui_tick)
-    if (!g_rblk) {
-        int w = ctl_vm_writable(RREQ, RBLK_N); static uint8_t b[RBLK_N];
-        if (!w || dr(RREQ, b, RBLK_N)) { L("list rows: the row block %#llx isn't writable game memory: lists off this game", (unsigned long long)RREQ); g_rblk = -1; return; }
-        uint32_t id; memcpy(&id, b + (RID - RREQ), 4);
-        if (id != HOST_ID && !allz(b, RBLK_N)) { L("list rows: the row block isn't zero and isn't ours: lists off this game"); g_rblk = -1; return; }
-        if (id == HOST_ID && rdw(RREQ) == 1) w32(RREQ, 0);   // (an earlier phoned's request: its values are sent again)
-        g_rblk = 1;
-    }
+    if (rows_block() != 1) return;
     if (g_rk >= 0) {                       // waiting for object g_rk (AREQ 1, ASEL 2: as a grid item)
         uint32_t r = rdw(AREQ); int o = g_rk;
         if (r == 1) { waiting("list rows", g_rt, t); return; }
@@ -1235,7 +1239,7 @@ static void rows_sync(double t) {          // changed row values -> RDST / RTXT,
         g_rpend = 0; g_rmisses = bad ? g_rmisses + 1 : 0;
         if (g_rmisses >= RMISS_MAX) { L("list rows: the row objects keep missing: lists off this game"); g_rfail = 1; return; }
     }
-    if (q || g_gbusy) return;
+    if (q || g_gbusy || g_pgtpend) return;
     uint32_t dst[32] = {0}; int n = 0, nb = 0; uint16_t idx[16];
     for (int o = 0; o < NRO && n < 16; o++) {
         if (g_rst[o] != 4) continue;
@@ -1378,10 +1382,42 @@ static void pages_alloc(double t) {   // one object at a time, through the model
     w32(AREQ, 1); g_pgst = 1 + i; g_pgt = t;
 }
 static int pages_applied(void) { return (int32_t)(rdw(PGDONE) - g_pggen) >= 0; }
+// Page 2's painted icons: each tile's image takes its texture's name from its model's RawText (PhoneTiles<i / 2>
+// +0x10 / +0x20), so an icon that came in after the home screen was built still shows (an image made before its
+// texture existed stays blank; one whose name changes looks it up again). Written through the row block (r.asm:
+// objects NRO + i are the pages' objects), one request at a time, never while a list's request is in it.
+static char g_pgtx[HP_SLOTS][16], g_pgtxs[HP_SLOTS][16]; static uint8_t g_pgtxok[HP_SLOTS];   // the name in the game (ok), being sent
+static uint64_t g_pgtxent; static uint32_t g_pgtmiss; static double g_pgtt;
+static int pg_painted(int i, int k) { return A[k].id == ICON_BASE + (uint32_t)k && g_pgtxok[i] && !strcmp(g_pgtx[i], ICONS[k].name); }
+static void pages_texts(double t) {
+    if (g_pgtpend) {
+        if (rdw(RREQ)) return;
+        int bad = rdw(RMISS) != g_pgtmiss; g_pgtpend = 0;
+        if (bad) { static double said; if (t - said > 60) { said = t; L("pages: an icon name missed its tile model (sent again)"); } g_pgtt = t + 1; return; }
+        for (int i = 0; i < HP_SLOTS; i++) if (g_pgtxs[i][15] == 1) { memcpy(g_pgtx[i], g_pgtxs[i], 15); g_pgtx[i][15] = 0; g_pgtxok[i] = 1; g_gdirty = 1; }
+    }
+    if (g_pgent[1] != g_pgtxent) { g_pgtxent = g_pgent[1]; memset(g_pgtxok, 0, sizeof g_pgtxok); }   // (new objects: every name again)
+    if (g_pgst != 6 || !g_pgtxent || t < g_pgtt || !live() || g_gbusy || !(g_hmask >> H_PP & 1) || rows_block() != 1 || g_rpend || rdw(RREQ)) return;
+    uint32_t dst[32] = {0}; int n = 0;
+    memset(g_pgtxs, 0, sizeof g_pgtxs);
+    for (int i = 0; i < HP_SLOTS; i++) {
+        int k = g_pgslot[i]; const char *want = k >= 0 && A[k].used && A[k].id == ICON_BASE + (uint32_t)k ? ICONS[k].name : "";
+        if (g_pgtxok[i] && !strcmp(g_pgtx[i], want)) continue;
+        if (!*want && !g_pgtxok[i]) { g_pgtx[i][0] = 0; g_pgtxok[i] = 1; continue; }   // (a new object's name is empty already)
+        char b[0x80] = {0}; strncpy(b, want, 15);
+        if (dw(RTXT + n * 0x80, b, sizeof b)) return;
+        memcpy(g_pgtxs[i], b, 15); g_pgtxs[i][15] = 1;
+        dst[2 * n] = (uint32_t)(NRO + 1 + i / 2) << 16 | (i & 1 ? 0x20 : 0x10); dst[2 * n + 1] = (uint32_t)n; n++;
+    }
+    if (!n) return;
+    g_pgtmiss = rdw(RMISS);
+    if (dw(RDST, dst, sizeof dst) || w32(RREQ, 1)) return;
+    g_pgtpend = 1;
+}
 static void pages_sync(void) {     // the values, when they changed: one generation for the G cave
     int icon[HP_SLOTS]; uint32_t v[HP_NVAL];
-    for (int i = 0; i < HP_SLOTS; i++) { int k = g_pgslot[i]; icon[i] = k < 0 || !A[k].used ? 0 : A[k].id == ICON_BASE + (uint32_t)k && A[k].icon_t && A[k].icon_t < g_home_t ? NGLYPHS + 1 + k : A[k].glyph + 1; }
-    // (its painted icon, as on page 1, if it came in before this home screen was built: else its glyph till the next open)
+    for (int i = 0; i < HP_SLOTS; i++) { int k = g_pgslot[i]; icon[i] = k < 0 || !A[k].used ? 0 : pg_painted(i, k) ? NGLYPHS + 1 + k : A[k].glyph + 1; }
+    // (its painted icon, as on page 1, once its tile's image has the icon's name: else its glyph)
     hp_values(v, hp_page_value(g_pgrun && g_pgn2 > 0, g_pgpage), g_pgfocus, icon);
     if (g_pgsent && !memcmp(v, g_pgval, sizeof v)) return;
     uint64_t ty = g_htype; if (!ty) return;
@@ -1457,6 +1493,7 @@ static void pages_tick(double t) {
     if (g_pgfst == 1 && pages_applied() && t >= g_pgft) { g_pgfocus = hp_focus_value(g_pgpage); g_pgfst = 2; g_pgft = t + 0.05; }   // the page is in: its first icon
     else if (g_pgfst == 2 && g_pgval[1] == (uint32_t)g_pgfocus && pages_applied()) g_pgfst = 0;   // (the value stays 0 till the next page change: going
                                     // back to none right away left the D-pad dead on page 2 until the focus left the page)
+    pages_texts(t);
     pages_sync();
 }
 

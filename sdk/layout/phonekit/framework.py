@@ -274,6 +274,7 @@ GRID_REST, GRID_LIST, GRID_P2 = 0, 4, 9   # (0: RECT_HomeScreenBG) the home grid
 PG_PAINTED = len(GLYPHS) + 1   # a tile's int for an app's painted icon r (after glyph + 1): phoned's NGLYPHS + 1 + r
 def PG_PAGE(): return PG_MODEL + '._widgetHeaderText'
 def PG_FOCUS(): return PG_MODEL + '._widgetSubheaderText'
+def PG_NAME(i): return '%s.%s' % (PG_TILE_MODELS[i // 2], '_widgetHeaderRawText' if i % 2 == 0 else '_widgetSubheaderRawText')   # its painted icon's name
 def PG_ICON(i): return '%s.%s' % (PG_TILE_MODELS[i // 2], '_widgetHeaderText' if i % 2 == 0 else '_widgetSubheaderText')
 
 def _pg_tile(i):
@@ -290,10 +291,14 @@ def _pg_tile(i):
               image('IMG_PgPicture%d_%d' % (i, g), tex, FILL(m=(8, 8, 8, 8)), binding=alpha([g + 1])))
         im[3].append(['A', 'Alpha', 0x10, struct.pack('<q', 0)])   # (before its binding: no icon drawn)
         ims.append(im)
-    for r, name in enumerate(ICON_NAMES):   # an app's own painted icon (page 1's app_tile: tile id ICON_BASE + r)
-        im = ui.dictionary_image('IMG_PgHome%d_%d' % (i, r), name, name, FILL(m=(8, 8, 8, 8)))
-        im[3].append(['A', 'Alpha', 0x10, struct.pack('<q', 0)]); im[3].append(alpha([PG_PAINTED + r]))
-        ims.append(im)
+    # an app's own painted icon (page 1's app_tile: tile id ICON_BASE + r): one image whose dictionary and texture
+    # (the same name) come from the tile's text, so an icon that came in after this home screen was built still shows
+    # (phoned writes the name; an image whose texture didn't exist when it was made stays blank, a new name is looked up)
+    im = ui.ITEM('UIImage', FILL(m=(8, 8, 8, 8)), ui._typed('SpecializedLayoutParams', 'rage__fwuiStretchParams'),
+                 ui.V('Name', 'IMG_PgHome%d' % i), ['A', 'Alpha', 0x10, struct.pack('<q', 0)])
+    b = alpha([PG_PAINTED + r for r in range(len(ICON_NAMES))]); lr = kid(b, 'LinkRequests')
+    lr[3].append(ui._link('Texture', PG_NAME(i))); lr[3].append(ui._link('TextureDictionary', PG_NAME(i)))
+    im[3].append(b); ims.append(im)
     icon = panel('PAN_PgIcon%d' % i, [shadow, disc] + ims, FILL())
     foc = ui.ITEM('uiFocusedScriptEventBehavior', ui.V('Name', 'focusEvent'), ui.V('EventChannel', 'CELLPHONE'), ui.V('HashParameter', PG_FOCUS_EV[i]))
     return panel('PAN_PgTile%d' % i, [ring, icon], LP(144, 144, ha='HALIGN_LEFT', va='VALIGN_TOP'), [ui.focusable(), foc],

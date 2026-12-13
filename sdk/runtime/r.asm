@@ -15,6 +15,7 @@ RMISS equ CTL+0x1108         ; u32 (cave) entries skipped (object not live)
 RDST  equ CTL+0x1110         ; 16 x {u32 object << 16 | field offset (0 = none), u32 int value / RTXT buffer}
 RENT  equ CTL+0x1190         ; 33 x u64 handle-table entries: rows 0..31, the list model 32
 RTXT  equ CTL+0x1300         ; 8 x 0x80 UTF-8 (a long text runs on into the next buffers: read to its NUL)
+PGENT equ CTL+0x780          ; (g.asm) the home screen pages' 5 objects: objects NROW..NROW+4 here (page 2's icon names)
 ATYPE equ CTL+0xf88          ; (nt.asm) the models' class
 RAWTY equ 0xeab69a0          ; RawText script type (static; nt.asm)
 NROW  equ 33
@@ -122,9 +123,14 @@ rsvc:                        ; entered like a call (rsp 8 mod 16)
     call restore
     ret
 rcur:                        ; ecx = row object -> r12 = its current address; ZF = 1 when it is a live script-heap
-    cmp ecx, NROW            ; object of the models' class (the GC keeps the handle entry up to date; nt.asm cur)
+    lea rax, [RENT]          ; object of the models' class (the GC keeps the handle entry up to date; nt.asm cur)
+    cmp ecx, NROW
+    jb .ent
+    sub ecx, NROW            ; NROW + i: the pages' object i (PGENT)
+    cmp ecx, 5
     jae .bad
-    lea rax, [RENT]
+    lea rax, [PGENT]
+.ent:
     mov rax, [rax+rcx*8]
     test rax, rax
     jz .bad
