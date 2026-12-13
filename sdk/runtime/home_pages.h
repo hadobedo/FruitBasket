@@ -15,8 +15,24 @@
 #define HP_NVAL 10           // values: page, focus, then the 8 tiles' icons (PhoneHome, PhoneTiles0..3: two ints each)
 #define HP_FOCUS_NONE 127    // the focus value at rest: every setFocus's index past its children (nothing to take)
 #define HP_FOCUS_P1 0        // after a page change (framework PG_F1 / PG_F2): the grid's focus to that page's panel, the
-#define HP_FOCUS_P2 64       // panel's to its first icon
-static inline int hp_focus_value(int page) { return page == 2 ? HP_FOCUS_P2 : HP_FOCUS_P1; }
+#define HP_FOCUS_P2 64       // panel's to its icon idx (page 1: value idx, 0..63; page 2: 64 + idx)
+static inline int hp_focus_value(int page, int idx) {
+    if (idx < 0) idx = 0;
+    if (page == 2) return HP_FOCUS_P2 + (idx < HP_SLOTS ? idx : HP_SLOTS - 1);
+    return HP_FOCUS_P1 + (idx < HP_FOCUS_P2 ? idx : HP_FOCUS_P2 - 1);
+}
+
+// D-pad past a page's end: Right on its last icon goes to the next page's first, Left on its first to the previous
+// page's last (two pages: both are "the other page"). pos: bit 0 the focus is on the page's first icon, bit 1 its last.
+#define HP_POS_FIRST 1
+#define HP_POS_LAST 2
+static inline int hp_pos(int idx, int n) { return idx < 0 || n <= 0 || idx >= n ? 0 : (idx == 0 ? HP_POS_FIRST : 0) | (idx == n - 1 ? HP_POS_LAST : 0); }
+// -> +1 (Right off the last icon), -1 (Left off the first), 0: the game's own move
+static inline int hp_wrap(int pos, int right, int left) {
+    if (right && !left && (pos & HP_POS_LAST)) return 1;
+    if (left && !right && (pos & HP_POS_FIRST)) return -1;
+    return 0;
+}
 
 // How many of our n apps stay on page 1: the rest (at most HP_SLOTS) go to page 2. game = the game's own apps in the
 // list (0: not known yet: no split), cap = icons page 1 holds.

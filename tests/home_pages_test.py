@@ -26,6 +26,14 @@ harness = r'''
 #include <stdio.h>
 #include "home_pages.h"
 int main(void) {
+    // the focus value after a page change: page 1 icon i is i, page 2 tile i is 64 + i (clamped); never the rest value
+    assert(hp_focus_value(1, 0) == 0 && hp_focus_value(1, 17) == 17 && hp_focus_value(1, 99) == 63 && hp_focus_value(1, -1) == 0);
+    assert(hp_focus_value(2, 0) == 64 && hp_focus_value(2, 4) == 68 && hp_focus_value(2, 20) == 71);
+    // D-pad past the ends: Right on the last icon, Left on the first; one icon is both; elsewhere the game's own move
+    assert(hp_pos(0, 5) == HP_POS_FIRST && hp_pos(4, 5) == HP_POS_LAST && hp_pos(0, 1) == (HP_POS_FIRST | HP_POS_LAST));
+    assert(hp_pos(2, 5) == 0 && hp_pos(5, 5) == 0 && hp_pos(-1, 5) == 0 && hp_pos(0, 0) == 0);
+    assert(hp_wrap(HP_POS_LAST, 1, 0) == 1 && hp_wrap(HP_POS_FIRST, 0, 1) == -1 && hp_wrap(HP_POS_LAST, 0, 1) == 0);
+    assert(hp_wrap(HP_POS_FIRST, 1, 0) == 0 && hp_wrap(0, 1, 0) == 0 && hp_wrap(HP_POS_FIRST | HP_POS_LAST, 1, 1) == 0);
     // no split until the game's count is known, nothing of ours, or all fit
     assert(hp_keep(5, 0, 20) == 5 && hp_keep(0, 14, 20) == 0 && hp_keep(6, 14, 20) == 6);
     assert(hp_keep(8, 14, 20) == 6);            // 22 icons: 2 of ours go to page 2

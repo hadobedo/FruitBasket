@@ -1322,6 +1322,45 @@ static uint32_t g_pgval[HP_NVAL], g_pggen, g_pgcnt; static int g_pgsent;   // th
 #define PG_FOCUS_WAIT 0.3   // s after a page change before its first icon takes the focus: hiding the other page drops its
                             // focus and the game gives it to the card; sooner, that came after ours (seen on the console)
 static int g_pgfocus = HP_FOCUS_NONE, g_pgfst; static double g_pgft;   // after a page change: focus 0 for a moment (its first icon)
+static uint64_t g_gfobj; static uint32_t g_gfoff;   // where the game keeps UiHomeScreenApp._focusedIndex (walker)
+// D-pad past a page's end (home_pages.h hp_wrap): where the focus is on its page, from the grid's focus events (page 1:
+// the icon's place in the game's list; page 2: the tile's slot), and the controller (read only, as foreground_pad.h)
+static int g_pgland;                       // the icon a page change lands on (-1: that page's last)
+static int g_pgpos, g_pgpos0; static double g_pgpost;   // the focus's HP_POS_*, the one before it, when it changed
+#define PG_POS_LATE 0.15   // s: a press seen this soon after the focus moved is the press that moved it (the focus before counts)
+#define PG_PAD UINT64_C(0xE463660)   // the controller word (foreground_pad.h)
+#define PG_PAD_RIGHT 0x20
+#define PG_PAD_LEFT 0x80
+static void pg_pos_set(int pos) { if (pos == g_pgpos) return; g_pgpos0 = g_pgpos; g_pgpos = pos; g_pgpost = phone_now(); }
+static int pg_list(uint32_t *ids, int max) {   // the home screen list's item ids now (page 1): its count, or -1
+    if (!g_gobj) return -1;
+    uint64_t l = rq(g_gobj + g_goff + 8), lt = rq(GLTY); if (!heap(l) || !lt || rq(l) != lt) return -1;
+    uint64_t lo[3]; if (dr(l, lo, sizeof lo)) return -1;
+    uint32_t n = (uint32_t)lo[2]; uint64_t d = lo[1], b[64]; if (!heap(d) || !n || n > 64) return -1;
+    if (!ids) return (int)n;
+    if (dr(d + 5 * 8, b, n * 8)) return -1;
+    for (uint32_t i = 0; i < n && (int)i < max; i++) { uint64_t it = heap(b[i]) ? rq(b[i] + 8) : 0; ids[i] = heap(it) ? rdw(it + 8) : 0; }
+    return (int)n;
+}
+static void pages_focus_seen(uint32_t id) {   // a grid focus on page 1 (page 2's tiles: pages_event)
+    if (g_pgpage == 2) return;
+    uint32_t ids[64]; int n = pg_list(ids, 64), i = 0;
+    while (i < n && ids[i] != id) i++;
+    pg_pos_set(hp_pos(i, n));
+}
+static void pages_go(int land, const char *why) {   // to the other page; land: its icon to focus (-1: its last)
+    g_pgpage = hp_flip(g_pgpage); g_pgland = land; g_pgfst = 1; g_pgft = phone_now() + PG_FOCUS_WAIT; g_pgfocus = HP_FOCUS_NONE; pg_pos_set(0);
+    L("pages: %s -> page %d", why, g_pgpage);
+}
+static void pages_pad(double t) {
+    static uint16_t was; uint32_t raw;
+    if (!g_pgrun || g_pgn2 <= 0 || g_pgst != 6 || dr(PG_PAD, &raw, 4)) { was = 0; return; }
+    uint16_t held = (uint16_t)(((raw >> 8) & 0xffu) | ((raw & 0xffu) << 8)), down = held & ~was; was = held;
+    if (!(down & (PG_PAD_RIGHT | PG_PAD_LEFT)) || g_pgfst || g_inapp || !g_gfobj || (int32_t)rdw(g_gfobj + g_gfoff) < 0) return;   // (on the home screen, phone out)
+    int pos = t - g_pgpost < PG_POS_LATE ? g_pgpos0 : g_pgpos;
+    int d = hp_wrap(pos, down & PG_PAD_RIGHT, down & PG_PAD_LEFT);
+    if (d) pages_go(d > 0 ? 0 : -1, d > 0 ? "D-pad right off the last icon" : "D-pad left off the first icon");
+}
 static void pages_save(void) {
     char b[200]; int n = snprintf(b, sizeof b, "%08x %d", rdw(SESSION), g_pglayout);
     for (int i = 0; i < PG_NOBJ; i++) n += snprintf(b + n, sizeof b - n, " %lx", (unsigned long)g_pgent[i]);
@@ -1488,9 +1527,12 @@ static void pages_tick(double t) {
     if (c != g_pgcnt) {   // ours went into the list (a phone open, an app came or went): page 1, its top-left icon focused again
         g_pgcnt = c;        // (the game had focused it before ours went in; the list's new items dropped the focus)
         if (g_pgpage != 1) L("pages: the home screen's list was made again: page 1");
-        g_pgpage = 1; g_pgfst = 1; g_pgft = t + 0.05; g_pgfocus = HP_FOCUS_NONE;
+        g_pgpage = 1; g_pgland = 0; g_pgfst = 1; g_pgft = t + 0.05; g_pgfocus = HP_FOCUS_NONE; pg_pos_set(0);
     }
-    if (g_pgfst == 1 && pages_applied() && t >= g_pgft) { g_pgfocus = hp_focus_value(g_pgpage); g_pgfst = 2; g_pgft = t + 0.05; }   // the page is in: its first icon
+    pages_pad(t);
+    if (g_pgfst == 1 && pages_applied() && t >= g_pgft) {   // the page is in: its icon (the first, or the last)
+        int n = g_pgpage == 2 ? g_pgn2 : pg_list(NULL, 0), idx = g_pgland < 0 ? n - 1 : g_pgland;
+        g_pgfocus = hp_focus_value(g_pgpage, idx); g_pgfst = 2; g_pgft = t + 0.05; }
     else if (g_pgfst == 2 && g_pgval[1] == (uint32_t)g_pgfocus && pages_applied()) g_pgfst = 0;   // (the value stays 0 till the next page change: going
                                     // back to none right away left the D-pad dead on page 2 until the focus left the page)
     pages_texts(t);
@@ -1498,7 +1540,6 @@ static void pages_tick(double t) {
 }
 
 // ---- walker ring: hint-widget class + app list ----
-static uint64_t g_gfobj; static uint32_t g_gfoff;   // where the game keeps UiHomeScreenApp._focusedIndex (walker)
 static void gfocus_seen(uint64_t o, uint64_t off) {
     if (o == g_gfobj && off + 8 == g_gfoff) return;
     g_gfobj = o; g_gfoff = (uint32_t)off + 8;
@@ -2818,7 +2859,7 @@ static double ms(void) { double t = phone_now(); return (t - (long)t) * 1000; } 
 static void vpage_reset(void);
 static int g_gridseen;   // a home grid focus came since this phoned started: g_active says what's on screen
 static void grid_focus(const uint32_t e4[4]) {   // home grid focus: one of ours? (the page goes back to 0 after each load)
-    g_gridseen = 1;
+    g_gridseen = 1; pages_focus_seen(e4[2]);
     if (!g_alt) { g_alt = 1; L("launcher in: the page slot takes its table entry"); page_arm(-1, 0); }
     g_page = 0; g_inapp = 0; g_onpage = 0; g_lastgrid = e4[2];
     int k = -1; for (int i = 0; i < PH_MAXAPPS; i++) if (A[i].used && A[i].ready &&
@@ -2927,6 +2968,7 @@ static int pages_event(uint32_t e4[4]) {   // home screen pages: a page-2 tile's
     if (s >= 0) {
         int k = g_pgslot[s];
         if (k < 0 || !A[k].used) { L("pages: page 2 tile %d focused, no app in it", s); return 1; }
+        if (g_pgpage == 2) pg_pos_set(hp_pos(s, g_pgn2));
         L("pages: page 2 tile %d: %s", s, A[k].slug); e4[2] = A[k].id; return 0;   // (then as a grid focus on its icon)
     }
     static double tdup; static uint32_t kdup;   // each press comes again right after, without our hash (the game's page
@@ -2934,8 +2976,7 @@ static int pages_event(uint32_t e4[4]) {   // home screen pages: a page-2 tile's
     int d = hp_tab(e4, PG_TAB_HASH, TAB_L1, TAB_R1);
     if (d) { kdup = e4[1]; tdup = phone_now(); }
     if (!d || !g_pgrun || g_pgn2 <= 0) return d != 0;   // (no page 2: nothing to flip; ours are never an app's tab keys)
-    g_pgpage = hp_flip(g_pgpage); g_pgfst = 1; g_pgft = phone_now() + PG_FOCUS_WAIT; g_pgfocus = HP_FOCUS_NONE;
-    L("pages: %s -> page %d [%08x %08x %08x]", d > 0 ? "R1" : "L1", g_pgpage, e4[1], e4[2], e4[3]);
+    pages_go(0, d > 0 ? "R1" : "L1");
     return 1;
 }
 static void on_event(uint32_t e4[4]) {

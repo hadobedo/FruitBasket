@@ -258,8 +258,9 @@ def _card(t, grid, rows):
 # (our tab control, on while there is a page 2) and the game's page dots show the page. All values are phoned's, in
 # models of their own (never the game's _tabCount / _currentTab):
 #   PhoneHome    int 0 the page (0: no page 2, nothing changes; 1, 2: the page shown), int 1 the focus (PG_FOCUS_NONE at
-#                rest; 0 for a moment after a page change: the page's first icon takes the focus)
-#   PhoneTiles<k> ints 0, 1: tile 2k, 2k + 1's icon (glyph + 1; 0: an empty slot, hidden)
+#                rest; after a page change PG_F1 + i / PG_F2 + i: icon i of that page takes the focus)
+#   PhoneTiles<k> ints 0, 1: tile 2k, 2k + 1's icon (glyph + 1; 0: an empty slot, hidden); texts 0, 1: their painted
+#                icon's name (its texture and dictionary)
 # Each tile's focus posts PG_FOCUS_EV[i]: phoned treats it as a grid focus on the app in slot i (name label, Cross).
 PG_MODEL = 'PhoneHome'
 PG_TILE_MODELS = ['PhoneTiles%d' % k for k in range(4)]
@@ -269,7 +270,8 @@ PG_TAB = 'HOME_TAB'
 PG_FOCUS_NONE = 127
 PG_DOTS_H = 64.0   # the bottom grid row (16 px without pages) with the page dots in it: lifts the name pill (it runs
                    # ~16 px past its rows) and leaves the dots room under it (28 px: the dot sat under the pill)
-PG_F1, PG_F2 = 0, 64   # the focus value after a page change to page 1 / 2 (home_pages.h HP_FOCUS_P1 / _P2)
+PG_F1, PG_F2 = 0, 64   # the focus value after a page change to page 1 / 2 (home_pages.h HP_FOCUS_P1 / _P2): + the icon
+PG_P1N = PG_F2 - PG_F1     # (page 1: icons 0..63; page 2: its PG_SLOTS)
 GRID_REST, GRID_LIST, GRID_P2 = 0, 4, 9   # (0: RECT_HomeScreenBG) the home grid's children: the game's 7 (WPAN_AppList is 4), the card, our name, page 2
 PG_PAINTED = len(GLYPHS) + 1   # a tile's int for an app's painted icon r (after glyph + 1): phoned's NGLYPHS + 1 + r
 def PG_PAGE(): return PG_MODEL + '._widgetHeaderText'
@@ -311,12 +313,12 @@ def _pages(t, grid, scr, lr):
     # game's list. Last in the grid, after the card: the game's scripts index the grid's children. Not hidden by default
     # (a container laid out while hidden keeps a stale rect): its binding hides it.
     wp = t.named('WPAN_AppList')
-    def fmap(m, member='BehaviorSet.Behaviors.setFocus.FocusIndex'):   # setFocus <- the focus value mapped (others pass on)
-        return kids(kid(ui.bind_map(member, focus, m), 'LinkRequests'), 'Item')[0]
+    def fmap(m, member='BehaviorSet.Behaviors.setFocus.FocusIndex', default=None):   # setFocus <- the focus value mapped (others pass on)
+        return kids(kid(ui.bind_map(member, focus, m, default), 'LinkRequests'), 'Item')[0]
     p2 = wp.clone(); p2.kid('Name').set_text('WPAN_Custom_Page2'); p2.drop('BindingSet')
     p2.behaviors().append(ui.ITEM('uiSetFocusOnNavigableBehavior', ui.V('Name', 'setFocus')))
     p2.insert_before('SpecializedLayoutParams', ui.S('BindingSet', ui.S('LinkRequests', bool_link('Visible', page, 2),
-                                                                       fmap({PG_F2: 0, PG_F1: PG_FOCUS_NONE}))))
+                                                                       fmap({PG_F2 + j: j for j in range(PG_SLOTS)}, default=PG_FOCUS_NONE))))
     p2.append(ui.CHILDREN(*[_pg_tile(i) for i in range(PG_SLOTS)]))
     # (the game's list moves its focus with D-pad through the items it makes; our own tiles need moving by position)
     p2.beh('navigable').append(ui.S('NavData', ui.V('Flags', 'NAV_FLAGS_RAYCAST')))
@@ -325,7 +327,7 @@ def _pages(t, grid, scr, lr):
     wp.behaviors().append(ui.ITEM('uiSetFocusOnNavigableBehavior', ui.V('Name', 'setFocus')))
     wlr = wp.kid('BindingSet').kid('LinkRequests')
     wlr.append(bool_link('Visible', page, 1, op='LESS_EQUAL'))
-    wlr.append(fmap({PG_F1: 0}))
+    wlr.append(fmap({PG_F2 + j: PG_FOCUS_NONE for j in range(PG_SLOTS)}))   # (page 1's values pass on: the icon itself)
     # the grid's own setFocus (the game's: its _focusedIndex) also takes the shown page's panel: a page's first icon
     # alone kept the D-pad on the card (hiding the other page gave the card the focus; the grid still pointed there)
     # The game's own value for it (_focusedIndex) is GRID_LIST (4) on every open (-1 closed): page 1 sets the same.
@@ -333,7 +335,8 @@ def _pages(t, grid, scr, lr):
     # game sets too), so each page change is still a change (0 -> 4 / 9) and the game's own value never sees 127 (with
     # 127 its Cross opened the card app; without page 1's the list's new items left the D-pad on the card). Not 3, the
     # widgets: a widget it reached stayed lit next to the icons and took Cross (0.2.9 test)
-    grid.kid('BindingSet').kid('LinkRequests').append(fmap({PG_FOCUS_NONE: GRID_REST, PG_F1: GRID_LIST, PG_F2: GRID_P2}))
+    gm = {PG_F1 + j: GRID_LIST for j in range(PG_P1N)}; gm.update({PG_F2 + j: GRID_P2 for j in range(PG_SLOTS)}); gm[PG_FOCUS_NONE] = GRID_REST
+    grid.kid('BindingSet').kid('LinkRequests').append(fmap(gm))
     # the game's page dots, on our page value: shown with a page 2, dot 1 / 2 lit on page 1 / 2 (dots 3..8: never)
     def rebind(link, path, was):
         p_ = link.kid('BindingSetup').kid('Path'); p_.check_text(was); p_.set_text(path)
