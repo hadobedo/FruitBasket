@@ -151,8 +151,8 @@ Page 1 holds 16 icons (4 rows of 4) under the card, 20 when no app has the card 
   and posts their notices. None of the game's fields (`_tabCount`, `_currentTab`, `_focusedIndex`) are written.
 - L1 / R1: a tab control on the home screen (`customtab`, `HashParameter HOME_TAB`), enabled while there's a page 2.
   The game's own `ChangePage` stays bound to its `_tabCount`. The game's page dots (`PAN_PageList`, `PRE_Pip1..8`)
-  are rebound to `PhoneHome`'s page, moved from grid row 8 (the name pill's) to row 6 (between the icons and the name),
-  and start hidden.
+  are rebound to `PhoneHome`'s page and start hidden. They stay in the game's grid row 8 at the bottom; with pages the
+  name pills move up to row 6, right under the icons.
 - Focus after a page change: the page value first, then the focus value goes 127 → 0 → 127 (each page's wrap panel
   has a `setFocus` bound to it), as `FPAGE` does for app pages.
 - The page goes back to 1 whenever the game's list is made again (`GCNT` moves: the phone opened, an app came or went).
