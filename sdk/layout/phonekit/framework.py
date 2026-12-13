@@ -109,7 +109,7 @@ def launcher():
     return p
 
 NAME_H = 64.0     # the home screen's app name pill (the game's is 96 px)
-def home():
+def home(pages=False):
     p = Prog(); t = p.root; scr = t.kid('UIScreen')
     grid = t.named('GRD_HomeScreenContent')
     rows = grid.kid('SpecializedLayoutParams').kid('rows')
@@ -158,6 +158,7 @@ def home():
     # the prompt bar shows one hint per input: Cross's is the enabled one's (the other's hint hidden, not greyed)
     lr.append(bool_link('BehaviorSet.Behaviors.customselect.HintVisible', ui.FOCUS(), 1))
     lr.append(bool_link('BehaviorSet.Behaviors.select.HintVisible', ui.FOCUS(), 1, op='NOT_EQUAL'))
+    if pages: _pages(t, grid, scr, lr)
     return p
 
 def _palette(name, w, h, path, tint, flags=()):
@@ -251,6 +252,80 @@ def _card(t, grid, rows):
     a = lm.clone(); a.rename('topMargin'); a.set_raw(struct.pack('<d', 16.0))
     t.named('WPAN_AppList').kid('LayoutParams').insert(0, a)
 
+# ---- home screen pages (0.2.9; phoned serves this version of homescreen_main only while phoned/pages exists) ----
+# Page 1 is the game's own app list (its apps, then as many of ours as fit). Ours past that go to page 2: a copy of the
+# list's wrap panel holding PG_SLOTS tiles of our own, each showing the icon phoned puts in its slot. L1 / R1 switch
+# (our tab control, on while there is a page 2) and the game's page dots show the page. All values are phoned's, in
+# models of their own (never the game's _tabCount / _currentTab):
+#   PhoneHome    int 0 the page (0: no page 2, nothing changes; 1, 2: the page shown), int 1 the focus (PG_FOCUS_NONE at
+#                rest; 0 for a moment after a page change: the page's first icon takes the focus)
+#   PhoneTiles<k> ints 0, 1: tile 2k, 2k + 1's icon (glyph + 1; 0: an empty slot, hidden)
+# Each tile's focus posts PG_FOCUS_EV[i]: phoned treats it as a grid focus on the app in slot i (name label, Cross).
+PG_MODEL = 'PhoneHome'
+PG_TILE_MODELS = ['PhoneTiles%d' % k for k in range(4)]
+PG_SLOTS = 8
+PG_FOCUS_EV = ['PHONE_PG_%d' % i for i in range(PG_SLOTS)]
+PG_TAB = 'HOME_TAB'
+PG_FOCUS_NONE = 127
+def PG_PAGE(): return PG_MODEL + '._widgetHeaderText'
+def PG_FOCUS(): return PG_MODEL + '._widgetSubheaderText'
+def PG_ICON(i): return '%s.%s' % (PG_TILE_MODELS[i // 2], '_widgetHeaderText' if i % 2 == 0 else '_widgetSubheaderText')
+
+def _pg_tile(i):
+    """Page-2 tile i, the size of the game's app tile: focus ring, the icon shown by its int (the GLYPHS of app_tile,
+    on alpha: an image in a panel that starts hidden stays blank when shown), hidden while the slot is empty."""
+    path = PG_ICON(i)
+    def alpha(vals): return ui.bind_alpha(path, {v: 100 for v in vals}, default=0)
+    ring = ui.ITEM('UICircle', FILL(), ui.focus_binding(), ui.V('Style', 'APP_TILE_FOCUSED'), ui.V('Name', 'CIRC_PgHighlight%d' % i))
+    shadow = image('IMG_PgShadow%d' % i, 'APP_ICON_BACKGROUND_BLUR', FILL(), fill=True)
+    disc = rect('RECT_PgDisc%d' % i, color=ICON_BG, radius=64, lp=FILL(m=(8, 8, 8, 8)), binding=alpha(range(1, NTINT + 1)), alpha=0)
+    ims = []
+    for g, tex in enumerate(GLYPHS):
+        im = (image('IMG_PgGlyph%d_%d' % (i, g), tex, CENTER(72, 72), color=ACCENT, binding=alpha([g + 1])) if g < NTINT else
+              image('IMG_PgPicture%d_%d' % (i, g), tex, FILL(m=(8, 8, 8, 8)), binding=alpha([g + 1])))
+        im[3].append(['A', 'Alpha', 0x10, struct.pack('<q', 0)])   # (before its binding: no icon drawn)
+        ims.append(im)
+    icon = panel('PAN_PgIcon%d' % i, [shadow, disc] + ims, FILL())
+    foc = ui.ITEM('uiFocusedScriptEventBehavior', ui.V('Name', 'focusEvent'), ui.V('EventChannel', 'CELLPHONE'), ui.V('HashParameter', PG_FOCUS_EV[i]))
+    return panel('PAN_PgTile%d' % i, [ring, icon], LP(144, 144, ha='HALIGN_LEFT', va='VALIGN_TOP'), [ui.focusable(), foc],
+                 binding=bind_if('Visible', path, 1, op='GREATER_EQUAL'))
+
+def _pages(t, grid, scr, lr):
+    from .rbftree import AI
+    page, focus = PG_PAGE(), PG_FOCUS()
+    # page 2: a copy of the app list's wrap panel (same row, margins, spacing, navigation), our tiles in place of the
+    # game's list. Last in the grid, after the card: the game's scripts index the grid's children. Not hidden by default
+    # (a container laid out while hidden keeps a stale rect): its binding hides it.
+    wp = t.named('WPAN_AppList')
+    p2 = wp.clone(); p2.kid('Name').set_text('WPAN_Custom_Page2'); p2.drop('BindingSet')
+    p2.behaviors().append(ui.ITEM('uiSetFocusOnNavigableBehavior', ui.V('Name', 'setFocus')))
+    p2.insert_before('SpecializedLayoutParams', ui.S('BindingSet', ui.S('LinkRequests', bool_link('Visible', page, 2),
+                                                                       ui._link('BehaviorSet.Behaviors.setFocus.FocusIndex', focus))))
+    p2.append(ui.CHILDREN(*[_pg_tile(i) for i in range(PG_SLOTS)]))
+    grid.kid('Children').append(p2)
+    # page 1: the game's list, hidden on page 2; its first icon takes the focus when page 1 comes back
+    wp.behaviors().append(ui.ITEM('uiSetFocusOnNavigableBehavior', ui.V('Name', 'setFocus')))
+    wlr = wp.kid('BindingSet').kid('LinkRequests')
+    wlr.append(bool_link('Visible', page, 1, op='LESS_EQUAL'))
+    wlr.append(ui._link('BehaviorSet.Behaviors.setFocus.FocusIndex', focus))
+    # the game's page dots, on our page value: shown with a page 2, dot 1 / 2 lit on page 1 / 2 (dots 3..8: never)
+    def rebind(link, path, was):
+        p_ = link.kid('BindingSetup').kid('Path'); p_.check_text(was); p_.set_text(path)
+    pl = t.named('PAN_PageList').kid('BindingSet').kid('LinkRequests').kid('Item')
+    rebind(pl, page, 'UiHomeScreenApp._tabCount'); pl.kid('Converter').kid('TargetValue').set_int('value', 0)
+    for n in range(1, 9):
+        pip = t.named('PRE_Pip%d' % n).kid('BindingSet').kid('LinkRequests')
+        vis = pip.kid('Item', 0); rebind(vis, page, 'UiHomeScreenApp._tabCount')
+        if n == 2: vis.kid('Converter').kid('TargetValue').set_int('value', 0)   # (the game's: _tabCount > 1)
+        rebind(pip.kid('Item', 1), page, 'UiHomeScreenApp._currentTab')
+    # L1 / R1: a tab control like an app's (the game's own ChangePage stays on its _tabCount); it posts its own hashes
+    # for the two keys, with HOME_TAB. On while there is a page 2.
+    scr.behaviors().append(ui.ITEM('uiScreenTabControlBehavior', ui.V('Name', 'customtab'),
+        ui.S('DataEvent', ['A', 'type', 0x60, struct.pack('<H', 41) + b'rage__fwuiScreenInputScriptEventOperation'],
+             ui.V('EventChannel', 'CELLPHONE'), ui.V('HashParameter', PG_TAB)), AI('StartingTab', 0)))
+    lr.append(kids(kid(ui.bind_const('BehaviorSet.Behaviors.customtab.TabCount', 2), 'LinkRequests'), 'Item')[0])
+    lr.append(bool_link('BehaviorSet.Behaviors.customtab.Enabled', page, 1, op='GREATER_EQUAL'))
+
 # One literal pair per registry slot. These names fit the game's 15-byte inline string including NUL.
 ICON_NAMES = ['fruitbasket_%02d' % (i + 1) for i in range(8)]
 ICON_BASE = ID_MAX + 1
@@ -330,6 +405,11 @@ def build(out):
     L.append('static const uint32_t CARD_EV_HASH[3] = {%s};   // the card controls (CARD_EVENTS)' % ','.join('0x%08xu' % joaat(e.lower()) for e in CARD_EVENTS))
     L.append('#define CARD_CONTROLS 0x%x\n#define CARD_PLAYING 0x%x\n#define CARD_HOTKEY 0x%x' % (CARD_CONTROLS, CARD_PLAYING, CARD_HOTKEY))
     L.append('#define CARD_OPEN_HASH 0x%08xu' % joaat(CARD_OPEN.lower()))
+    prog = home(pages=True).bytes()   # homescreen_main with pages (phoned/pages)
+    L.append('static const uint8_t PROG_home_pages[] = {%s};' % ','.join(map(str, prog)))
+    L.append('static const char *const PG_NAMES[%d] = {%s};   // the page models (PhoneHome, PhoneTiles<k>)' % (1 + len(PG_TILE_MODELS), ','.join(map(_cstr, [PG_MODEL] + PG_TILE_MODELS))))
+    L.append('static const uint32_t PG_FOCUS_HASH[%d] = {%s};   // page-2 tiles\' focus (PG_FOCUS_EV)' % (PG_SLOTS, ','.join('0x%08xu' % joaat(e.lower()) for e in PG_FOCUS_EV)))
+    L.append('#define PG_TAB_HASH 0x%08xu\n#define PG_FOCUS_NONE %d' % (joaat(PG_TAB.lower()), PG_FOCUS_NONE))
     os.makedirs(out, exist_ok=True)
     open(os.path.join(out, 'files.h'), 'w').write('\n'.join(L) + '\n')
 
@@ -348,8 +428,8 @@ def check(out):
     def unique(needle, want):
         hits = sorted(h for h, b in files.items() if needle.encode('latin1') + b'\0' in b)
         assert hits == [want], '%s is in %s, expected only %s' % (needle, hits, want)
-    origs['tile_icons'] = F_TILE
-    for name, p, needle in programs() + [('tile_icons', tile(owned=True), NEEDLES['app_tile'])]:
+    origs['tile_icons'] = F_TILE; origs['home_pages'] = F_HOME
+    for name, p, needle in programs() + [('tile_icons', tile(owned=True), NEEDLES['app_tile']), ('home_pages', home(pages=True), NEEDLES['homescreen_main'])]:
         r = apply(p.bytes(), files[origs[name]]); unique(needle, origs[name])
         open(os.path.join(out, 'rbf', name + '.rbf'), 'wb').write(r)
         from .app import _binding_limit; from .rbftree import parse as _parse

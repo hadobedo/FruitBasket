@@ -750,6 +750,7 @@ static uint8_t *edit_workspace(void) {
     if (!work) work = malloc(EDIT_WORK);
     return work;
 }
+static int pages_want(void); static void pages_served(void); static int pages_take(const int *ord, int no);   // (home screen pages, below)
 static void edit_poll(void) {
     static uint8_t *orig, *out;
     uint8_t *work = edit_workspace();
@@ -765,10 +766,13 @@ static void edit_poll(void) {
         if (os > ORIG_MAX || dr(op, orig, os)) { L("%s: the original (%u bytes) could not be read", FILES[i].name, os); w32(te + 0x20, 2); continue; }
         if (rdw(te + 0x20) != 4 || rdw(te + 0x1c) != req) { L("%s: the load gave up while it was read", FILES[i].name); continue; }   // copy not trusted
         int icons = g_icons && !strcmp(FILES[i].name, "app_tile");
-        int n = edit_run(icons ? PROG_tile_icons : FILES[i].prog, icons ? sizeof PROG_tile_icons : FILES[i].proglen, orig, os, out, EDIT_CAP, work, EDIT_WORK);
+        int pages = !strcmp(FILES[i].name, "homescreen_main") && pages_want();   // (phoned/pages: the home screen with pages)
+        int n = pages ? edit_run(PROG_home_pages, sizeof PROG_home_pages, orig, os, out, EDIT_CAP, work, EDIT_WORK) :
+                edit_run(icons ? PROG_tile_icons : FILES[i].prog, icons ? sizeof PROG_tile_icons : FILES[i].proglen, orig, os, out, EDIT_CAP, work, EDIT_WORK);
         if (n < 0) { L("%s: not edited (%s): the game keeps its own", FILES[i].name, edit_why()); w32(te + 0x20, 2); continue; }
         if (dw(b + off, out, n) || w32(te + 4, n)) { L("%s: buffer write failed", FILES[i].name); w32(te + 0x20, 2); continue; }
         if (!w32(te + 0x20, 1) && !strcmp(FILES[i].name, "app_tile")) g_icon_edit = icons ? 1 : -1;
+        if (pages) pages_served();
         L("made %s from the game's own (%u -> %d bytes, %.1f ms)", FILES[i].name, os, n, (phone_now() - t0) * 1000);
     }
 }
@@ -1059,6 +1063,7 @@ static void grid_tick(double t) {          // make the objects apps still lack (
     uint64_t tab[PH_MAXAPPS * 2]; int n = 0, ord[PH_MAXAPPS], no = 0;
     for (int k = 0; k < PH_MAXAPPS; k++) if (A[k].used && A[k].ready && gobj_of(A[k].id)) ord[no++] = k;
     for (int i = 1; i < no; i++) for (int j = i; j > 0 && grid_before(ord[j], ord[j - 1]); j--) { int x = ord[j]; ord[j] = ord[j - 1]; ord[j - 1] = x; }
+    no = pages_take(ord, no);   // (home screen pages: the rest go to page 2)
     for (int i = 0; i < no; i++) { struct gobj *g = gobj_of(A[ord[i]].id); tab[n * 2] = g->item_e; tab[n * 2 + 1] = g->box_e; n++; }
     if (grid_publish(tab, n) > 0) L("grid: %d app%s", n, n == 1 ? "" : "s");
     return;
@@ -1254,6 +1259,146 @@ static int rows_event(const uint32_t e4[4]) {   // a list row's Cross or focus: 
     return 1;
 }
 
+// ---- home screen pages (0.2.9, off unless phoned/pages exists): our apps past what page 1 holds go to page 2 ----
+// Page 1 is the game's list as always (its apps, then as many of ours as fit: pages_take). Page 2 is the framework's
+// own tiles (framework.py _pages), bound to five objects of the models' class that phoned makes and names: PhoneHome
+// (the page, the focus) and PhoneTiles0..3 (two tiles' icons each). The G cave writes their values (g.asm pgsvc), checked
+// against our class first. L1 / R1 (our tab control) switch; the game's page dots follow PhoneHome. Nothing of the game's
+// own (its list, _tabCount, _currentTab) is written. The probe (phoned/pages_probe) only reads.
+#include "home_pages.h"
+#define PG_ON    PDIR "/pages"         // on (for testing); a number in it: the icons page 1 holds (default HP_CAP)
+#define PG_OFF   PDIR "/no_pages"      // off, whatever else says (no page 2; the next game gets the game's own home screen)
+#define PG_PROBE PDIR "/pages_probe"   // log the game's own _tabCount, _currentTab, _focusedIndex and the tab events
+#define PG_STATE PDIR "/pages.state"   // "<session> <layout> <entries>": a phoned taking over in the same game keeps them
+#define PGREQ  (CTL + 0x770)   // u32 our generation (g.asm pgsvc applies the values when PGDONE isn't it)
+#define PGDONE (CTL + 0x774)   // u32 (cave) the generation applied
+#define PGTY   (CTL + 0x778)   // u64 the objects' class (the models' class)
+#define PGENT  (CTL + 0x780)   // 5 x u64 handle-table entries
+#define PGVAL  (CTL + 0x7a8)   // 10 x u32: value 2i -> object i +8, 2i + 1 -> +0x18
+#define GGAME  (CTL + 0x764)   // u32 (G cave) the game's own apps in the list
+#define PG_NOBJ 5
+static int g_pglayout, g_pgloaded, g_pgcheck;   // this game's home screen has the page edits; pages.state read; its entries to check
+static int g_pgst;              // our objects: 0 make the next (or adopt), 1 + i object i requested, 6 ready, 9 none this game
+static uint64_t g_pgent[PG_NOBJ]; static double g_pgt;
+static int g_pgrun, g_pgcap = HP_CAP;   // phoned/pages (and no no_pages); the icons page 1 holds
+static int g_pgpage = 1, g_pgn2, g_pgslot[HP_SLOTS] = {-1, -1, -1, -1, -1, -1, -1, -1}, g_pggame;   // page shown; page 2's apps (A index)
+static uint32_t g_pgval[HP_NVAL], g_pggen, g_pgcnt; static int g_pgsent;   // the values written, their generation; GCNT seen
+static int g_pgfocus = HP_FOCUS_NONE, g_pgfst; static double g_pgft;   // after a page change: focus 0 for a moment (its first icon)
+static void pages_save(void) {
+    char b[200]; int n = snprintf(b, sizeof b, "%08x %d", rdw(SESSION), g_pglayout);
+    for (int i = 0; i < PG_NOBJ; i++) n += snprintf(b + n, sizeof b - n, " %lx", (unsigned long)g_pgent[i]);
+    b[n++] = '\n'; fb_put(PG_STATE, b, (size_t)n);
+}
+static void pages_load(void) {     // (entries are checked once the models' class is known: pages_tick)
+    g_pgloaded = 1;
+    FILE *f = fopen(PG_STATE, "r"); if (!f) return;
+    unsigned s = 0; int lay = 0; unsigned long e[PG_NOBJ] = {0};
+    int got = fscanf(f, "%x %d %lx %lx %lx %lx %lx", &s, &lay, &e[0], &e[1], &e[2], &e[3], &e[4]); fclose(f);
+    if (got != 2 + PG_NOBJ || s != rdw(SESSION)) return;   // another game's
+    if (lay) g_pglayout = 1;
+    for (int i = 0; i < PG_NOBJ; i++) if (e[i]) { g_pgent[i] = e[i]; g_pgcheck = 1; }
+    if (lay) L("pages: this game's home screen has pages (pages.state)");
+}
+static int pages_want(void) {      // serve the home screen with pages? (when the game loads it: once a game)
+    return !access(PG_ON, F_OK) && access(PG_OFF, F_OK);
+}
+static void pages_served(void) {
+    if (!g_pgloaded) pages_load();
+    g_pglayout = 1; pages_save(); L("pages: the home screen has pages (phoned/pages); page 1 holds %d icons", g_pgcap);
+}
+static void pages_lost(int game) { // the models went (a loading change), or the game: ours with them
+    memset(g_pgent, 0, sizeof g_pgent); g_pgst = g_pgsent = g_pgn2 = g_pgfst = g_pgcheck = 0; g_pgpage = 1; g_pgfocus = HP_FOCUS_NONE;
+    for (int i = 0; i < HP_SLOTS; i++) g_pgslot[i] = -1;
+    if (game) { g_pglayout = 0; g_pgloaded = 0; g_pggame = 0; }
+    else if (g_pglayout) pages_save();
+}
+static int pages_take(const int *ord, int no) {   // grid_tick: how many of the ordered apps stay on page 1
+    int keep = g_pgst == 6 && g_pgrun ? hp_keep(no, g_pggame, g_pgcap) : no, was = g_pgn2;
+    g_pgn2 = 0; for (int i = 0; i < HP_SLOTS; i++) g_pgslot[i] = -1;
+    for (int i = keep; i < no && g_pgn2 < HP_SLOTS; i++) g_pgslot[g_pgn2++] = ord[i];
+    if (!g_pgn2) g_pgpage = 1;
+    if (g_pgn2 != was) L("pages: %d app%s on page 2 (%d game apps, page 1 holds %d)", g_pgn2, g_pgn2 == 1 ? "" : "s", g_pggame, g_pgcap);
+    return keep;
+}
+static void pages_alloc(double t) {   // one object at a time, through the models' allocation (AREQ, handle slot HSLOT3)
+    if (g_pgst >= 1 && g_pgst <= PG_NOBJ) {
+        int i = g_pgst - 1; uint32_t r = rdw(AREQ);
+        if (r == 1) { waiting("pages", g_pgt, t); return; }
+        if (r != 3 && r != 4 && t - g_pgt < 10) return;
+        uint64_t e = r == 3 ? handle_entry(HSLOT3) : 0;
+        w32(ASEL, 0); w32(AREQ, 9);
+        // (no retry: a name may be registered even if the rest failed, and a name can't be registered twice)
+        if (!e || !ent_ok(e)) { L("pages: %s allocation failed (AREQ %u): no pages this game", PG_NAMES[i], r); g_pgst = 9; return; }
+        g_pgent[i] = e; g_pgst = 0; L("pages: %s registered", PG_NAMES[i]); pages_save(); return;
+    }
+    int i = 0; while (i < PG_NOBJ && g_pgent[i]) i++;
+    if (i == PG_NOBJ) { g_pgst = 6; g_pgsent = 0; g_gdirty = 1; g_pgcnt = rdw(GCNT); L("pages: ready"); return; }
+    if (!live() || !g_htype || g_gbusy || g_gstate == 1 || g_gstate == 2 || rdw(AREQ) != 9 || rdw(TREQ)) return;
+    for (int k = 1; k < NMODEL; k++) if (g_ust[k] != 4 && g_ust[k] != 9) return;   // the models first (they share AREQ)
+    uint64_t init[4] = {i ? 0 : 0x18, i ? 0 : HP_FOCUS_NONE, 0, 0}, ty = g_htype;   // (PhoneHome's focus starts at rest: a first value of 0 moved the focus)
+    if (w64(HSLOT3, 0) || dw(ATYPE, &ty, 8) || dw(AINIT, init, sizeof init) || w32(AZERO, 0x20) || w32(ANAME, joaat_cs(PG_NAMES[i])) || w32(ASEL, 2)) return;
+    w32(AREQ, 1); g_pgst = 1 + i; g_pgt = t;
+}
+static int pages_applied(void) { return (int32_t)(rdw(PGDONE) - g_pggen) >= 0; }
+static void pages_sync(void) {     // the values, when they changed: one generation for the G cave
+    int icon[HP_SLOTS]; uint32_t v[HP_NVAL];
+    for (int i = 0; i < HP_SLOTS; i++) { int k = g_pgslot[i]; icon[i] = k >= 0 && A[k].used ? A[k].glyph + 1 : 0; }
+    hp_values(v, hp_page_value(g_pgrun && g_pgn2 > 0, g_pgpage), g_pgfocus, icon);
+    if (g_pgsent && !memcmp(v, g_pgval, sizeof v)) return;
+    uint64_t ty = g_htype; if (!ty) return;
+    if (dw(PGTY, &ty, 8) || dw(PGENT, g_pgent, sizeof g_pgent) || dw(PGVAL, v, sizeof v)) return;
+    uint32_t gen = rdw(PGREQ) + 1; if (gen == rdw(PGDONE)) gen++;
+    if (w32(PGREQ, gen)) return;
+    memcpy(g_pgval, v, sizeof v); g_pgsent = 1; g_pggen = gen;
+}
+static uint64_t g_pgmslot; static int g_pgscan;   // probe: the app list's member slot (walker), scanned for the others
+static void pages_slot(uint64_t slot) { if (slot != g_pgmslot) { g_pgmslot = slot; g_pgscan = 0; } }
+static void pages_probe(double t) {   // read only: the game's own page values, from the member table next to the app list's
+    static const uint32_t H[3] = {0x6e272031u, 0xfa4805f1u, 0x0992be21u};   // joaat _tabCount, _currentTab, _focusedIndex
+    static const char *const N[3] = {"_tabCount", "_currentTab", "_focusedIndex"};
+    static double tf, tp; static int on; static uint64_t off[3]; static int64_t last[3] = {-1, -1, -1};
+    if (t - tf > 2) { tf = t; int o = !access(PG_PROBE, F_OK); if (o != on) { on = o; L("pages probe %s", on ? "on" : "off"); } }
+    if (!on || !g_pgmslot || !g_gobj || t - tp < 1) return;
+    tp = t;
+    if (!g_pgscan) {   // slots {u32 hash, owner, u64 offset, u64 type}, 32 bytes apart (wk.asm): look up to 128 each way
+        g_pgscan = 1; memset(off, 0, sizeof off); uint64_t me[4];
+        if (dr(g_pgmslot, me, sizeof me) || (uint32_t)me[0] != APP_LIST) { L("pages probe: the app list's slot doesn't read back"); return; }
+        int found = 0;
+        for (int dir = -1; dir <= 1; dir += 2) for (int j = 1; j <= 128; j++) {
+            uint64_t s[4]; if (dr(g_pgmslot + (int64_t)dir * j * 32, s, sizeof s) || s[1] != me[1]) break;   // (another class's)
+            for (int k = 0; k < 3; k++) if ((uint32_t)s[0] == H[k] && s[2] < 0x400 && !off[k]) { off[k] = s[2] + 8; found++; L("pages probe: %s at +%lx", N[k], (unsigned long)s[2]); }
+        }
+        if (!found) L("pages probe: none of the three next to the app list's slot %lx", (unsigned long)g_pgmslot);
+    }
+    if (rq(g_gobj) != rq(CTL + 0x718)) return;   // (moved: the walker gives the new one; GHTY)
+    for (int k = 0; k < 3; k++) if (off[k]) {
+        int64_t v = (int32_t)rdw(g_gobj + off[k]);
+        if (v != last[k]) { last[k] = v; L("pages probe: %s = %ld", N[k], (long)v); }
+    }
+}
+static void pages_tick(double t) {
+    static double tf;
+    if (!g_pgloaded) pages_load();
+    pages_probe(t);
+    if (t - tf > 1) { tf = t;   // the switch files (and page 1's size), once a second
+        char *c = fb_slurp(PG_ON, 32, NULL); int run = c && access(PG_OFF, F_OK), cap = hp_cap(c); free(c);
+        if (run != g_pgrun || cap != g_pgcap) { if (run != g_pgrun) L("pages: %s", run ? "on" : "off"); g_pgrun = run; g_pgcap = cap; g_gdirty = 1; } }
+    if (!g_pglayout || g_pgst == 9) return;
+    if (g_pgcheck && live() && g_htype) {   // a phoned before us made them: they must still be ours (names can't be made twice)
+        g_pgcheck = 0;
+        for (int i = 0; i < PG_NOBJ; i++) if (g_pgent[i] && !ent_ok(g_pgent[i])) { L("pages: %s from before is gone: no pages this game", PG_NAMES[i]); g_pgst = 9; return; }
+        L("pages: adopted the page models");
+    }
+    if (g_pgcheck) return;
+    if (g_pgst != 6) { pages_alloc(t); return; }
+    uint32_t game = rdw(GGAME), c = rdw(GCNT);
+    if ((int)game != g_pggame && game > 0 && game <= 64) { g_pggame = (int)game; g_gdirty = 1; }   // (the story changes the game's apps)
+    if (c != g_pgcnt) { g_pgcnt = c; if (g_pgpage != 1) { g_pgpage = 1; g_pgfst = 0; g_pgfocus = HP_FOCUS_NONE; L("pages: the home screen's list was made again: page 1"); } }
+    if (g_pgfst == 1 && pages_applied() && t >= g_pgft) { g_pgfocus = 0; g_pgfst = 2; g_pgft = t + 0.05; }   // the page is in: its first icon
+    else if (g_pgfst == 2 && g_pgval[1] == 0 && pages_applied() && t >= g_pgft) { g_pgfocus = HP_FOCUS_NONE; g_pgfst = 0; }
+    pages_sync();
+}
+
 // ---- walker ring: hint-widget class + app list ----
 static void wk_poll(uint32_t *seen) {
     uint32_t wi = rdw(WIDX); if (wi - *seen > 16) *seen = wi - 16;
@@ -1262,7 +1407,7 @@ static void wk_poll(uint32_t *seen) {
         uint32_t h = (uint32_t)e[2];
         if ((h == HINT_SUB_RAW || h == HINT_HDR_RAW) && heap(e[0]) && e[3] < 0x100) {
             uint64_t ty = rq(e[0]); if (ty >> 40 == 0x8 && ty != g_htype) { g_htype = ty; L("hint-widget class %lx", (unsigned long)ty); } }
-        if (h == APP_LIST) grid_seen(e[0], e[3]);
+        if (h == APP_LIST) { grid_seen(e[0], e[3]); pages_slot(e[1]); }
     }
 }
 
@@ -2659,9 +2804,24 @@ static void focus_loaded(void) {   // a screen or page just loaded: we are in an
 static void focus_tick(double t) {  // a held grid focus with no load after it: the home screen is really up
     if (g_held && t - g_holdt > g_holdfor) { g_held = 0; grid_focus(g_hold4); }
 }
+static int pages_event(uint32_t e4[4]) {   // home screen pages: a page-2 tile's focus (as its app's grid focus), L1 / R1
+    if (!g_pglayout || g_pgst != 6) return 0;
+    int s = hp_focus_slot(e4, EV_FOCUS, PG_FOCUS_HASH);
+    if (s >= 0) {
+        int k = g_pgslot[s];
+        if (k < 0 || !A[k].used) { L("pages: page 2 tile %d focused, no app in it", s); return 1; }
+        L("pages: page 2 tile %d: %s", s, A[k].slug); e4[2] = A[k].id; return 0;   // (then as a grid focus on its icon)
+    }
+    int d = hp_tab(e4, PG_TAB_HASH, TAB_L1, TAB_R1, !g_inapp);
+    if (!d || !g_pgrun || g_pgn2 <= 0) return 0;   // (no page 2: an app's tab keys as before)
+    g_pgpage = hp_flip(g_pgpage); g_pgfst = 1; g_pgft = phone_now() + 0.05; g_pgfocus = HP_FOCUS_NONE;
+    L("pages: %s -> page %d [%08x %08x %08x]", d > 0 ? "R1" : "L1", g_pgpage, e4[1], e4[2], e4[3]);
+    return 1;
+}
 static void on_event(uint32_t e4[4]) {
     if (!g_phoneseen) { g_phoneseen = 1; g_inapp = 0; }   // the first phone event: in an app only if this event says so (one
                                                          // a takeover kept would flash on screen as the phone opens on home)
+    if (pages_event(e4)) return;
     // ui.page_link: focusing a tab / About posts PAGE_<n>: the next load of the app screen (Cross follows the reload link)
     // shows page n
     for (int n = 0; n < (g_active >= 0 && A[g_active].single ? NVPAGES : NPAGES); n++) if (g_active >= 0 && (e4[1] == PAGE_HASH[n] || e4[2] == PAGE_HASH[n] || e4[3] == PAGE_HASH[n])) {
@@ -3192,6 +3352,7 @@ int main(void) {
                                           // the binding walker finds the new one the next time the phone is used
             g_gbusy = g_focus = 0; g_ngo = 0; g_gdirty = 1; g_tab3 = -2; g_armed = -1; g_inapp = g_held = g_phoneseen = 0; memset(g_iset, 0, sizeof g_iset); memset(g_tset, 0, sizeof g_tset);
             sync_reset(); set_int(3, 0); card_update(); rows_game_reset();
+            pages_lost(0);
         }
         if (t - tseen > (state == 2 ? 1.0 : 0.02)) {
             tseen = t; pid_t p = find_gta();
@@ -3215,6 +3376,7 @@ int main(void) {
                 g_mretry = g_mcan = g_gretry = 0; memset(g_uretry, 0, sizeof g_uretry); memset(g_ucan, 0, sizeof g_ucan); g_htype = g_gobj = g_goff = g_gity = g_gbty = 0;
                 g_gbusy = g_focus = 0; g_ngo = 0; g_gdirty = 1; g_tab3 = -2; g_alt = 0; g_page = 0; g_vpage = g_vtab = 0; g_armed = -1; g_active = -1; g_inapp = g_held = g_phoneseen = g_onpage = 0; memset(g_iset, 0, sizeof g_iset); memset(g_tset, 0, sizeof g_tset);
                 set_int(3, 0); card_update();   // values again for the new session
+                pages_lost(1);
                 shown_tick(); foreground_pad_tick();
                 for (int k = 0; k < PH_MAXAPPS; k++) if (A[k].used) reply(&A[k], &A[k].addr, PH_ACK, A[k].slug, A[k].token);   // apps: the game changed (ack.game: PHONE_EV_GAME) now, not at their next ping
                 seen_reset(); if (p < 0) pending_apply("the game closed");   // (with a game: pending_live, once you left FruitBasket)
@@ -3240,6 +3402,7 @@ int main(void) {
         if (state == 2) edit_poll();      // first: a load is waiting on it
         if (g_warm.fn && gm_prepare(g_warm.slot) < 0) g_warm.retry = t + 5;
         wk_poll(&wseen); PROF(4); model_tick(t); ui_tick(t); nc_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); rows_tick(t); PROF(6); pics_tick(t); PROF(7);
+        pages_tick(t);   // home screen pages (phoned/pages)
         if (g_rollreq && state == 2) { g_rollreq = 0; if (!area_roll()) state = 1; }   // the app area is full (place_screen)
         if (state == 1) {   // the buffer comes with the game's next file load: until then everything else runs as usual (events,
             int r = fill();  // values, focus; screens and pages check the buffer themselves), not just the model and grid steps

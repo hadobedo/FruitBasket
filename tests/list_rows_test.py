@@ -4,7 +4,7 @@ always-on hook, the client's phone_list_* / send_rows, and the layout side (requ
 repo root: python3 tests/list_rows_test.py"""
 import os, subprocess, sys
 s = open('sdk/runtime/host.c').read()
-host = s[s.index('// ---- list rows (PH_ROW'):s.index('// ---- walker ring')]
+host = s[s.index('// ---- list rows (PH_ROW'):s.index('// ---- home screen pages')]
 c = open('sdk/runtime/client.c').read()
 client = (c[c.index('// ---- list rows (ui.list_view)'):c.index('static double g_acked')] +
           [l for l in c.splitlines() if l.startswith('int phone_lists_supported')][0] + '\n' +
