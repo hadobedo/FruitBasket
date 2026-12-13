@@ -1447,7 +1447,11 @@ static void pages_tick(double t) {
     if (g_pgst != 6) { pages_alloc(t); return; }
     uint32_t game = rdw(GGAME), c = rdw(GCNT);
     if ((int)game != g_pggame && game > 0 && game <= 64) { g_pggame = (int)game; g_gdirty = 1; }   // (the story changes the game's apps)
-    if (c != g_pgcnt) { g_pgcnt = c; if (g_pgpage != 1) { g_pgpage = 1; g_pgfst = 0; g_pgfocus = HP_FOCUS_NONE; L("pages: the home screen's list was made again: page 1"); } }
+    if (c != g_pgcnt) {   // ours went into the list (a phone open, an app came or went): page 1, its top-left icon focused again
+        g_pgcnt = c;        // (the game had focused it before ours went in; the list's new items dropped the focus)
+        if (g_pgpage != 1) L("pages: the home screen's list was made again: page 1");
+        g_pgpage = 1; g_pgfst = 1; g_pgft = t + 0.05; g_pgfocus = HP_FOCUS_NONE;
+    }
     if (g_pgfst == 1 && pages_applied() && t >= g_pgft) { g_pgfocus = hp_focus_value(g_pgpage); g_pgfst = 2; g_pgft = t + 0.05; }   // the page is in: its first icon
     else if (g_pgfst == 2 && g_pgval[1] == (uint32_t)g_pgfocus && pages_applied()) g_pgfst = 0;   // (the value stays 0 till the next page change: going
                                     // back to none right away left the D-pad dead on page 2 until the focus left the page)
