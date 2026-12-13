@@ -127,7 +127,7 @@ static void run(int legacy, int fallback) {
     assert(!p->gen && writes == 1 && !acks);
     g_phoneseen = 1;
     shown_tick();
-    assert(acks == 1 && ack.shown && ack.caps == (legacy ? 15u : 255u | PH_CAP_NATIVE));
+    assert(acks == 1 && ack.shown && ack.caps == (legacy ? 15u : 255u | PH_CAP_NATIVE | PH_CAP_HOOKW));
     picture(a, 1, 0x32, 15, 1);
     live_tick(now);
     assert(!p->lnew && writes == 1);
@@ -148,7 +148,7 @@ static void run(int legacy, int fallback) {
     picture(a, 5, 0x36, 15, 1);
     g_vpage = 0; shown_tick();   // another page in the same app
     assert(!live_owns(p) && !p->still && displayed() == 0x31 && acks == 2 && ack.shown);
-    assert(ack.caps == (legacy ? 11u : 191u | PH_CAP_NATIVE));
+    assert(ack.caps == (legacy ? 11u : 191u | PH_CAP_NATIVE | PH_CAP_HOOKW));
     g_vpage = 2; shown_tick();
     picture(a, 5, 0x36, 16, 1);   // old partial generation cannot finish after returning
     live_tick(now + .08);

@@ -1087,7 +1087,7 @@ static double audio_until;
 static void reply(struct app *a, const struct sockaddr_in *to, int type, const char *slug, uint32_t token) {
     struct ph_ack m; memset(&m, 0, sizeof m);
     m.h.type = type; m.h.ver = PH_VER; m.h.len = sizeof m; m.h.token = token; strncpy(m.h.slug, slug, sizeof m.h.slug - 1);
-    m.caps = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE | PH_CAP_COMMIT | PH_CAP_COMMIT_64K | PH_CAP_NATIVE; m.game = g_pid > 0 ? g_pid : 0;
+    m.caps = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE | PH_CAP_COMMIT | PH_CAP_COMMIT_64K | PH_CAP_NATIVE | PH_CAP_HOOKW; m.game = g_pid > 0 ? g_pid : 0;
     if (audio_until > phone_now()) m.caps |= PH_CAP_AUDIO;
     if (a) { m.app_id = a->id; m.have_screen = a->ready; for (int i = 0; i < a->npics; i++) if (a->pic[i].done) m.pics |= 1u << i; m.live = live() && gobj_of(a->id) != NULL; m.focused = g_focus == 1 && g_active == (int)(a - A); m.shown = (uint8_t)a->shown; }
     if (a && a->legacy_page) {   // #9 builds read bits 2/4/8 as page/visible/pad, not shown/live/commit
@@ -1998,11 +1998,88 @@ static int ro_write(const char *tag, uint64_t a, const uint8_t *nw, const uint8_
     }
     return PH_CODE_OK;
 }
+// HOOKW (fbcode.h fb_hook_write): a payload's jump at its hook site in the game's own code, written by phoned (its
+// page tables of this game: a payload's kept page-table root writes nowhere after a game restart), so two mods never
+// race on a site. Only the eboot's code (0x400000 .. the end of its code at 0x93692dc; not the padding after it, where
+// other mods keep theirs), never phoned's own sites (with the 64 bytes after each that game_build_ok checks) or a
+// code-space block (fb_code_write). Compare and write; the bytes go in as one aligned 8-byte store (as phoned's own
+// site jumps: whole words), so a thread running the site sees the old bytes or the new ones, never half a jump - bytes
+// that would cross a word are refused. One tag owns a range for the game's run (<PDIR>/hooks, kept next to the code
+// ledger: a phoned taking over keeps it); writing the original bytes back ends it.
+#define TX_LO 0x400000ull
+#define TX_HI 0x93692dcull
+#define HKF PDIR "/hooks"
+#define HK_N 64
+static struct { char tag[32]; uint64_t at; uint32_t n; uint8_t orig[PH_HOOKW_MAX]; } g_hk[HK_N];
+static int g_hkn; static pid_t g_hkpid = -1;
+static void hk_save(void) {
+    FILE *f = fopen(HKF ".new", "w"); if (!f) return;
+    fprintf(f, "pid %d\n", (int)g_hkpid);
+    for (int i = 0; i < g_hkn; i++) { fprintf(f, "%lx %u %s ", (unsigned long)g_hk[i].at, g_hk[i].n, g_hk[i].tag); for (uint32_t k = 0; k < g_hk[i].n; k++) fprintf(f, "%02x", g_hk[i].orig[k]); fputc('\n', f); }
+    fclose(f); rename(HKF ".new", HKF);
+}
+static void hk_load(void) {
+    if (g_hkpid == g_pid) return;
+    g_hkpid = g_pid; g_hkn = 0;
+    char *b = fb_slurp(HKF, 16384, NULL); int pid = -1;
+    if (b && sscanf(b, "pid %d", &pid) == 1 && pid == (int)g_pid)
+        for (char *l = strchr(b, '\n'); l && g_hkn < HK_N; l = strchr(l, '\n')) {
+            l++; unsigned long at; unsigned n; char tag[32], hex[2 * PH_HOOKW_MAX + 1];
+            if (sscanf(l, "%lx %u %31s %32s", &at, &n, tag, hex) != 4 || !n || n > PH_HOOKW_MAX || strlen(hex) != 2 * n) continue;
+            g_hk[g_hkn].at = at; g_hk[g_hkn].n = n; snprintf(g_hk[g_hkn].tag, sizeof g_hk[g_hkn].tag, "%s", tag);
+            for (unsigned k = 0; k < n; k++) { unsigned v; sscanf(hex + 2 * k, "%2x", &v); g_hk[g_hkn].orig[k] = (uint8_t)v; }
+            g_hkn++;
+        }
+    free(b);
+}
+static int hk_ours(uint64_t a, uint32_t n) {   // 1: overlaps one of phoned's own hook sites (or the code after it it checks)
+    static const uint64_t s[] = {SITE, ESITE, WSITE, NSITE, PSITE, PSITE_025};
+    for (size_t i = 0; i < sizeof s / sizeof *s; i++) if (a < s[i] + 8 + 64 && s[i] < a + n) return 1;
+    return 0;
+}
+static int hk_write(const char *tag, uint64_t a, const uint8_t *nw, const uint8_t *old, uint32_t n) {
+    if (g_pid <= 0 || !g_cr3) return PH_CODE_NOGAME;
+    if (!n || n > PH_HOOKW_MAX || !tag[0] || strchr(tag, ' ') || strchr(tag, '\n')) return PH_CODE_BAD;
+    if (hk_ours(a, n)) { L("hook site: %s at %#lx: refused, one of phoned's own hook sites", tag, (unsigned long)a); return PH_CODE_BUSY; }
+    if (a < TX_LO || a > TX_HI || n > TX_HI - a) return PH_CODE_RANGE;   // (phoned's springboards and the code space: not in it)
+    uint64_t w = a & ~7ull; uint32_t o = (uint32_t)(a - w);
+    if (o + n > 8) { L("hook site: %s at %#lx (%u bytes): refused, not in one aligned 8-byte word (it can't be written in one store)", tag, (unsigned long)a, n); return PH_CODE_BAD; }
+    if (!cp_session()) return PH_CODE_NOPOOL;   // (the game's module isn't the known build: the game may not be either)
+    hk_load();
+    int mine = -1;
+    for (int i = 0; i < g_hkn; i++) if (a < g_hk[i].at + g_hk[i].n && g_hk[i].at < a + n) {
+        if (strcmp(g_hk[i].tag, tag)) { L("hook site: %s at %#lx: refused, %s owns it", tag, (unsigned long)a, g_hk[i].tag); return PH_CODE_BUSY; }
+        if (g_hk[i].at != a || g_hk[i].n != n) { L("hook site: %s at %#lx: refused, overlaps its own at %#lx", tag, (unsigned long)a, (unsigned long)g_hk[i].at); return PH_CODE_BAD; }
+        mine = i;
+    }
+    if (mine < 0 && memcmp(old, nw, n) && g_hkn >= HK_N) { L("hook site: %s at %#lx: refused, the ledger is full", tag, (unsigned long)a); return PH_CODE_FULL; }
+    uint8_t cur[8], img[8];
+    if (prw(w, cur, 8, 0)) return PH_CODE_WRITE;
+    if (memcmp(cur + o, nw, n)) {
+        if (memcmp(cur + o, old, n)) { L("hook site: %s at %#lx (%u bytes): refused, the bytes there aren't the old ones", tag, (unsigned long)a, n); return PH_CODE_BUSY; }
+        memcpy(img, cur, 8); memcpy(img + o, nw, n);   // the whole word: the bytes around ours as they are
+        if (prw(w, img, 8, 1) || prw(w, cur, 8, 0) || memcmp(cur, img, 8)) { L("hook site: %s at %#lx (%u bytes): the write didn't take", tag, (unsigned long)a, n); return PH_CODE_WRITE; }
+        char hx[2 * PH_HOOKW_MAX + 1], ho[2 * PH_HOOKW_MAX + 1];
+        for (uint32_t k = 0; k < n; k++) { snprintf(hx + 2 * k, 3, "%02x", nw[k]); snprintf(ho + 2 * k, 3, "%02x", old[k]); }
+        L("hook site: %s wrote %u bytes at %#lx (%s, was %s)", tag, n, (unsigned long)a, hx, ho);
+    }
+    if (mine < 0 && memcmp(old, nw, n)) {   // a new hook: its original bytes (the old ones)
+        snprintf(g_hk[g_hkn].tag, sizeof g_hk[g_hkn].tag, "%s", tag); g_hk[g_hkn].at = a; g_hk[g_hkn].n = n; memcpy(g_hk[g_hkn].orig, old, n); g_hkn++; hk_save();
+    } else if (mine >= 0 && !memcmp(nw, g_hk[mine].orig, n)) {   // put back: released
+        g_hk[mine] = g_hk[--g_hkn]; hk_save(); L("hook site: %s at %#lx: back to the bytes it had, released", tag, (unsigned long)a);
+    }
+    return PH_CODE_OK;
+}
 static struct { struct ph_code q; struct sockaddr_in to; } g_dpwait[8]; static int g_dpwn;   // PH_DATA waiting for dp_heap
 static void cp_request(const struct ph_code *q, ssize_t qn, const struct sockaddr_in *to) {
     char tag[32]; memcpy(tag, q->tag, sizeof tag); tag[sizeof tag - 1] = 0;
     struct ph_codeack m; memset(&m, 0, sizeof m); uint64_t at = 0;
-    if (q->h.type == PH_RODATAW) {
+    if (q->h.type == PH_HOOKW) {
+        const struct ph_hookw *w = (const struct ph_hookw *)q;
+        m.status = qn < (ssize_t)sizeof *w ? PH_CODE_BAD : hk_write(tag, w->addr, w->data, w->old, w->n);
+        at = qn < (ssize_t)sizeof *w ? 0 : w->addr; m.len = qn < (ssize_t)sizeof *w ? 0 : w->n;
+        if (m.status && m.status != PH_CODE_BUSY) L("hook site: %s (%u bytes at %#lx): refused (%d)", tag, m.len, (unsigned long)at, m.status);
+    } else if (q->h.type == PH_RODATAW) {
         const struct ph_rodataw *w = (const struct ph_rodataw *)q;
         m.status = qn < (ssize_t)sizeof *w ? PH_CODE_BAD : ro_write(tag, w->addr, w->data, w->old, w->n);
         at = qn < (ssize_t)sizeof *w ? 0 : w->addr; m.len = qn < (ssize_t)sizeof *w ? 0 : w->n;
@@ -2119,7 +2196,7 @@ static void commit_flip(struct app *a, double t) {
     a->flip = 0;
 }
 static void net_poll(double t) {
-    union { struct ph_hdr h; struct ph_reg r; struct ph_scr s; struct ph_pic p; struct ph_commit tick; struct ph_int i; struct ph_text x; struct ph_code c; struct ph_codew w; struct ph_rodataw ro; uint8_t b[sizeof(struct ph_pic) + 64]; } m;
+    union { struct ph_hdr h; struct ph_reg r; struct ph_scr s; struct ph_pic p; struct ph_commit tick; struct ph_int i; struct ph_text x; struct ph_code c; struct ph_codew w; struct ph_rodataw ro; struct ph_hookw hw; uint8_t b[sizeof(struct ph_pic) + 64]; } m;
     struct sockaddr_in from; socklen_t fl;
     for (int guard = 0; guard < 64; guard++) {
         fl = sizeof from; ssize_t n = recvfrom(g_sock, &m, sizeof m, MSG_DONTWAIT, (struct sockaddr *)&from, &fl);
@@ -2130,7 +2207,7 @@ static void net_poll(double t) {
             continue;
         }
         m.h.slug[sizeof m.h.slug - 1] = 0;
-        if (m.h.type == PH_CODE || m.h.type == PH_DATA || m.h.type == PH_CODEW || m.h.type == PH_RODATAW) { if (n >= (ssize_t)sizeof(struct ph_code) || m.h.type == PH_CODEW || m.h.type == PH_RODATAW) cp_request(&m.c, n, &from); continue; }   // (any payload: no registration)
+        if (m.h.type == PH_CODE || m.h.type == PH_DATA || m.h.type == PH_CODEW || m.h.type == PH_RODATAW || m.h.type == PH_HOOKW) { if (n >= (ssize_t)sizeof(struct ph_code) || m.h.type == PH_CODEW || m.h.type == PH_RODATAW || m.h.type == PH_HOOKW) cp_request(&m.c, n, &from); continue; }   // (any payload: no registration)
         if (m.h.type == PH_NATIVE) { nq_request((const struct ph_native *)&m, n, &from); continue; }   // (any payload too)
         struct app *a = app_find(m.h.slug);
         if (m.h.type == PH_REG && n >= (ssize_t)PH_REG_V3) {

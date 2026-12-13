@@ -40,6 +40,7 @@
 #define PH_EV_HIDDEN 0xF5      // it went away: the app left (home screen, another app), the game's phone gone
 #define PH_MAXPAGES 8          // screens per app (pages: tabs, About); the screen file is their concatenation
 #define PH_VPAGES   16         // pages of a single-screen app (panels of one screen; PH_CAP_EXT hosts, else 8)
+#define PH_CAP_HOOKW        0x400 // PH_HOOKW: phoned writes a payload's jump at its hook site in the game's code (0.2.9)
 #define PH_CAP_NATIVE       0x200 // PH_NATIVE: native calls through phoned's queue (FruitBasket 0.2.9)
 #define PH_CAP_AUDIO        0x100 // audiod ready
 #define PH_CAP_PAD          128 // held buttons on this app's live page
@@ -76,6 +77,7 @@
 
 enum { PH_REG = 1, PH_SCR, PH_INT, PH_TEXT, PH_PING, PH_BYE, PH_PIC, PH_CODE, PH_DATA, PH_CODEW, PH_RODATAW, PH_COMMIT,   // app -> host
        PH_NATIVE,
+       PH_HOOKW = 15,   // (its own number: 14 is left for the next app message)
        PH_ACK = 16, PH_EVENT, PH_RESET, PH_CODEACK, PH_PAD, PH_NATIVEACK };   // host -> app
 
 struct ph_hdr { uint8_t type, ver; uint16_t len; uint32_t token; char slug[24]; };   // token: this run of the app
@@ -151,10 +153,18 @@ struct ph_codew { struct ph_hdr h; char tag[32]; uint32_t off, n, flags, pad; ui
 // original bytes back ends a patch. CODEACK answers (addr, len = n). Patches last until the game closes.
 #define PH_RODATA_MAX 64
 struct ph_rodataw { struct ph_hdr h; char tag[32]; uint64_t addr; uint32_t n, pad; uint8_t data[PH_RODATA_MAX], old[PH_RODATA_MAX]; };
+// HOOKW (PH_CAP_HOOKW hosts): phoned writes n (1..16) bytes at a hook site in the game's own code (the eboot's text),
+// for a payload's jump into its block: compare and write (only if the bytes there now are old; new already there:
+// done). The bytes must sit in one aligned 8-byte word (phoned writes that word in one store, so a thread running the
+// site never sees half a jump): else PH_CODE_BAD - so at most 8 bytes for now (the message has room for 16). Never phoned's own hook sites (PH_CODE_BUSY) or a code-space block
+// (PH_CODE_RANGE: fb_code_write). One tag owns a range for the game's run (others: PH_CODE_BUSY); writing the original
+// bytes back ends it. CODEACK answers (addr, len = n).
+#define PH_HOOKW_MAX 16
+struct ph_hookw { struct ph_hdr h; char tag[32]; uint64_t addr; uint32_t n, pad; uint8_t data[PH_HOOKW_MAX], old[PH_HOOKW_MAX]; };
 enum { PH_CODE_OK = 0, PH_CODE_NOGAME, PH_CODE_NOPOOL, PH_CODE_FULL, PH_CODE_FAR, PH_CODE_BAD,
        PH_CODE_NOBLOCK, PH_CODE_BUSY, PH_CODE_WRITE,   // CODEW: no such block in this game (or past its end) / bytes there not
                                                        // filler, ours or old / the write or its read-back failed
-       PH_CODE_RANGE,   // RODATAW: not (all) in the game's read-only data
+       PH_CODE_RANGE,   // RODATAW: not (all) in the game's read-only data; HOOKW: not in the game's code
        PH_CODE_NOHOST = -1, PH_CODE_OLDHOST = -2 };   // (the last two: fbcode.h's, no answer / a host without it)
 
 // NATIVE (PH_CAP_NATIVE hosts; any payload, no registration): one native call, run by phoned on the game's script

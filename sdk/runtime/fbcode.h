@@ -11,6 +11,7 @@
 // - near: a rel32 hook site (call/jmp cave from there); 0 when the block is reached through absolute pointers.
 // - Code must run at any address: rel32 to game code is fixed up when writing (target - (insn_end)), or absolute.
 // - Execute-only memory: never read data from the block (it faults); data goes in the game's writable memory.
+// - The jump into it at your hook site: fb_hook_write (below) - phoned writes it, one owner per site.
 // Header-only: add -I<FruitBasket>/sdk/runtime to use the submodule directly. Apps have phone_code_alloc (phone.h).
 #pragma once
 #include <stdint.h>
@@ -94,6 +95,21 @@ static inline int fb_rodata_write(const char *tag, uint64_t addr, const void *by
     q.addr = addr; q.n = n; memcpy(q.data, bytes, n); memcpy(q.old, old, n);
     uint64_t at; return fb_space_ask_(&q, sizeof q, &q.h, q.tag, 0, &at);
 }
+// Your hook's jump at its site in the game's own code, written by phoned: never write game code yourself (two mods
+// can race on a site, and a page-table root kept from an earlier game process writes nowhere). Compare and write: only
+// where the bytes there are old now (the new ones already there: done). The n bytes (1..16 in the message, but they
+// must sit in one aligned 8-byte word, so at most 8) go in as one 8-byte store: a thread running the site sees the old
+// bytes or the new ones, never half a jump - a jump that crosses a word is refused (PH_CODE_BAD). Only the game's code
+// (PH_CODE_RANGE), never phoned's own hook sites (PH_CODE_BUSY) or a code-space block (fb_code_write). One tag owns a
+// range for the game's run (others get PH_CODE_BUSY); write the original bytes back (new = what old was) to take your
+// hook out and give the site up. Another mod's jump already there: pass it as old (chain to its target from your
+// block), and put it back as new when you stop. PH_CODE_OK or PH_CODE_* (PH_CODE_OLDHOST: a phoned before 0.2.9).
+static inline int fb_hook_write(const char *tag, uint64_t site, const void *bytes, const void *old, uint32_t n) {
+    struct ph_hookw q; memset(&q, 0, sizeof q); q.h.type = PH_HOOKW; strncpy(q.tag, tag, sizeof q.tag - 1);
+    if (!n || n > PH_HOOKW_MAX || !bytes || !old) return PH_CODE_BAD;
+    q.addr = site; q.n = n; memcpy(q.data, bytes, n); memcpy(q.old, old, n);
+    uint64_t at; return fb_space_ask_(&q, sizeof q, &q.h, q.tag, 0, &at);
+}
 // The game process phoned's last answer was for (0: none, or a phoned that doesn't say): a payload that keeps game
 // addresses compares it with the one it had (FruitBasket's apps: phone_game_pid, PHONE_EV_GAME)
 static inline int fb_game_pid(void) { return fb_game_seen_; }
@@ -173,6 +189,6 @@ static inline const char *fb_code_err(int st) {
     case PH_CODE_OK: return "ok"; case PH_CODE_NOGAME: return "the game isn't running"; case PH_CODE_NOPOOL: return "no space (another game build, or for data: phoned's always-on hook isn't running)";
     case PH_CODE_FULL: return "no room left"; case PH_CODE_FAR: return "out of rel32 reach of the hook site"; case PH_CODE_BAD: return "bad request";
     case PH_CODE_NOBLOCK: return "no block of that tag in this game (allocate it first)"; case PH_CODE_BUSY: return "other bytes there (not filler or yours: pass the old bytes)";
-    case PH_CODE_WRITE: return "the write didn't take"; case PH_CODE_RANGE: return "not in the game's read-only data";
+    case PH_CODE_WRITE: return "the write didn't take"; case PH_CODE_RANGE: return "not in the game's read-only data (fb_rodata_write) or code (fb_hook_write)";
     case PH_CODE_OLDHOST: return "phoned is older than FruitBasket 0.2"; default: return "phoned not running"; }
 }

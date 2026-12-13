@@ -251,6 +251,7 @@ once a tick; `CFLAGS += -DPHONE_TICK_S=0.04` in the Makefile (after the include)
 | `phone_data_alloc(tag, len)` | writable game memory for those hooks' data (zeroed, 16-aligned), same tag same block: never fixed `.bss` places (other mods keep their state there). 0.2 hosts |
 | `phone_code_write(tag, off, bytes, n, old)` | phoned writes your code into your block (never write game code yourself: a page-table root from an earlier game process writes nowhere). Each byte replaced must be ud2 filler, phoned's last write there or the same byte; `old` (or NULL): the bytes you wrote before, after phoned restarted. `PH_CODE_OK` or `PH_CODE_*`. 0.2 hosts |
 | `phone_rodata_write(tag, addr, bytes, old, n)` | phoned changes 1..64 bytes of the game's read-only data (a vtable entry, a table) if they're `old` now: no page-table code in apps. Not code, not writable data. One tag owns a range for the game's run; writing the original back ends it. `PH_CODE_RANGE`: not read-only data. 0.2 hosts |
+| `phone_hook_write(tag, site, bytes, old, n)` | phoned writes your jump at your hook site in the game's code, if the bytes there are `old` now. See [Hook sites](#hook-sites). 0.2.9 hosts |
 | `phone_game_pid()` | the game's process id (0: none). `PHONE_EV_GAME` comes when it changes: drop what you kept of the old game. 0.2 hosts |
 | `phone_log(fmt, ...)` | write to `/data/fruitbasket/apps/<slug>/<slug>.log` |
 | `phone_trigger(name)` | 1 once if the file `<dir>/<name>` exists, which is then deleted |
@@ -351,8 +352,8 @@ phone_game_write(0x1234560, &v, 4);
 `phone_game_read(addr, buf, n)` and `phone_game_write(addr, buf, n)` copy to and from the running game. They return
 `PHONE_GAME_OK`, or `PHONE_GAME_GONE` (no game, or the host hasn't said which yet), `PHONE_GAME_FAULT` (the address
 isn't mapped, or the game just closed) or `PHONE_GAME_WRONG` (below). Write only the game's writable data, never its
-code: for your own code use `phone_code_alloc` and `phone_code_write`. Drop any addresses you kept when
-`PHONE_EV_GAME` comes.
+code: for your own code use `phone_code_alloc` and `phone_code_write`, and for the jump into it
+[`phone_hook_write`](#hook-sites). Drop any addresses you kept when `PHONE_EV_GAME` comes.
 
 They work from any thread. Every app links a lock around the payload SDK's kernel calls
 ([kwrap.c](../sdk/runtime/kwrap.c)), so your own `kernel_proc_copyout` / `copyin` calls are safe too. Without it, two
@@ -366,6 +367,31 @@ it isn't and -1 while it isn't known.
 
 A payload without the phone (no `client.c`) gets the same from [fbgame.h](../sdk/runtime/fbgame.h)
 (`fb_game_read(pid, ...)`, `fb_game_version()`) and the lock from [sdk/kwrap.mk](../sdk/kwrap.mk).
+
+### Hook sites
+
+```c
+uint8_t orig[8], jmp[8];                                   // orig: what's at the site now (read it first)
+jmp[0] = 0xE9; int32_t rel = (int32_t)(cave - (SITE + 5)); memcpy(jmp + 1, &rel, 4); memcpy(jmp + 5, orig + 5, 3);
+phone_hook_write("myapp.hook", SITE, jmp, orig, 8);        // in
+phone_hook_write("myapp.hook", SITE, orig, jmp, 8);        // out again
+```
+
+Let phoned put the jump into your code (`phone_code_alloc`) at the site in the game's code, instead of writing game code
+yourself. phoned writes only if the site holds `old` right now (if it already holds your bytes, that's fine too), and
+reads it back. Two mods asking for the same site can't both win: the first tag to change a site owns it for the game's
+run and anyone else gets `PH_CODE_BUSY`. Write the original bytes back to take your hook out and free the site.
+
+- The bytes must fit in one aligned 8-byte word (so at most 8, e.g. a 5-byte `jmp` at `site` with `site % 8 <= 3`).
+  phoned writes that whole word in one go, so a game thread running the site never sees half a jump. Anything else is
+  refused (`PH_CODE_BAD`).
+- Only the game's own code (`PH_CODE_RANGE` otherwise), never one of phoned's own hook sites (`PH_CODE_BUSY`), and not
+  your code block (use `phone_code_write` there).
+- Another mod's jump already at the site: pass it as `old`, chain to its target from your code, and put it back when you
+  stop.
+- A phoned before 0.2.9 says `PH_CODE_OLDHOST` (`phone_host_caps()` has `PH_CAP_HOOKW` from 0.2.9).
+
+Payloads without the phone use `fb_hook_write` from [fbcode.h](../sdk/runtime/fbcode.h), the same way.
 
 ### Native calls
 

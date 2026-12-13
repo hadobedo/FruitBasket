@@ -184,6 +184,11 @@ int phone_rodata_write(const char *tag, uint64_t addr, const void *bytes, const 
     if (g_codest) phone_log("rodata %s: %u bytes at %#lx: %s", tag, n, (unsigned long)addr, fb_code_err(g_codest));
     return g_codest;
 }
+int phone_hook_write(const char *tag, uint64_t site, const void *bytes, const void *old, uint32_t n) {
+    g_codest = fb_hook_write(tag, site, bytes, old, n);
+    if (g_codest) phone_log("hook site %s: %u bytes at %#lx: %s", tag, n, (unsigned long)site, fb_code_err(g_codest));
+    return g_codest;
+}
 static int g_game, g_gameknown;   // the game process (the host's ack): PHONE_EV_GAME when it changes
 int phone_game_pid(void) { return g_game; }
 // ---- the game's memory and build (App(game=...): APP_GAME, requirement APP_REQ_GAME) ----

@@ -103,6 +103,9 @@ int phone_code_write(const char *tag, uint32_t off, const void *bytes, uint32_t 
 int phone_rodata_write(const char *tag, uint64_t addr, const void *bytes, const void *old, uint32_t n);   // 1..64 bytes
                                            // of the game's read-only data (a vtable entry), by phoned, if they're old now
                                            // (fbcode.h fb_rodata_write); PH_CODE_OK or PH_CODE_*
+int phone_hook_write(const char *tag, uint64_t site, const void *bytes, const void *old, uint32_t n);   // your hook's
+                                           // jump at its site in the game's code, by phoned, if the bytes there are old
+                                           // (fbcode.h fb_hook_write: one aligned 8-byte word); PH_CODE_OK or PH_CODE_*
 int phone_code_status(void);               // the last phone_code_alloc's / _write's / phone_data_alloc's PH_CODE_* (proto.h)
 int phone_game_pid(void);                  // the game's process id (0: none; from the host, ~1 s), PHONE_EV_GAME when it changes
 int phone_trigger(const char *name);       // <dir>/<name> exists: delete it and return 1 (handy for tests)

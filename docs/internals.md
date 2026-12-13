@@ -324,6 +324,12 @@ mapped at `0x801a0000`: its code ends at `0x805ac04e` (phoned checks its last 16
   (01.002.001's program headers, +0x400000: `.rodata` `0x936c000`–`0xa2c8ec0`, read-only after load
   `0xa2cc000`–`0xa7f0000`), never code, and only with the game module of the known build. One tag per range for the
   game's run (`<phoned>/rodata`: `pid`, then `address length tag original-bytes`); the original bytes back end it.
+- `PH_HOOKW` (tag, address, 1..16 new bytes, the old ones) → `PH_CODEACK`: phoned writes a payload's jump at its
+  hook site, compare-and-write, through its page tables. Only the eboot's code (`0x400000`–`0x93692dc`, not the padding
+  after it), never phoned's own hook sites (with the 64 bytes after each that it checks) or the code space. The bytes
+  must sit in one aligned 8-byte word, written as that whole word (one store: a thread running the site sees all old or
+  all new), and read back; anything else is `PH_CODE_BAD`. One tag per range for the game's run (`<phoned>/hooks`, the
+  same format as `rodata`); the original bytes back end it. Each write and release is logged. `PH_CAP_HOOKW`.
 - Acks carry the game's process id (`ph_ack.game`, `ph_codeack.game`); phoned acks every app at once when it changes,
   and the client turns a change into `PHONE_EV_GAME` (`phone_game_pid()`; payloads: `fb_game_pid()`).
 
