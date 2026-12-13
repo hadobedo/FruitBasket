@@ -23,11 +23,12 @@ CFLAGS  := -target x86_64-sie-ps5 -Wl,--build-id=sha1 -O2 -Wall -Wno-unused-func
 APP_SRCS ?=
 APP_LIBS ?=
 LAYOUT_DEPS := $(wildcard $(SDK_DIR)/layout/phonekit/*.py)
+include $(SDK_DIR)/kwrap.mk   # every kernel_* call in the app behind one lock (kwrap.c: the primitive isn't thread-safe)
 
 all: $(B)/$(APP).elf
 
-$(B)/$(APP).elf: app.c $(APP_SRCS) $(RT)/client.c $(RT)/phone.h $(RT)/proto.h $(RT)/audio_proto.h $(RT)/pad_input.h $(B)/screen.h $(B)/app_gen.h $(B)/pictures.h
-	$(CC) $(CFLAGS) -o $@ $(RT)/client.c app.c $(APP_SRCS) $(APP_LIBS) -lSceSystemService -lSceUserService
+$(B)/$(APP).elf: app.c $(APP_SRCS) $(RT)/client.c $(RT)/phone.h $(RT)/proto.h $(RT)/audio_proto.h $(RT)/pad_input.h $(RT)/fbgame.h $(FB_KWRAP_SRC) $(B)/screen.h $(B)/app_gen.h $(B)/pictures.h
+	$(CC) $(CFLAGS) -o $@ $(RT)/client.c $(FB_KWRAP_SRC) app.c $(APP_SRCS) $(APP_LIBS) $(FB_KWRAP_LDFLAGS) -lSceSystemService -lSceUserService -lpthread
 
 $(B)/screen.h $(B)/app_gen.h $(B)/pictures.h $(B)/app.json &: layout.py $(LAYOUT_DEPS) $(RT)/proto.h
 	python3 layout.py $(B)

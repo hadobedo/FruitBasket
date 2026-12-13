@@ -133,7 +133,7 @@ def needs_text(reqs):
 class App:
     def __init__(self, name, slug, glyph, card=False, card_art=None, card_controls=False, header_color='COLOR_THEME_ACCENT_PRIMARY',
                  background='COLOR_BACKGROUND_XDARK', icon=None, icon_corner=0.5, title=None, header_style=None, header_bg=None, header_text_color=None, header_items=None, footer_items=None, footer_height=0, about=None, about_label='About',
-                 version='0.1', requires=(), description='', depiction='', changes='', credits=(), credits_color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', credits_bg=None, tab_hotkey=False, depends=(), bar_items=None, bar_height=0, parents=None, single=True, no_credits=(), header=True, keep_circle=(), author=''):
+                 version='0.1', requires=(), description='', depiction='', changes='', credits=(), credits_color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', credits_bg=None, tab_hotkey=False, depends=(), bar_items=None, bar_height=0, parents=None, single=True, no_credits=(), header=True, keep_circle=(), author='', game=None):
         """name: shown under the grid entry and in the header (up to 47 bytes); slug: short id ([a-z0-9_], up to 23
         chars: payload name, /data/fruitbasket/apps/<slug>); glyph: the icon, one of framework.GLYPHS (texture names);
         card: show the home-screen card for this app (one app at a time has it: the first that asks). It shows the app's
@@ -144,7 +144,8 @@ class App:
         store (a few lines, '\n' between them; FruitBasket-repo uses the README's opening or "## Description" over it,
         so it's only needed without a README); changes: what's new in this
         version (stores that pick the app up from a GitHub release show the release's notes instead); author: who made
-        it (stores show it);
+        it (stores show it); game: the game build the app reads and writes, e.g. '01.002.001': on any other build
+        the app shows its Needs screen and phone_game_write() refuses (phone_game_supported());
         requires: [(what, where)], e.g. [('Jellyfin FM radio', 'github.com/user/repo')]: while app.c reports one of
         them missing (phone_require(i, 0)), the app shows a "Needs" screen listing them instead of its own;
         credits: a slim line pinned above the footer on every page: texts and (logo, text) pairs, logo one of
@@ -187,6 +188,11 @@ class App:
         self.description, self.depiction, self.changes = description, depiction, changes
         if len(description) > 95: print('warning: description is %d characters, stores show 95 (put the rest in depiction)' % len(description))
         self.author = author   # who made it (app.json: stores show it next to the version)
+        self.game, self.req_game = game, -1
+        if game:   # a requirement like any other: client.c reports it from the game's param.json
+            assert len(game) < 16 and '"' not in game and game.replace('.', '').isdigit(), game
+            self.req_game = len(self.requires)
+            self.requires.append(('GTA VI %s' % '.'.join(str(int(x)) for x in game.split('.')), 'This app only works with that game version'))
         assert len(self.requires) <= 8 and all(len(r) == 2 for r in self.requires), requires
         self.root_tag = ''   # build(): '_<hash of the default layout>' - each build's screens get their own root name
         self._screen = None; self._variant = None; self.current_page = 0; self.pictures = []; self.icon_texture = None; self.pic_slots = {}
@@ -541,7 +547,7 @@ class App:
     def _app_json(self, path):
         json.dump({'name': self.name, 'slug': self.slug, 'version': self.version, 'fruitbasket': FB_VERSION,
                    'description': self.description, **({'depiction': self.depiction} if self.depiction else {}), 'changes': self.changes, **({'author': self.author} if self.author else {}),
-                   'requires': [{'name': a, 'url': b} for a, b in self.requires], 'depends': self.depends}, open(path, 'w'), indent=1)
+                   'requires': [{'name': a, 'url': b} for a, b in self.requires], 'depends': self.depends, **({'game': self.game} if self.game else {})}, open(path, 'w'), indent=1)
 
     # ---- build ----
     def build(self, out):
@@ -609,6 +615,8 @@ class App:
                  ', '.join('{%s, %s}' % (q(a), q(b)) for a, b in self.requires) or '{0}'))
         L.append('#define APP_HAS_REQS 1')
         L.append('#define APP_REQ_HOST %d   // requirement index of FruitBasket %s (PH_CAP_EXT), -1: any host' % (self.req_host, EXT_VERSION))
+        if self.game: L.append('#define APP_GAME %s   // App(game=...): the build phone_game_write() is for' % q(self.game))
+        L.append('#define APP_REQ_GAME %d   // requirement index of that game build, -1: none' % self.req_game)
         L.append('#define APP_TAGGED 1   // its screens\' root names carry the build (host: a new build shows at once)')
         L.append('#define APP_TABS %d' % (0 if not self.tab_hotkey else 3 if self.tab_hotkey is True else self.tab_hotkey))
         L.append('__attribute__((unused)) static const struct { int ev; const char *url; } APP_LINKS[%d] = {%s};' % (max(len(ui.LINKS), 1),

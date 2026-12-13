@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.9
+
+- For developers: apps can read and write the game's memory from any thread without freezing the console, and say which game version they're made for. See [The game's memory](docs/apps.md#the-games-memory)
+
 ## 0.2.8
 
 - **Phone apps can play sounds through your TV and controller!** Sound should start after you restart the game once

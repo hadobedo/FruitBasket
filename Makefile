@@ -3,6 +3,7 @@
 # make send APP=<app> PS5=<ip>       send one app (apps/<app>)
 # make release                       release/: FruitBasket.elf (phoned, with the FruitBasket app) + install-<app>.elf for the other apps
 # make repo REPO=<dir>               add every app to a FruitBasket repo (a folder to publish)
+# make test                          run the tests on this PC (tests/*_test.py; needs clang, numpy, Pillow)
 APPS := $(notdir $(patsubst %/,%,$(dir $(wildcard apps/*/Makefile))))
 PS5 ?=
 APP ?=
@@ -39,9 +40,12 @@ repo: $(APPS)
 	$(MAKE) -C sdk   # phoned: the package "phoned" (repo/phoned.json)
 	python3 sdk/tools/repo.py $(REPO) --mirrors repo/phoned.json $(if $(wildcard $(REPO)/mirrors.json),--mirrors $(REPO)/mirrors.json) $(MVFG_MAIN) $(if $(wildcard repo/local.json),--mirrors repo/local.json) $(addprefix apps/,$(filter-out $(NOT_SERVED),$(APPS)))
 
+test:
+	@for t in tests/*_test.py; do echo "== $$t"; PYTHONPATH=sdk/layout python3 $$t > /dev/null || { echo "FAILED: $$t"; exit 1; }; done; echo "all tests passed"
+
 clean:
 	$(MAKE) -C sdk clean
 	for a in $(APPS); do $(MAKE) -C apps/$$a clean; done
 	rm -rf release
 
-.PHONY: all host $(APPS) send-host send release repo clean
+.PHONY: all host $(APPS) send-host send release repo test clean

@@ -217,7 +217,7 @@ Phone navigation still works. Putting the phone away without a navigation event 
 ### Events
 
 `button('HELLO_TAP', ...)` gives `EV_HELLO_TAP` in `build/app_gen.h`. Event names are global in the game, so prefix
-them with your app's name. Up to 32 per app.
+them with your app's name. Up to 96 per app (more than 32 need FruitBasket 0.2).
 
 ## app.c
 
@@ -286,7 +286,7 @@ the same with several sounds mixed together):
 static int snd = -1;                 // the stream, opened once
 static const int16_t *fx; static int fx_left;   // the effect playing: 48 kHz stereo samples, frames left
 
-void app_tick(void) {
+void app_tick(double now) {
     if (snd < 0 && (phone_host_caps() & PH_CAP_AUDIO)) snd = phone_audio_open(PHONE_AUDIO_TV | PHONE_AUDIO_PAD);
     if (snd > 0 && fx_left > 0) {
         int n = phone_audio_write(snd, fx, fx_left < 512 ? fx_left : 512);   // up to 512 frames (~10 ms) a call
@@ -306,6 +306,33 @@ multiple clients, including older v7 clients. On an older v7 service there's
 only one stereo mix, so TV takes priority when the two outputs need different
 sound. See [Beep Test](../apps/beeptest/app.c) for a local example.
 
+### The game's memory
+
+```c
+uint32_t v;
+if (phone_game_read(0x1234560, &v, 4) == PHONE_GAME_OK) { ... }
+phone_game_write(0x1234560, &v, 4);
+```
+
+`phone_game_read(addr, buf, n)` and `phone_game_write(addr, buf, n)` copy to and from the running game. They return
+`PHONE_GAME_OK`, or `PHONE_GAME_GONE` (no game, or the host hasn't said which yet), `PHONE_GAME_FAULT` (the address
+isn't mapped, or the game just closed) or `PHONE_GAME_WRONG` (below). Write only the game's writable data, never its
+code: for your own code use `phone_code_alloc` and `phone_code_write`. Drop any addresses you kept when
+`PHONE_EV_GAME` comes.
+
+They work from any thread. Every app links a lock around the payload SDK's kernel calls
+([kwrap.c](../sdk/runtime/kwrap.c)), so your own `kernel_proc_copyout` / `copyin` calls are safe too. Without it, two
+threads reading the game at once have frozen the console. Rebuild older apps to get it.
+
+Addresses change with every game update, so say which build yours are for: `App(game='01.002.001')`. On any other
+build the app shows its Needs screen ("GTA VI 1.2.1") and `phone_game_write` returns `PHONE_GAME_WRONG`. It does the
+same while the game's version can't be read. Reads still work.
+`phone_game_version()` gives the running game's version, and `phone_game_supported()` is 1 when it's yours, 0 when
+it isn't and -1 while it isn't known.
+
+A payload without the phone (no `client.c`) gets the same from [fbgame.h](../sdk/runtime/fbgame.h)
+(`fb_game_read(pid, ...)`, `fb_game_version()`) and the lock from [sdk/kwrap.mk](../sdk/kwrap.mk).
+
 ## Debugging
 
 - Preview a screen on your PC: `python3 sdk/tools/render.py apps/<app>` (add `--debug` to outline every element;
@@ -322,6 +349,7 @@ sound. See [Beep Test](../apps/beeptest/app.c) for a local example.
 - 6 ints and 10 texts per app (text 3 belongs to the card app only), each text up to 511 bytes. Long text needs
   several labels: FruitBasket's README page splits a README into sections and pages (`apps/fruitbasket`)
 - 96 events per app, 16 pages per single-screen app
+- no native calls or shared game addresses in the SDK yet: see [the plan](game-api.md)
 - ints 4–6, texts 6–9, events past 32, pages past 8 and `ui.PAGE2()` need FruitBasket 0.2.0. The build lists what
   needs it and adds the requirement: on an older FruitBasket the app shows its Needs screen. `phone_page()` is
   ignored there. `phone_host_caps()` says what the host has (`PH_CAP_EXT`)

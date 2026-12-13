@@ -96,4 +96,17 @@ int phone_rodata_write(const char *tag, uint64_t addr, const void *bytes, const 
 int phone_code_status(void);               // the last phone_code_alloc's / _write's / phone_data_alloc's PH_CODE_* (proto.h)
 int phone_game_pid(void);                  // the game's process id (0: none; from the host, ~1 s), PHONE_EV_GAME when it changes
 int phone_trigger(const char *name);       // <dir>/<name> exists: delete it and return 1 (handy for tests)
+
+// ---- the game's memory (fbgame.h). Safe from any thread: every kernel_* call in an app goes through one lock (kwrap.c)
+#include "fbgame.h"
+#define PHONE_GAME_OK    FB_GAME_OK
+#define PHONE_GAME_GONE  FB_GAME_GONE    // no game running (or the host hasn't said which yet: FruitBasket 0.2 hosts)
+#define PHONE_GAME_FAULT FB_GAME_FAULT   // the copy failed: an unmapped address, or the game just exited
+#define PHONE_GAME_WRONG FB_GAME_WRONG   // writes: the game isn't the build App(game=...) names, or its version isn't known
+#define PHONE_GAME_BAD   FB_GAME_BAD
+int phone_game_read(uint64_t addr, void *buf, uint32_t n);          // n bytes of the game at addr: PHONE_GAME_*
+int phone_game_write(uint64_t addr, const void *buf, uint32_t n);   // writable game data only, never code
+const char *phone_game_version(void);      // the running game's version, e.g. "01.002.001"; "" with no game or unreadable
+int phone_game_supported(void);            // with App(game=...): 1 the running game is that build, 0 another, -1 not known
+                                           // yet (no game, or its version unreadable). Without App(game=...): -1
 // triggers the client handles: <dir>/stop (leave the phone and exit)

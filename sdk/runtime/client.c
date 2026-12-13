@@ -96,6 +96,35 @@ int phone_rodata_write(const char *tag, uint64_t addr, const void *bytes, const 
 }
 static int g_game, g_gameknown;   // the game process (the host's ack): PHONE_EV_GAME when it changes
 int phone_game_pid(void) { return g_game; }
+// ---- the game's memory and build (App(game=...): APP_GAME, requirement APP_REQ_GAME) ----
+#ifndef APP_REQ_GAME
+#define APP_REQ_GAME -1
+#endif
+static char g_gver[24]; static int g_gver_pid; static double g_gver_t;
+static volatile int g_gsup = -1, g_gsup_pid;   // phone_game_supported() for game g_gsup_pid (set by game_tick only)
+const char *phone_game_version(void) { return g_gver; }
+int phone_game_supported(void) { int pid = g_game; return pid && pid == g_gsup_pid ? g_gsup : -1; }
+static void game_tick(double t) {   // the version, once per game process (again every 5 s while unreadable)
+    int pid = g_game;
+    if (pid == g_gver_pid && (g_gver[0] || !pid || t - g_gver_t < 5)) return;
+    int was = g_gver_pid; g_gver_pid = pid; g_gver_t = t;
+    char v[sizeof g_gver] = "";
+    if (pid && fb_game_version(v, sizeof v) && was != pid) L("game %d: version not readable", pid);
+    else if (v[0] && was != pid) L("game %d: version %s", pid, v);
+    memcpy(g_gver, v, sizeof v);
+#ifdef APP_GAME
+    g_gsup = !v[0] ? -1 : !strcmp(v, APP_GAME); g_gsup_pid = pid;
+    if (g_gsup == 0 && was != pid) L("game %s isn't %s (App(game=...)): writes refused, the Needs screen shows", v, APP_GAME);
+#endif
+    if (APP_REQ_GAME >= 0) phone_require(APP_REQ_GAME, g_gsup != 0);   // (not known: the app as usual, writes refused)
+}
+int phone_game_read(uint64_t addr, void *buf, uint32_t n) { return fb_game_read(g_game, addr, buf, n); }
+int phone_game_write(uint64_t addr, const void *buf, uint32_t n) {
+#ifdef APP_GAME
+    if (phone_game_supported() != 1) return g_game ? PHONE_GAME_WRONG : PHONE_GAME_GONE;   // another build, or not known
+#endif
+    return fb_game_write(g_game, addr, buf, n);
+}
 int phone_trigger(const char *name) {
     char p[160]; snprintf(p, sizeof p, DIR "/%s", name); struct stat st;
     if (stat(p, &st)) return 0; unlink(p); return 1;
@@ -427,6 +456,7 @@ static void rx(void) {
 }
 
 int main(void) {
+    kwrap_enable();   // before any thread: every kernel_* call behind one lock from here on (kwrap.c)
     mkdir(FB_ROOT, 0777); mkdir(FB_APPS, 0777); mkdir(DIR, 0777);
     g_f = fopen(DIR "/" APP_SLUG ".log", "a"); unlink(DIR "/stop");
     struct timeval tv; gettimeofday(&tv, NULL); g_token = (uint32_t)(tv.tv_sec * 1000003u ^ tv.tv_usec ^ (getpid() << 16));
@@ -470,7 +500,7 @@ int main(void) {
         if (!g_reg) { if (t - treg > 1) { treg = t; send_reg(); } }
         app_tick(t);   // then its values go out in the same tick, not the next one
         if (g_reg) { if (t - tvals > 5) { tvals = t; send_values(1); } else send_values(0); }   // all again now and then (UDP)
-        needs_tick(t); screen_tick(t); pics_tick(t);
+        game_tick(t); needs_tick(t); screen_tick(t); pics_tick(t);
     }
     struct ph_hdr b; hdr(&b, PH_BYE, sizeof b); tx(&b, sizeof b);
     L("---- %s stop", APP_NAME); if (g_f) fclose(g_f);

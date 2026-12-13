@@ -26,6 +26,8 @@ jobs:
           echo "PS5_PAYLOAD_SDK=$(dirname "$(dirname "$cc")")" >> "$GITHUB_ENV"
       - name: Build
         run: make release
+      - name: Tests
+        run: make test
       - uses: actions/upload-artifact@v4
         with:
           name: fruitbasket
