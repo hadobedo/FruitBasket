@@ -50,6 +50,7 @@
 #define LIVE_RETRY_S 0.04
 _Static_assert(sizeof APP_SLUG < 24 && sizeof APP_NAME < 48 && APP_NEVENTS <= PH_MAXEV_ALL && APP_NPICS <= PH_MAXPICS && APP_NPAGES <= PH_MAXPAGES, "app_gen.h limits");
 _Static_assert(PHONE_INTS == PH_INTS && PHONE_TEXTS == PH_TEXTS, "phone.h / proto.h");
+_Static_assert(PHONE_ROWS_MAX == PH_ROWS_MAX, "phone.h / proto.h");
 
 #ifdef APP_ICON_GLYPH
 _Static_assert(PHONE_LIVE_PAGE == -1 || APP_NPICS > 1, "the home icon cannot be the live picture");
@@ -254,6 +255,32 @@ void phone_text(int i, const char *s) {
     if (!memcmp(b, g_tv[i], sizeof b)) return; memcpy(g_tv[i], b, sizeof b); g_tdirty[i] = 1;
 }
 static int g_reg, g_live, g_focused, g_shown, g_screen_ok; static uint32_t g_token, g_app_id;
+// ---- list rows (ui.list_view): the latest of each row, sent when changed once the host has PH_CAP_ROWS ----
+static struct { int32_t icon, value; char text[2][PH_ROWTEXT]; uint8_t set, dirty; } g_lrow[PH_ROWS_MAX];
+static uint32_t g_lcount, g_lfseq; static int32_t g_lfocus = -1; static uint8_t g_ldirty = 1;
+static void cut(char *b, size_t n, const char *s) {   // s into b (n bytes with the NUL), cut at a character boundary
+    size_t k = s ? strlen(s) : 0; memset(b, 0, n);
+    if (k > n - 1) { k = n - 1; while (k && ((uint8_t)s[k] & 0xc0) == 0x80) k--; }
+    if (k) memcpy(b, s, k);
+}
+void phone_list_count(int list, int count) {
+    if (list || count < 0) return; if (count > PH_ROWS_MAX) count = PH_ROWS_MAX;
+    if ((uint32_t)count != g_lcount) { g_lcount = (uint32_t)count; g_ldirty = 1; }
+}
+void phone_list_row(int list, int row, int icon, const char *title, const char *subtitle) {
+    if (list || row < 0 || row >= PH_ROWS_MAX) return;
+    char t[2][PH_ROWTEXT]; cut(t[0], sizeof t[0], title); cut(t[1], sizeof t[1], subtitle);
+    if (g_lrow[row].set && g_lrow[row].icon == icon && !memcmp(t, g_lrow[row].text, sizeof t)) return;
+    g_lrow[row].icon = icon; memcpy(g_lrow[row].text, t, sizeof t); g_lrow[row].set = g_lrow[row].dirty = 1;
+}
+void phone_list_value(int list, int row, int32_t v) {
+    if (list || row < 0 || row >= PH_ROWS_MAX || (g_lrow[row].set && g_lrow[row].value == v)) return;
+    g_lrow[row].value = v; g_lrow[row].set = g_lrow[row].dirty = 1;
+}
+void phone_list_focus(int list, int row) {
+    if (list || row < 0 || row >= PH_ROWS_MAX) return;
+    g_lfocus = row; g_lfseq++; g_ldirty = 1;
+}
 
 static double g_acked, g_live_retry;
 static uint32_t g_picture_acks;
@@ -302,6 +329,13 @@ static void screen_tick(double t) {   // the screen to register: Needs, else the
     if (v != -2) reregister(v ? "showing the variant screens" : "showing the app's screens");
 }
 int phone_live(void) { return g_reg && g_live; }
+int phone_lists_supported(void) { return !!(g_caps & PH_CAP_ROWS); }
+#ifndef APP_HOST_CAPS
+#define APP_HOST_CAPS PH_CAP_EXT   // the host caps requirement APP_REQ_HOST stands for (app_gen.h: | PH_CAP_ROWS with a list)
+#endif
+#ifndef APP_HAS_LIST
+#define APP_HAS_LIST 0
+#endif
 int phone_focused(void) { return g_reg && g_focused; }
 int phone_shown(void) { return !(g_caps & PH_CAP_SHOWN) ? -1 : g_reg && g_shown; }
 int phone_live_picture_supported(void) {
@@ -505,6 +539,17 @@ static void send_values(int all) {
         if (i == 0 && g_needs) needs_text(m.s, PH_TEXTLEN); else memcpy(m.s, g_tv[i], PH_TEXTLEN);   // (the Needs screen's list: its own text 0)
         tx(&m, sizeof m); g_tdirty[i] = 0; }
 }
+static void send_rows(int all) {        // (all: every row set, again now and then; else what changed, 8 rows a tick at most)
+    static uint32_t tok; static int had; int has = APP_HAS_LIST && (g_caps & PH_CAP_ROWS) && !g_needs;
+    if (has && (tok != g_token || !had)) all = 1;   // (a new registration, or the host just said it has lists: every row)
+    tok = g_token; had = has; if (!has) return;
+    for (int i = 0, n = 0; i < PH_ROWS_MAX && (all || n < 8); i++) if (g_lrow[i].set && (all || g_lrow[i].dirty)) {
+        struct ph_row m; memset(&m, 0, sizeof m); hdr(&m.h, PH_ROW, sizeof m); m.row = (uint8_t)i; m.icon = g_lrow[i].icon; m.value = g_lrow[i].value;
+        memcpy(m.text, g_lrow[i].text, sizeof m.text); tx(&m, sizeof m); g_lrow[i].dirty = 0; n++; }
+    if (all || g_ldirty) {   // (after the rows: a count that shows them comes with their texts)
+        struct ph_rows m; memset(&m, 0, sizeof m); hdr(&m.h, PH_ROWS, sizeof m); m.count = g_lcount; m.focus = g_lfocus; m.focus_seq = g_lfseq;
+        tx(&m, sizeof m); g_ldirty = 0; }
+}
 int sceUserServiceInitialize(void *); int sceSystemServiceLaunchWebBrowser(const char *uri, void *);
 int phone_open_url(const char *url) {
     static int init; if (!init) { init = 1; sceUserServiceInitialize(0); }
@@ -527,8 +572,8 @@ static void rx(void) {
             }
             if (!g_capsknown || caps != g_caps) { L("host caps %x", caps); g_caps = caps; g_capsknown = 1; }
             if (APP_REQ_HOST >= 0) {   // (the app starts on its Needs screen: its own needs PhoneExt, which an older host lacks)
-                phone_require(APP_REQ_HOST, !!(caps & PH_CAP_EXT));
-                if (!g_unmet && g_needs) { g_needs = 0; g_tdirty[0] = 1; L("the host has FruitBasket 0.2.0's limits"); screen_tick(phone_now()); continue; }   // (at once: re-registers with the app's screen)
+                phone_require(APP_REQ_HOST, (caps & APP_HOST_CAPS) == APP_HOST_CAPS);
+                if (!g_unmet && g_needs) { g_needs = 0; g_tdirty[0] = 1; L("the host has what the app needs (caps %x)", caps); screen_tick(phone_now()); continue; }   // (at once: re-registers with the app's screen)
             }
             if (!g_reg) { L("registered with the host: app id %x", m.a.app_id); phone_sync_frames(0); send_values(1); }
             g_app_id = m.a.app_id; g_reg = 1; g_acked = phone_now();
@@ -546,7 +591,13 @@ static void rx(void) {
         } else if (m.h.type == PH_EVENT && n >= (ssize_t)sizeof m.e) {
             if (m.e.ev == PH_EV_HIDDEN || (m.e.ev >= PH_EV_PAGE && m.e.ev < PH_EV_PAGE + PH_VPAGES &&
                 m.e.ev != PH_EV_PAGE + PHONE_LIVE_PAGE)) leave_live_page();
-            if (m.e.ev < 0xE0) note_repeat(m.e.ev);
+            if (m.e.ev < 0xE0 && m.e.ev != PH_EV_ROW && m.e.ev != PH_EV_ROW_FOCUS) note_repeat(m.e.ev);
+#if APP_HAS_LIST
+            if ((m.e.ev == PH_EV_ROW || m.e.ev == PH_EV_ROW_FOCUS) && m.e.pad[0] < PH_ROWS_MAX) {
+                int ev = m.e.ev == PH_EV_ROW ? PHONE_EV_ROW(m.e.pad[0]) : PHONE_EV_ROW_FOCUS(m.e.pad[0]);
+                note_repeat(ev); if (m.e.ev == PH_EV_ROW) L("event: list row %d", m.e.pad[0]); app_event(ev); g_evs++; }
+            else
+#endif
             if (m.e.ev < APP_NEVENTS) { L("event %s", APP_EVENTS[m.e.ev]); links(m.e.ev); app_event(m.e.ev); g_evs++; }
             else if (PHONE_EV_IS_LEFT(m.e.ev) && (m.e.ev & 0x7f) < APP_NEVENTS) { L("event %s (left)", APP_EVENTS[m.e.ev & 0x7f]); app_event(m.e.ev); g_evs++; }
             else if (m.e.ev == PH_EV_SHOWN || m.e.ev == PH_EV_HIDDEN) shown_set(m.e.ev == PH_EV_SHOWN);
@@ -591,7 +642,7 @@ int main(void) {
             int fast = phone_live_picture_visible();
             if (!g_evs && (!fast || t - tlive < LIVE_TICK_S)) continue;
             g_evs = 0; tlive = t; app_tick(t);
-            if (g_reg) send_values(0);
+            if (g_reg) { send_values(0); send_rows(0); }
             if (fast) pics_tick(t);
             continue;
         }
@@ -602,7 +653,7 @@ int main(void) {
         if (g_reg && t - g_acked > PH_TIMEOUT) { L("host silent: registering again"); g_reg = g_live = g_focused = g_screen_ok = 0; reset_live_state(); shown_set(0); }
         if (!g_reg) { if (t - treg > 1) { treg = t; send_reg(); } }
         app_tick(t);   // then its values go out in the same tick, not the next one
-        if (g_reg) { if (t - tvals > 5) { tvals = t; send_values(1); } else send_values(0); }   // all again now and then (UDP)
+        if (g_reg) { if (t - tvals > 5) { tvals = t; send_values(1); send_rows(1); } else { send_values(0); send_rows(0); } }   // all again now and then (UDP)
         if (prefs_flush(t, 0)) L("could not save settings, retrying in 5 seconds");
         game_tick(t); needs_tick(t); screen_tick(t); pics_tick(t);
     }
