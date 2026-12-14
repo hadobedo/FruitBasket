@@ -10,7 +10,7 @@ int sceUserServiceGetForegroundUser(int32_t *id); int sceUserServiceGetInitialUs
 // thunk: ctx in rdi = {u64 *args, u64 *ret}; calls args[0](args[1], args[2]) and stores its int result, sign-extended,
 // in ret[0]. Execute-only code space: no data in it (args[0] is read from the args, in data memory).
 //   push rbx / mov rbx, rdi / mov rax, [rbx] / mov rdi, [rax+8] / mov rsi, [rax+16] / call [rax]
-//   mov rcx, [rbx+8] / movsxd rax, eax / mov [rcx], rax / pop rbx / ret
+//   mov rcx, [rbx+8] / cdqe / mov [rcx], rax / pop rbx / ret
 static const uint8_t TI_THUNK[] = {0x53,0x48,0x89,0xfb,0x48,0x8b,0x03,0x48,0x8b,0x78,0x08,0x48,0x8b,0x70,0x10,0xff,0x10,
                                    0x48,0x8b,0x4b,0x08,0x48,0x98,0x48,0x89,0x01,0x5b,0xc3};
 #define TI_TAG    APP_SLUG ".ime"     // (code and data tags are game-wide: the app's own)
