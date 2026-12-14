@@ -2093,7 +2093,8 @@ static int cp_alloc(const char *tag, uint32_t len, uint64_t near, uint64_t *out)
 #define NQ_SETTLE 0.15
 #define NQ_PENDING 0x200  // nq_own_poll: still running
 enum { NQ_FREE, NQ_WAIT, NQ_RUN, NQ_DONE };
-static struct nq { int st, own; uint32_t seq; pid_t pid; struct ph_native q; struct sockaddr_in from; double deadline, tdone; struct ph_nativeack a; } g_nq[NQ_N];
+static struct nq { int st, own; uint32_t seq; pid_t pid; struct ph_native q; struct sockaddr_in from; double deadline, tdone, tin, tstart; struct ph_nativeack a; } g_nq[NQ_N];
+static struct { int n; double wait, run, worst; double tl; } g_nqst;   // apps' calls: how long they wait for the block and run (logged every 10 s)
 static uint32_t g_nqseq;
 static int g_ncon;   // the game's hooks are in (main: install done): calls may be written
 static struct { int k, phase; uint32_t req, sid0, done0; uint64_t fn; double t, deadline, foreign; } g_nc = {-1};
@@ -2129,7 +2130,7 @@ static int nq_slot(void) {   // a free entry, else the oldest finished app call
 static int nq_add(const struct ph_native *q, const struct sockaddr_in *from, int own) {   // the entry, -1: full
     int k = nq_slot(); if (k < 0) return -1;
     struct nq *e = &g_nq[k]; memset(e, 0, sizeof *e);
-    e->st = NQ_WAIT; e->own = own; e->seq = ++g_nqseq; e->pid = g_pid; e->q = *q; if (from) e->from = *from;
+    e->tin = phone_now(); e->st = NQ_WAIT; e->own = own; e->seq = ++g_nqseq; e->pid = g_pid; e->q = *q; if (from) e->from = *from;
     uint32_t ms = q->timeout_ms ? q->timeout_ms : 20000; if (ms > 120000) ms = 120000;
     e->deadline = phone_now() + ms / 1000.0;
     return k;
@@ -2150,6 +2151,16 @@ static void nq_request(const struct ph_native *q, ssize_t n, const struct sockad
     if (st < 0 && k < 0) { st = PH_NATIVE_BUSY; L("native call %#lx for %s: the queue is full", (unsigned long)q->fn, q->h.slug); }
     if (st >= 0) { tmp.a.status = st; nq_send(&tmp); return; }
     g_nq[k].a.status = PH_NATIVE_QUEUED; nq_send(&g_nq[k]);
+}
+static void nq_poll_native(void) {   // mid-pass: only native calls waiting at the head of the socket (the rest waits for net_poll)
+    for (int guard = 0; guard < 8; guard++) {
+        struct ph_hdr h; struct sockaddr_in from; socklen_t fl = sizeof from;
+        ssize_t n = recvfrom(g_sock, &h, sizeof h, MSG_DONTWAIT | MSG_PEEK, (struct sockaddr *)&from, &fl);
+        if (n < (ssize_t)sizeof h || h.ver != PH_VER || h.type != PH_NATIVE) return;
+        struct ph_native q; fl = sizeof from; n = recvfrom(g_sock, &q, sizeof q, MSG_DONTWAIT, (struct sockaddr *)&from, &fl);
+        if (n < (ssize_t)sizeof(struct ph_hdr)) return;
+        q.h.slug[sizeof q.h.slug - 1] = 0; nq_request(&q, n, &from);
+    }
 }
 // phoned's own calls: a handle (0: the queue is full); nq_own_poll: NQ_PENDING, PH_NATIVE_OK (ret / args filled) or another
 // PH_NATIVE_* (NOGAME: the game changed, the handle is gone). Each finished one is read once.
@@ -2183,7 +2194,9 @@ static void nc_collect(void) {   // the call is done (NCREQ 3, our fn): its resu
         e->a.script = g_nc.req == 4 ? rdw(CTL + FB_NC_WHO) : 0;
     }
     w32(CTL + FB_NC_REQ, 0); nc_restore();
-    if (e) nq_finish(g_nc.k, PH_NATIVE_OK, "");
+    if (e) { double now = phone_now();
+        if (!e->own) { g_nqst.n++; g_nqst.wait += e->tstart - e->tin; g_nqst.run += now - e->tstart; if (now - e->tin > g_nqst.worst) g_nqst.worst = now - e->tin; }
+        nq_finish(g_nc.k, PH_NATIVE_OK, ""); }
     g_nc.phase = NC_IDLE;
 }
 // Apps' calls wait until the game is in play: its phone set up (live()) for NC_SETTLE_S. Calls during the game's boot
@@ -2213,9 +2226,16 @@ static void nc_start(double t) {
     if (dw(CTL + FB_NC_ARGS, e->q.args, sizeof e->q.args) || w32(CTL + FB_NC_ARGC, e->q.argc) || w64(CTL + FB_NC_FN, e->q.fn) || dw(CTL + FB_NC_RET, z, sizeof z) ||
         (req == 4 && w32(CTL + FB_NC_SID, e->q.script)) || w32(CTL + FB_NC_VIA, 0) || w32(CTL + FB_NC_REQ, req)) {
         nq_finish(k, PH_NATIVE_NOGAME, "writing the call failed"); g_nc.phase = NC_IDLE; return; }
-    e->st = NQ_RUN; g_nc.phase = NC_RUN;
+    e->st = NQ_RUN; g_nc.phase = NC_RUN; e->tstart = phone_now();
+}
+static int nq_busy(void) {   // a call queued or running: phoned's loop doesn't wait on the socket meanwhile, and checks it more often
+    if (g_nc.phase != NC_IDLE) return 1;
+    for (int k = 0; k < NQ_N; k++) if (g_nq[k].st == NQ_WAIT) return 1;
+    return 0;
 }
 static void nq_tick(double t) {
+    if (g_nqst.n && t - g_nqst.tl > 10) { L("native calls: %d in %.0f s, ms avg: %.1f to start, %.1f running; slowest %.0f", g_nqst.n, t - g_nqst.tl, g_nqst.wait * 1000 / g_nqst.n, g_nqst.run * 1000 / g_nqst.n, g_nqst.worst * 1000);
+        memset(&g_nqst, 0, sizeof g_nqst); g_nqst.tl = t; } else if (!g_nqst.n) g_nqst.tl = t;
     for (int k = 0; k < NQ_N; k++) {
         struct nq *e = &g_nq[k];
         if (e->st == NQ_WAIT && t > e->deadline) nq_finish(k, PH_NATIVE_TIMEOUT, !e->own && !(g_nclive_on && t - g_nclive >= NC_SETTLE_S) ? "not started: the game isn't in play yet (its phone not ready for 10 s)" : "not started in time (another call held the block)");
@@ -2227,7 +2247,7 @@ static void nq_tick(double t) {
     case NC_IDLE: nc_start(t); break;
     case NC_RUN:
         r = rdw(CTL + FB_NC_REQ);
-        if (r == 3 && rq(CTL + FB_NC_FN) == g_nc.fn) nc_collect();
+        if (r == 3 && rq(CTL + FB_NC_FN) == g_nc.fn) { nc_collect(); nc_start(t); }   // (the next one at once: an app making many in a row)
         else if (r == 2) { if (t > g_nc.deadline + 1) { if (g_nc.k >= 0) nq_finish(g_nc.k, PH_NATIVE_TIMEOUT, "taken but not done in time: the block stays held"); g_nc.phase = NC_HELD; } }
         else if (r == g_nc.req) { if (t > g_nc.deadline) { w32(CTL + FB_NC_REQ, 0); g_nc.phase = NC_SETTLE; g_nc.t = t; } }
         else { if (g_nc.k >= 0) { L("native call %#lx: the block reads %u, fn %#lx (ours %#lx, req %u)", (unsigned long)g_nc.fn, r, (unsigned long)rq(CTL + FB_NC_FN), (unsigned long)g_nc.fn, g_nc.req); nq_finish(g_nc.k, PH_NATIVE_BUSY, "another payload wrote over the call"); } g_nc.phase = NC_IDLE; }
@@ -3744,11 +3764,11 @@ int main(void) {
     while (stat(PDIR "/stop", &st)) {
         { int pend = 0; for (int i = 0; i < NV; i++) pend |= (g_iset[i] && !g_isent[i]) || (g_tset[i] && !g_tsent[i]);
           if (pend) usleep(1000);
-          else { struct pollfd pf = { g_sock, POLLIN, 0 }; poll(&pf, 1, (g_active >= 0 && A[g_active].flip) || (g_pid > 0 && !g_fastoff && fo_fast(&g_ffast, phone_now(), FO_FAST_S)) ? 1 : state == 2 ? (g_inapp ? 4 : 20) : 5); } }   // 1 ms: VDONE while a flip is pending; the one-time setup moving (first_open.h)
+          else { struct pollfd pf = { g_sock, POLLIN, 0 }; poll(&pf, 1, (g_active >= 0 && A[g_active].flip) || (g_ncon && nq_busy()) || (g_pid > 0 && !g_fastoff && fo_fast(&g_ffast, phone_now(), FO_FAST_S)) ? 1 : state == 2 ? (g_inapp ? 4 : 20) : 5); } }   // 1 ms: VDONE while a flip is pending; the one-time setup moving (first_open.h)
         PROF_BEGIN(); g_passprev = g_passt; g_passt = g_pt;
         double t = phone_now();
         if (g_active >= 0 && A[g_active].flip) commit_flip(&A[g_active], t);
-        net_poll(t); apps_timeout(t); audio_tick(t); apps_write(); PROF(0);
+        net_poll(t); if (g_ncon) nq_tick(t); apps_timeout(t); audio_tick(t); apps_write(); PROF(0);   // (native calls: as soon as one comes in)
         if (t - t0 > 3 && t - tlaunch > 2) { tlaunch = t; apps_launch(t); }   // (3 s: running apps register first)
         host_tick(t); pending_live(t); PROF(1);
         if (g_store_at && t >= g_store_at) { g_store_at = 0; store_ensure(); }
@@ -3821,7 +3841,8 @@ int main(void) {
         if (phone_trigger("killgame")) { L("killgame: ending game process %d (rc %d)", (int)g_pid, kill(g_pid, SIGKILL)); continue; }
         if (state == 2) edit_poll();      // first: a load is waiting on it
         if (g_warm.fn && gm_prepare(g_warm.slot) < 0) g_warm.retry = t + 5;
-        wk_poll(&wseen); PROF(4); model_tick(t); ui_tick(t); nc_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); gwant_tick(t); gfocus_tick(t); rows_tick(t); ft_tick(t); PROF(6); pics_tick(t); PROF(7);
+        wk_poll(&wseen); PROF(4); model_tick(t); if (g_ncon && nq_busy()) { nq_poll_native(); nq_tick(phone_now()); }   // (a long pass: a call's answer and the next call don't wait for its end)
+        ui_tick(t); nc_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); gwant_tick(t); gfocus_tick(t); rows_tick(t); ft_tick(t); PROF(6); if (g_ncon && nq_busy()) { nq_poll_native(); nq_tick(phone_now()); } pics_tick(t); PROF(7);
         pages_tick(t);   // home screen pages
         fo_seen(&g_ffast, rdw(AREQ), t);   // (the setup chain moving: 1 ms polls, first_open.h)
         { static double tf; if (t - tf > 1) { tf = t; int o = !access(FASTOFF, F_OK);
