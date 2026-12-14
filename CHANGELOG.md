@@ -3,10 +3,11 @@
 ## 0.2.9
 
 - **The home screen has pages!** When there are too many apps for one screen, the extra ones go to a second page. Switch with L1 / R1, or keep going with the D-pad past the last icon
+- Installing, updating or uninstalling an app shows a popup at the top right with its icon
+- Apps that change things in the game, like PedSwitcher, should respond faster
 - The first time you open the phone in a game, our apps should come in with their own icons instead of plain ones. They still take a moment to show up
 - Options can work as Start in apps that support it, instead of pausing GTA. [Digamma](https://github.com/Bentley734/Digamma) by Bentley734 should get it soon ([PR open](https://github.com/Bentley734/Digamma/pull/2))
 - FruitBasket and app logs no longer fill up your drive, and the first start of 0.2.9 clears out old leftover files
-- Installing, updating or uninstalling an app shows a popup at the top right with its icon
 - In the store, uninstalling an app takes you back to the list, grayed-out buttons (like Unavailable, or Previous on a README's first page) can't be pressed, App audio and Dark Mode moved to Settings at the top right of the home tab, and FruitBasket audio no longer shows up as its own app
 
 **For developers**
