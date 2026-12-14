@@ -423,11 +423,12 @@ static void build_view(void);
 static int payload_kill(const char *slug);
 static int payload_stop(const char *slug);
 // uninstall: the app is told to stop (its <dir>/stop), then its folder goes (app_tick, 1.5 s later)
-static char g_rm[24], g_rmname[48], g_rmnext[96]; static double g_rmat; static int g_rmpayload, g_rmlive;   // g_rmlive: a payload left running   // g_rmnext: its payloads, then
+static char g_rm[24], g_rmname[48], g_rmnext[96], g_rmapp[24]; static int g_from = 1, g_rmdone;   // g_rmapp: the app being removed (its page closes when it's gone); g_from: the list its details were opened from
+static double g_rmat; static int g_rmpayload, g_rmlive;   // g_rmlive: a payload left running   // g_rmnext: its payloads, then
 static void uninstall(const struct inst *in) {
     char p[160]; snprintf(p, sizeof p, FB_APPS "/%s/stop", in->slug); FILE *f = fopen(p, "w"); if (f) fclose(f);
     g_rmlive = 0; if (in->payload && !payload_stop(in->slug)) g_rmlive = 1;
-    copy(g_rm, sizeof g_rm, in->slug); copy(g_rmname, sizeof g_rmname, in->name); g_rmat = phone_now() + 1.5; g_rmpayload = in->payload;
+    copy(g_rm, sizeof g_rm, in->slug); copy(g_rmapp, sizeof g_rmapp, in->slug); copy(g_rmname, sizeof g_rmname, in->name); g_rmat = phone_now() + 1.5; g_rmpayload = in->payload;
     g_rmnext[0] = 0; char t[96], *sv = NULL; copy(t, sizeof t, deps_of(in));   // its payloads go with it, unless another app needs them
     for (char *s = strtok_r(t, ", ", &sv); s; s = strtok_r(NULL, ", ", &sv)) {
         const struct inst *d = installed(s); int used = 0; if (!d || !d->payload) continue;
@@ -452,6 +453,7 @@ static void rm_tick(double t) {
     if (g_rmpayload && g_rmlive) status("%s removed \xc2\xb7 it runs until the PS5 restarts", g_rmname);
     else status(ok ? "%s removed" : "%s removed (some files were left)", g_rmname);
     g_rm[0] = 0; scan_installed(); build_view(); g_dirty = 1;
+    g_rmdone = 1;   // (app_tick: its page closes)
 }
 static const struct pkg *best(const char *slug) {
     const struct pkg *b = NULL;
@@ -461,6 +463,7 @@ static const struct pkg *best(const char *slug) {
 static int by_date(const void *a, const void *b) {
     const struct pkg *x = a, *y = b; int c = strcmp(y->date, x->date); return c ? c : strcasecmp(x->name, y->name);
 }
+static int fb_part(const char *slug) { return !strcmp(slug, "audiod"); }   // FruitBasket audio: phoned installs it, it's part of FruitBasket (no row)
 static void build_view(void) {
     pthread_mutex_lock(&g_mu); g_nview = 0;
     for (int i = 0; i < g_npkg; i++) {
@@ -471,14 +474,14 @@ static void build_view(void) {
     int m = 0;   // a payload another app depends on is shown in that app's row, not as a row of its own
     for (int i = 0; i < g_nview; i++) {
         int bundled = 0; if (!strcmp(g_view[i].kind, "payload") || !strcmp(g_view[i].kind, "host")) for (int k = 0; k < g_nview; k++) if (has_dep(deps_for(g_view[k].slug, g_view[k].depends), g_view[i].slug)) bundled = 1;
-        if (!bundled) g_view[m++] = g_view[i];
+        if (!bundled && !fb_part(g_view[i].slug)) g_view[m++] = g_view[i];
     }
     g_nview = m;
     g_niv = 0;   // Installed: the same, with the installed apps' own app.json depends (else their package's)
     for (int i = 0; i < g_ninst; i++) {
         int bundled = 0;
         if (g_inst[i].payload || !strcmp(g_inst[i].slug, "phoned")) for (int k = 0; k < g_ninst; k++) if (k != i && has_dep(deps_of(&g_inst[k]), g_inst[i].slug)) bundled = 1;
-        if (!bundled) g_iv[g_niv++] = i;
+        if (!bundled && !fb_part(g_inst[i].slug)) g_iv[g_niv++] = i;
     }
     qsort(g_view, g_nview, sizeof *g_view, by_date);
     static struct pkg up[MAXPKG]; int nu = 0, k = 0;   // as Cydia's Changes: the updates for installed apps first
@@ -1007,11 +1010,15 @@ void app_tick(double t) {
     if (t - g_tscan > 5) { g_tscan = t; scan_installed(); g_dirty = 1; }                             // (installs from elsewhere)
     static int pct = -2; int p = job_pct(NULL); if (p != pct) { pct = p; g_dirty = 1; }             // the progress in the row and the bar
     readme_poll();
+    if (g_rmdone) { g_rmdone = 0;   // an app was removed: its page would be empty, so back to the list, and say so there
+        if ((g_page == 4 || g_page == PG_README) && !strcmp(g_sel, g_rmapp)) { char m[96]; snprintf(m, sizeof m, "%s removed", g_rmname); phone_page(g_from); phone_help_text(m); } }
     if (g_dirty) { g_dirty = 0; scan_installed(); build_view(); render(); }
+    if (g_page == 4) { int b = detail_bits(); phone_int(5, ((b >> 2) & 3) != 0); phone_int(6, !!(b & 16)); }   // Main / Uninstall pressable
     phone_int(2, int2()); phone_int(0, (g_page == 4 || g_page == PG_README) && !(int2() & 1) ? inc_state() : (int32_t)(g_got / 1024));   // (details, no download: the switch) phone_int(1, list_page() ? 0 : (int32_t)(g_total / 1024) + 1);
 }
 void app_event(int ev) {
     if (ev >= PHONE_EV_PAGE(0) && ev < PHONE_EV_PAGE(7)) {
+        if (ev - PHONE_EV_PAGE(0) == 4 && (g_page == 1 || g_page == 2)) g_from = g_page;
         g_page = ev - PHONE_EV_PAGE(0); g_confirm = 0; phone_log("page %d%s%s", g_page, g_page >= 4 ? ": " : "", g_page >= 4 ? g_sel : "");
         if (g_page == PG_AUDIO) audio = audio_load();
         if (g_page >= 1 && g_page <= 3) check_soon();

@@ -9,7 +9,8 @@ on a row of Apps / Installed: its Install / Update / Uninstall buttons). Values 
   page 4: TEXT(2) the line under the name (version, size, source; what's going on while it installs), INT(0) / INT(1)
   its download (KB); INT(1) is 0 on pages 1-3 (the rows' Left / Right);
   INT(2): bit 0 (lists) checking the sources / (details) its download, 1 dark mode, 5 updates (the Installed badge); bits 2-4 the rows filled (1-3), on 4-5
-  bits 2-3 the main button (0 not available, 1 Install, 2 Update, 3 Reinstall), 4 removable, 6 confirm the uninstall."""
+  bits 2-3 the main button (0 not available, 1 Install, 2 Update, 3 Reinstall), 4 removable, 6 confirm the uninstall;
+  page 4: INT(5) / INT(6) 1 while Install-Update-Reinstall / Uninstall can be pressed."""
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../sdk/layout'))
 from phonekit import App
@@ -32,7 +33,7 @@ TAB_GRAY = 'COLOR_GRAY_MID'
 globals().update(DARK)
 
 DEFAULT_SOURCE = 'github.com/hadobedo/FruitBasket-repo'   # app.c DEFAULT_SOURCE
-TITLES = {0: 'FruitBasket', 1: 'Apps', 2: 'Installed', 3: 'Sources', 4: 'Details', 5: 'README', 6: 'App audio'}
+TITLES = {0: 'FruitBasket', 1: 'Apps', 2: 'Installed', 3: 'Sources', 4: 'Details', 5: 'README', 6: 'Settings'}
 PARENT = {4: UP, 5: 4, 6: 0}         # details: back to the list it was opened from (Apps or Installed); its README: to it
 V2 = range(128)                # INT(2)'s values
 INC_ON, INC_OFF = 2000000, 2000001   # INT(0) on the details pages: the INCLUDES switch (app.c)
@@ -102,6 +103,9 @@ def nav_items():
         a = btn('UpdateAll', 300, [focusable(), selectable(event('FB_UPDATE_ALL'))], 'Update All')
         lbl = a[3][-1][3][-1]
         lbl[3].insert(1, bind_alpha(INT(2), {v: 100 for v in V2 if v & 32}, default=35))
+        out.append(stack('STACK_Bar', [a], LP(ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, pt(8), 0)), horizontal=True, padding=0, behaviors=[row_nav()]))
+    if n == 0:   # Home: Settings (app audio) on the right
+        a = btn('Settings', 250, page_link(6, n))
         out.append(stack('STACK_Bar', [a], LP(ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, pt(8), 0)), horizontal=True, padding=0, behaviors=[row_nav()]))
     if n in PARENT:
         t = 'Back'
@@ -186,7 +190,6 @@ def home():
             group('Links', pair('Links0', social(0), social(1)) + pair('Links1', social(2), social(3), sep=False)),
             gap(),
             group('Settings', [dark]),
-            group('Audio', [cell('CELL_Audio', 'App audio', chevron=True, behaviors=page_link(6, 0))]),
             group('Version', [cell('CELL_Version', 'FruitBasket v%s' % app.version, 'Inspired by Cydia (saurik)', sep=False)]),
             look.made_with(color=LINK, hilite=HILITE)]
     return stack('STACK_Home', body, LP(), padding=0)
@@ -254,7 +257,9 @@ def details_page():
         """Half a row (as Home's tiles) with a centred label per state (shown by INT(2))."""
         k = [rect('RECT_Cell', color=CELL, lp=FILL()), rect('RECT_Hilite', color=HILITE, lp=FILL(), binding=focus_binding())]
         k += [label('TXT_%s%d' % (name, j), t, 'WIDGET_SUBHEADER_TEXT', CENTER(), color=c, size=pt(17), binding=when(f)()) for j, (t, c, f) in enumerate(variants)]
-        return panel('BTN_%s' % name, k, LP(HALF - 2, TILE_H, ha='HALIGN_LEFT'), [focusable(), selectable(event(ev))])
+        # Cross does nothing while it's unavailable (INT(5) / INT(6) 0: the game's selectable behavior turned off)
+        return panel('BTN_%s' % name, k, LP(HALF - 2, TILE_H, ha='HALIGN_LEFT'), [focusable(), selectable(event(ev))],
+                     binding=bind_if('BehaviorSet.Behaviors.selectable.Enabled', INT(5 if name == 'Main' else 6), 1))
     # the icon, and beside it the name and the line under it, both wrapped (up to two lines each: app.c fits them),
     # centred on the icon; the row grows with them (a horizontal stack: its height is its tallest child's)
     IW = W - DX - pt(15)

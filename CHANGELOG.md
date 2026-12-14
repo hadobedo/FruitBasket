@@ -6,6 +6,7 @@
 - The first time you open the phone in a game, our apps should come in with their own icons instead of plain ones. They still take a moment to show up
 - Options can work as Start in apps that support it, instead of pausing GTA. [Digamma](https://github.com/Bentley734/Digamma) by Bentley734 should get it soon ([PR open](https://github.com/Bentley734/Digamma/pull/2))
 - FruitBasket and app logs no longer fill up your drive, and the first start of 0.2.9 clears out old leftover files
+- In the store, uninstalling an app takes you back to the list, buttons you can't use (like Unavailable) can't be pressed, App audio moved to Settings at the top right of the home tab, and FruitBasket audio no longer shows up as its own app
 
 **For developers**
 
