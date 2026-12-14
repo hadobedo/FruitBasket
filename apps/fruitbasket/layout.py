@@ -354,7 +354,8 @@ def app_details():
 def app_readme():
     return readme_page()
 
-# Settings: TEXT(2) / TEXT(0) TV and controller volume, TEXT(4) and INT(6) / INT(1) the controller delay; Dark Mode (INT(2) bit 1).
+# Settings: TEXT(2) / TEXT(0) TV and controller volume, TEXT(4) and INT(6) / INT(1) the controller delay; Dark Mode (INT(2) bit 1);
+# Tweaks: area names every time (INT(4) 1: phoned/no_area_names doesn't exist; INT(2) is at its 32 bindings).
 @app.page(6)
 def app_audio():
     x, d = pt(15), 56
@@ -390,7 +391,10 @@ def app_audio():
     rows = [section('VOLUME'), step('TV', 'FB_AUDIO_TV', 'TV', 2), step('Pad', 'FB_AUDIO_PAD', 'Controller', 0),
             gap(6), delay, footnote("Holds the controller back so it lines up with the TV. Same as FruityMusic's Controller delay."),
             section('DISPLAY'), row('Dark', 'FB_DARK', 'Dark Mode', [switch('Dark', lambda: bind_alpha(INT(2), {v: 100 for v in V2 if v & 2}, default=0), on_color=LINK,
-                                                                     lp=LP(96, 56, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, x, 0)))])]
+                                                                     lp=LP(96, 56, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, x, 0)))]),
+            section('TWEAKS'), row('Areas', 'FB_AREAS', 'Area names every time', [switch('Areas', lambda: bind_alpha(INT(4), {1: 100}, default=0), on_color=LINK,
+                                                                     lp=LP(96, 56, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, x, 0)))]),
+            footnote("Shows the big area name every time you enter an area, not just the first time.")]
     return panel('PAN_Audio', [rect('RECT_AudioBg', color=BG, lp=FILL()), stack('STACK_Audio', rows, LP(), padding=0)], LP())
 
 if __name__ == '__main__':

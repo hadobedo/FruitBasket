@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.10
+
+- **Area names now show every time you enter an area,** not just the first time. You can turn it off in Settings under Tweaks
+
 ## 0.2.9
 
 - **The phone's home screen now uses pages,** when there are too many apps for one screen, app overflow now goes to a next page. You can switch pages with L1 / R1 / dpad left/right on first/last icons of page.

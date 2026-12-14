@@ -2884,6 +2884,70 @@ static int options_attach(void) {
     if (w64(OPT_CTL, 0) || w32(OPT_CTL + 16, g_session)) return 0;
     return !hk_write(tag, OPT_SITE, jump, orig, 6);
 }
+// ---- area names on every entry (0.2.10, on unless phoned/no_area_names exists; area.asm) ----
+// The game shows an area's title card (the district logo) only the first time the player enters it: the district
+// logic (0x5f266b0) posts it on feed channel 0 only when the unlock setter (0x5873f90) newly unlocks the area. Two
+// hook writes: the call to the setter at 0x5f2795f (its rel32) goes to the AREA cave, and the visited check at
+// 0x5f27881 (and r14b, 1: the area's unlock bit) becomes and r14b, 0, so a known area takes the first-visit path to
+// that call. The setter still runs for it (already unlocked: a no-op that returns 0, so saves, stats and trophies see
+// nothing new) and the cave answers 1 unless the same area showed within AP_WIN_S (borders flip back and forth) or
+// is the one the last call was for (leaving an area, an outer level without a card changes first and the old area
+// came back as the top one: it showed the old area's card, then the new one's).
+// Off: the check goes back to its bytes (the known area's path again: the small name under the map); the call stays
+// on the cave, which with AP_ON 0 returns the setter's answer as is. Console-checked 2026-12-13 (both bytes flipped by
+// hand: a known area showed its card).
+#define AP_CTL  (CTL + 0x1b00)   // u32 on, u32 shown, u64 window (TSC ticks), u32 next slot, u32 quiet, u32 last area; 8 x {hash, tsc} at +0x20
+#define AP_CALL 0x5f27960ull     // the call's rel32 (call at 0x5f2795f, next instruction 0x5f27964)
+#define AP_CHK  0x5f27881ull     // and r14b, 1
+#define AP_WIN_S 60
+#define AREA_OFF PDIR "/no_area_names"
+static pid_t g_appid = -1; static int g_apon;
+static int sym_done(void);   // the game the cave is in for, it shows known areas
+uint64_t sceKernelGetTscFrequency(void);
+static int area_attach(void) {   // 1: on for this game
+    static const uint8_t chk0[4] = {0x41, 0x80, 0xe6, 0x01}, chk1[4] = {0x41, 0x80, 0xe6, 0x00};
+    static const uint8_t pre[3] = {0x48, 0x8d, 0x74};   // lea rsi, [rax+rsi+0x18] ends at 0x5f2795f; then e8 rel32
+    const char *tag = "fb.area.v1";   // the hook sites' owner; the cave's block is tagged by its code (an update mid-game: a new block)
+    uint8_t code[192], cur[8]; uint64_t at, ctl = AP_CTL;
+    int n = hexb(AREA_HEX, code, sizeof code);
+    char btag[32]; uint32_t ch = 2166136261u; for (int i = 0; i < n; i++) ch = (ch ^ code[i]) * 16777619u;
+    snprintf(btag, sizeof btag, "fb.area.%08x", ch);
+    int imm = 0; for (int i = 0; i + 10 <= n && !imm; i++) if (code[i] == 0x48 && code[i + 1] == 0xb9 && !memcmp(code + i + 2, &ctl, 8)) imm = 1;
+    if (n < 16 || !imm || !g_session) return 0;
+    uint8_t site[16]; if (prw(0x5f27958, site, sizeof site, 0) || memcmp(site + 2, pre, 3) || site[7] != 0xe8) { L("area names: the game's code isn't the known build here"); return 0; }
+    int32_t rel0 = (int32_t)(0x5873f90 - 0x5f27964), rel, now; memcpy(&now, site + 8, 4);
+    if (cp_alloc(btag, n, AP_CALL, &at)) { L("area names: no code space"); return 0; }
+    rel = (int32_t)(at - 0x5f27964);
+    uint64_t was = 0x5f27964 + (int64_t)now;
+    if (now == rel) {   // takeover: never rewrite code a thread could be running
+        uint8_t installed[sizeof code];
+        if (prw(at, installed, n, 0) || memcmp(code, installed, n)) { L("area names: the cave isn't this build's"); return 0; }
+    } else if (now != rel0 && !(was >= CP_LO && was < CP_HI)) { L("area names: the call isn't the game's (%08x)", (unsigned)now); return 0; }
+    else if (cp_write(btag, 0, code, NULL, n, &at)) return 0;   // (a cave of an earlier build: this one beside it, the call moves over)
+    uint64_t tf = sceKernelGetTscFrequency(); if (!tf) tf = 1600000000ull;
+    uint8_t d[0x20] = {0}; memcpy(d + 8, &(uint64_t){tf * AP_WIN_S}, 8); d[0] = 1;
+    uint32_t on; if (prw(AP_CTL, &on, 4, 0)) return 0;
+    if (on != 1 && (dw(AP_CTL, d, sizeof d) || dw(AP_CTL + 0x20, (uint8_t[0x80]){0}, 0x80))) return 0;   // (on: a takeover keeps the list)
+    if (now != rel && hk_write(tag, AP_CALL, (const uint8_t *)&rel, (const uint8_t *)&now, 4)) return 0;
+    if (prw(AP_CHK & ~7ull, cur, 8, 0)) return 0;
+    if (memcmp(cur + (AP_CHK & 7), chk1, 4) && hk_write("fb.area.v1.chk", AP_CHK, chk1, chk0, 4)) { w32(AP_CTL, 0); return 0; }
+    return 1;
+}
+static void area_release(void) {   // the check back; the cave stays (AP_ON 0: the setter's answer)
+    static const uint8_t chk0[4] = {0x41, 0x80, 0xe6, 0x01}, chk1[4] = {0x41, 0x80, 0xe6, 0x00};
+    if (!g_apon || g_appid != g_pid) { g_apon = 0; return; }
+    hk_write("fb.area.v1.chk", AP_CHK, chk0, chk1, 4); w32(AP_CTL, 0); g_apon = 0;
+    L("area names: known areas back to the game's own (no card)");
+}
+static void area_tick(void) {   // about once a second
+    int want = access(AREA_OFF, F_OK) != 0;
+    if (g_pid <= 0 || !g_session || !sym_done()) return;
+    if (g_appid != g_pid) { g_appid = g_pid; g_apon = 0; if (want) { g_apon = area_attach(); L("area names on every entry: %s", g_apon ? "on" : "unavailable"); } return; }
+    if (!want && g_apon) area_release();
+    else if (want && !g_apon) { g_apon = area_attach(); L("area names on every entry: %s", g_apon ? "on" : "unavailable"); }
+    static uint32_t shown, quiet; uint32_t s[6];
+    if (g_apon && !prw(AP_CTL, s, sizeof s, 0) && (s[1] != shown || s[5] != quiet)) { L("area names: %u card(s) for known areas, %u kept quiet (seen within %d s)", s[1], s[5], AP_WIN_S); shown = s[1]; quiet = s[5]; }
+}
 #include "foreground_pad.h"
 static uint32_t g_lastgrid;   // the grid icon focused when the app was opened (a bounce re-posts it)
 static double ms(void) { double t = phone_now(); return (t - (long)t) * 1000; }   // log: the millisecond   // g_onpage: page n >= 1 on screen
@@ -3776,6 +3840,7 @@ int main(void) {
             notify(g_guard ? "FruitBasket: the game crashed last time - restart the PS5 before playing" : g_pid > 0 ? "FruitBasket is ready - open the phone" : "FruitBasket is ready - launch the game"); }
         if (t - towner > 1.0) { FILE *fm = fopen(PDIR "/flipms", "r"); double v = 0; if (fm) { if (fscanf(fm, "%lf", &v) != 1) v = 0; fclose(fm); }
             if (v != g_flipms) { L("rim flip offset %.1f ms (flipms)", v); g_flipms = v; } }
+        if (t - towner > 1.0) area_tick();
         if (t - towner > 1.0 && g_options && !access(OPTIONS_OFF, F_OK)) {
             options_release(); g_options = 0; L("live Options capture: off for this game");
         }
@@ -3898,6 +3963,7 @@ int main(void) {
         PROF(10); prof_report(t);
     }
     options_release();
+    area_release();
     ot_stop();
     for (int k = 0; k < PH_MAXAPPS; k++) if (A[k].used) { reply(&A[k], &A[k].addr, PH_RESET, A[k].slug, A[k].token); pics_release(&A[k]); }
     if (g_pid > 0 && state >= 1 && state != 4) uninstall();

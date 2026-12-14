@@ -15,13 +15,17 @@
 #define TXT 0x1f48000ull    /* some of the game's code: FruityMusic's song-line site (RADIO_STATION_TRACK 0x1f482b0) is in it */
 static pid_t g_pid = 5; static uint64_t g_cr3 = 1;
 static double g_now = 1000; static double phone_now(void) { return g_now; }
-static uint8_t mem[0x805b0000 - 0x805ac000], ctl[0x1000], modhead[0x40], txt[0x1000];
+static uint8_t mem[0x805b0000 - 0x805ac000], ctl[0x2000], modhead[0x40], txt[0x1000], area_call[16], area_chk[8];
 static int allz(const uint8_t *b, size_t n) { for (size_t i = 0; i < n; i++) if (b[i]) return 0; return 1; }
 static uint32_t g_session = 42;
+static int g_symdone = 1; static int sym_done(void) { return g_symdone; }
+uint64_t sceKernelGetTscFrequency(void) { return 1000; }
 static uint8_t pad_site[16] = {0x81,0xe1,0,1,0,0,0x0f,0xb7,0xc0,9,0xc8,9,0xd0,0x89,0x43,0x30};
 static uint8_t *M(uint64_t a) {
     if (a >= 0x805ac000 && a < 0x805b0000) return mem + (a - 0x805ac000);
-    if (a >= CTL && a < CTL + 0x1000) return ctl + (a - CTL);
+    if (a >= CTL && a < CTL + 0x2000) return ctl + (a - CTL);
+    if (a >= 0x5f27958 && a < 0x5f27968) return area_call + (a - 0x5f27958);   /* the district logic's call to the unlock setter */
+    if (a >= 0x5f27880 && a < 0x5f27888) return area_chk + (a - 0x5f27880);    /* its visited check */
     if (a >= 0x801a0000 && a < 0x801a0040) return modhead + (a - 0x801a0000);
     if (a >= 0x8812650 && a < 0x8812660) return pad_site + (a - 0x8812650);
     if (a >= TXT && a < TXT + 0x1000) return txt + (a - TXT);
@@ -141,6 +145,34 @@ int main(void) {
     CHECK(hk_write("fm.song", site, jmp, prolog, 8) == 0 && g_hkn == 2);
     g_pid = 6; CHECK(hk_write("other", site, other, jmp, 8) == 0 && g_hkn == 1 && !strcmp(g_hk[0].tag, "other"));
     g_cr3 = 0; CHECK(hk_write("other", site, jmp, other, 8) == PH_CODE_NOGAME);
+    /* area names: the setter's call goes to the cave, the visited check reads 0; off: the check back, the cave stays */
+    g_pid = 7; g_cr3 = 1; g_symdone = 1; remove(PDIR "/no_area_names");
+    /* 0x5f27958: ..; lea rsi, [rax+rsi+0x18] (0x5f2795a); call 0x5873f90 (0x5f2795f); mov rcx, [rbp-0x588] (0x5f27964) */
+    static const uint8_t call0[16] = {0x69,0xc0, 0x48,0x8d,0x74,0x06,0x18, 0xe8,0,0,0,0, 0x48,0x8b,0x8d,0x78};
+    memcpy(area_call, call0, 16); int32_t r0 = (int32_t)(0x5873f90 - 0x5f27964); memcpy(area_call + 8, &r0, 4);
+    /* 0x5f27880: the last byte of mov r14b, [r8+rsi+0x28]; and r14b, 1 (0x5f27881); jmp (0x5f27885) */
+    static const uint8_t chk[8] = {0x28, 0x41,0x80,0xe6,0x01, 0xe9,0x4c,0xfe}; memcpy(area_chk, chk, 8);
+    g_stores = 0; area_tick();
+    CHECK(g_apon && area_chk[4] == 0x00 && area_chk[1] == 0x41 && area_chk[5] == 0xe9);
+    int32_t r1; memcpy(&r1, area_call + 8, 4); uint64_t acave = 0x5f27964 + (int64_t)r1;
+    CHECK(acave >= 0x805ac000 && acave < 0x805b0000 && !memcmp(M(acave), "\x53\x48\x89\xf3", 4));   /* push rbx; mov rbx, rsi */
+    CHECK(rdw(AP_CTL) == 1 && rq(AP_CTL + 8) == 1000ull * AP_WIN_S);
+    { uint64_t c = AP_CTL; const char *h = AREA_HEX; int found = 0; uint8_t code[192]; int n = hexb(h, code, sizeof code);
+      for (int i = 0; i + 10 <= n; i++) if (code[i] == 0x48 && code[i + 1] == 0xb9 && !memcmp(code + i + 2, &c, 8)) found = 1; CHECK(found); }
+    g_stores = 0; area_tick(); CHECK(g_apon && !g_stores);                                  /* on: nothing written again */
+    g_apon = 0; g_appid = -1; w32(AP_CTL + 0x20, 0x1234); CHECK(area_attach() && rdw(AP_CTL + 0x20) == 0x1234 && !g_stores);   /* a takeover: adopted as it is */
+    g_appid = g_pid; g_apon = 1;
+    FILE *off = fopen(PDIR "/no_area_names", "w"); fclose(off);
+    area_tick(); CHECK(!g_apon && area_chk[4] == 0x01 && rdw(AP_CTL) == 0 && !memcmp(area_call + 8, &r1, 4));   /* off */
+    remove(PDIR "/no_area_names"); area_tick(); CHECK(g_apon && area_chk[4] == 0x00 && rdw(AP_CTL) == 1);        /* on again */
+    area_release(); CHECK(!g_apon && area_chk[4] == 0x01);
+    /* an earlier build's cave in this game (an update mid-game): this one beside it, the call moves over, the old stays */
+    { uint64_t old = acave; int32_t r; *M(old + 20) ^= 1; g_appid = g_pid; g_apon = 0; remove("tests/build/code");
+      g_cpn = 0; g_cppid = -1; CHECK(cp_session());   /* (a new phoned: its ledger doesn't know the old block's tag) */
+      CHECK((g_apon = area_attach())); memcpy(&r, area_call + 8, 4); uint64_t now = 0x5f27964 + (int64_t)r;
+      CHECK(now != old && !memcmp(M(now), "\x53\x48\x89\xf3", 4) && area_chk[4] == 0x00); area_release(); }
+    /* another build there: nothing written */
+    g_pid = 8; area_call[7] = 0x90; g_stores = 0; area_tick(); CHECK(!g_apon && !g_stores && area_chk[4] == 0x01);
     CHECK(g_badstores == 0);
     puts("hookwrite: all passed"); return 0;
 }

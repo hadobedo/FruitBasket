@@ -22,7 +22,7 @@ a control block (CTL) in free memory. Apps talk to the host over UDP.
                   the folders of apps that are gone when they hold only logs and run files)
                   switches (kept, not consumed): pages (page 1's icon count), no_pages, no_options,
                   no_fast_setup (the first phone open's setup as before 0.2.9), logsync (crash hunting),
-                  no_toasts (game toasts off)
+                  no_toasts (game toasts off), no_area_names (a known area's name card off: Settings > Tweaks)
   apps/<slug>/    app.elf, app.json, <slug>.log, install.log, owner (newest run wins), triggers: stop
                   disabled: phoned doesn't start it
 ```
@@ -213,6 +213,29 @@ fills `+0x58` / `+0x60` (FTXD, FTXN) with the posting app's home icon (`ICONS[k]
 dictionary and its texture share the name) while it's ready in the gallery (`ot_icon`), else FruitBasket's, else
 nothing; `+0x50` stays 0. There's also `Toast_FeedCat_Skinny` (`0xfdeccf42`, `toast_skinny_template`), untried. Not
 known yet: what a help text's duration 0 means, and the HUD font's glyphs past ASCII.
+
+## Area names on every entry (0.2.10, on unless `phoned/no_area_names` exists)
+
+The game shows an area's title card (its name and logo, feed channel 0, `area_name_feed`) only the first time the
+player enters it. The district logic `0x5f266b0` runs per frame on the player's component (pool descriptor at
+`0xc754858`: `[+0]` base, `[+8]` stride `0x33a0`). It keeps one 0x20-byte record per area level at `+0x1408..+0x1528`
+(+ `+0x1568`): `+0` the area's hash, `+8` / `+0x10` logo and glow keys, `+0x18` skip, `+0x19` no card. The
+neighbourhoods with cards are the record at `+0x14a8`. When the top area changes, it looks the hash up in the unlock
+map (`0xc759080`: groups of 16 entries of 0xd0, hash at entry `+0`, unlocked bit at entry `+0x18`), and calls the
+unlock setter `0x5873f90` (rsi = entry + 8) only for an area that isn't unlocked; the card is posted only when the
+setter newly unlocks it.
+
+phoned makes two hook writes (`area_attach`, owner `fb.area.v1`): the setter's call at `0x5f2795f` (its rel32 at
+`0x5f27960`) goes to the AREA cave (`area.asm`, a code-space block tagged by its code's hash), and the visited check at
+`0x5f27881` (`and r14b, 1`) becomes `and r14b, 0`, so a known area takes the first-visit path. The cave calls the real
+setter first: for a known area that's a no-op that returns 0 (verified: nothing written, so saves, stats and trophies
+see nothing new). It then answers 1 (show the card) unless the area showed in the last 60 s (driving along a border
+flips between two areas every few seconds) or is the area the last call was for. That second case happens when you
+leave an area: an outer level without a card changes first, so the old area comes back as the top one for a moment;
+without the check, the old area's card showed before the new one's. Off: the check goes back to its bytes (the game's
+own path for known areas: the small name under the map). The call stays on the cave, which with `AP_ON` 0 returns the
+setter's answer as is. A phoned of another build puts its cave beside the old one and moves the call over (a 4-byte
+aligned store). Console-checked 2026-12-13.
 
 ## Home screen pages (0.2.9, on unless `phoned/no_pages` exists)
 
@@ -513,6 +536,7 @@ second. `fpage_tick` waits for VDONE (`applied()`), not for the write.
 | `0xf00–0x1080` | notices, model requests |
 | `0x1100–0x1800` | list rows, past CTL_N in the same free page: RREQ, RDONE, RMISS, RID; RDST (16 entries), RENT (33 handle entries), RTXT (8 × 0x80). phoned checks it once a game: zero or ours (RID) |
 | `0x1800–0x1b00` | game toasts (`fs.asm`): FREQ, FKIND, FRES, FDONE, FID, FBAD at `0x1800–0x1818`, FMGR (u64) `0x1818`, FDUR `0x1820`, FCAT `0x1824`, FTXT (2 × 0x100) `0x1900`. phoned checks it once a game: zero or ours (FID) |
+| `0x1b00–0x1ba0` | area names (`area.asm`): AP_ON, shown count, window (TSC ticks, u64), next slot, quiet count, last area; 8 × {hash, TSC shown} at `0x1b20` |
 
 A 0.2.0 host keeps 0x3d0–0x420 across a layout reset. An older host taking over in the same game session keeps only
 0x3d0–0x400 and zeroes PhoneExt's and PhoneExt2's GC root slots: going back to an older phoned needs a game restart.

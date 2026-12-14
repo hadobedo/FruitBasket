@@ -1019,6 +1019,7 @@ static int inc_state(void) {   // the selected app's first payload: on / off, or
     if (!s || !installed(s) || !strcmp(s, "phoned")) return 0;   // (FruitBasket system: no switch)
     return dep_off(s) ? INC_OFF : INC_ON;
 }
+#define AREAS_OFF FB_ROOT "/phoned/no_area_names"   // phoned shows a known area's name card unless it exists (checked every second); INT(4) on Settings
 static int int2(void) {   // INT(2): bit 0 (lists) checking / (details) its download, 1 dark mode (the switch), 2-4 rows filled (details: 2-6, detail_bits), 5 updates
     int page = g_page >= 1 && g_page <= 3 ? g_filled << 2 : g_page == 4 || g_page == PG_README ? detail_bits() : 0;
     int busy = g_page == 4 || g_page == PG_README ? job_pct(NULL) >= 0 && !strcmp(g_subject, g_sel) : g_busy && !g_job_install;   // details: its download; lists: checking
@@ -1045,9 +1046,10 @@ void app_event(int ev) {
         if (g_page == PG_AUDIO) audio = audio_load();
         if (g_page >= 1 && g_page <= 3) check_soon();
         if (g_page == PG_README || g_page == 4) readme_open();   // (the details page: fetched already, as you read it)
+        if (g_page == PG_AUDIO) phone_int(4, access(AREAS_OFF, F_OK) != 0);   // (Settings: the Tweaks switch; README: Previous)
         g_resend = 1; render(); g_resend = 0; phone_int(2, int2()); phone_int(1, g_page == PG_AUDIO ? 500 : list_page() ? 0 : (int32_t)(g_total / 1024) + 1); return;
     }
-    if (g_page == PG_AUDIO && ev < 0xe0 && ev != EV_FB_DARK) { audio_event(ev); return; }   // (Settings: Dark Mode is ours)
+    if (g_page == PG_AUDIO && ev < 0xe0 && ev != EV_FB_DARK && ev != EV_FB_AREAS) { audio_event(ev); return; }   // (Settings: Dark Mode and Tweaks are ours)
     if ((ev & 0x7f) == EV_FB_PAGE) {   // Left / Right on a row: the previous / next ROWS
         int total = g_page == 1 ? g_nview : g_page == 2 ? g_niv : g_nsrc;
         if (g_page < 1 || g_page > 3) return;
@@ -1070,6 +1072,10 @@ void app_event(int ev) {
         char p[160]; light_path(p, sizeof p); g_light = !g_light;
         if (g_light) { FILE *f = fopen(p, "w"); if (f) fclose(f); } else unlink(p);
         phone_variant(g_light); g_dirty = 1; phone_int(2, int2()); phone_log("%s mode", g_light ? "light" : "dark"); break; }
+    case EV_FB_AREAS: {
+        int on = access(AREAS_OFF, F_OK) != 0;
+        if (on) { FILE *f = fopen(AREAS_OFF, "w"); if (f) fclose(f); } else unlink(AREAS_OFF);
+        phone_int(4, !on); phone_log("area names every time: %s", on ? "off" : "on"); break; }
     case EV_FB_UPDATE_ALL: update_all(); break;
     case EV_FB_REFRESH: if (!start_job(NULL)) status("Checking for apps\xe2\x80\xa6"); break;
     }
