@@ -35,7 +35,7 @@ for n, a in syms.items(): assert table.get(n) == a, ('address table', n, hex(a),
 code = '\n'.join(l.split(';')[0] for l in fs[fs.index('ORG FS_BODY'):].splitlines())   # (instructions, no comments)
 used = {int(x, 16) for x in re.findall(r'\b(0x[0-9a-f]{6,})\b', code)}
 used |= {int(re.search(r'FMGRP equ (0x[0-9a-f]+)', fs).group(1), 16)}
-used -= {0x33104e7c, 0x0fffffff}   # (not addresses)
+used -= {0x33104e7c, 0x0fffffff, 0x40400000}   # (not addresses)
 assert used == set(syms.values()), ('fs.asm uses', sorted(map(hex, used - set(syms.values()))), 'phoned checks', sorted(map(hex, set(syms.values()) - used)))
 # each game window refers (call rel32 / rip-relative lea or mov) to the addresses the cave relies on
 sites = [(int(a, 16), bytes(int(x, 16) for x in re.findall(r'\\x([0-9a-f]{2})', b))) for a, b in re.findall(r'\{ (0x[0-9a-f]+), "((?:\\x[0-9a-f]{2}){16})" \}', sec)]

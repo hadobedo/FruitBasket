@@ -1034,7 +1034,8 @@ static int grid_before(int a, int b) {
 static struct gobj *gobj_of(uint32_t id) { for (int i = 0; i < g_ngo; i++) if (GO[i].id == id) return &GO[i]; return NULL; }
 static int g_gpend, g_inapp;   // GTAB changed: GGEN (an open phone's list) once no app is on screen (its icons would draw over it)
 static int g_gstate; static double g_gt; static uint64_t g_gsavety; static uint32_t g_gid; static uint64_t g_gitem;
-static int ot_icon_coming(int k);          // owntex.c: app k's painted icon is on its way (its tile id changes when it's in)
+static int ot_icon_coming(int k);
+static int ot_icon_pending(int k);         // owntex.c: app k's home icon isn't in yet (game toasts wait for it)          // owntex.c: app k's painted icon is on its way (its tile id changes when it's in)
 static int pages_pending(void);            // page 2 is wanted this game but its objects or the game's count aren't there yet
 static int grid_publish(const uint64_t *tab, int n) {
     if (!n) {
@@ -3077,9 +3078,21 @@ static void ft_log_mgr(void) {   // read only, once per value per game: the mana
     L("game toasts: feed manager %#lx (%s; ring %u, %u/%u read/written, %u ids)%s", (unsigned long)m, m == FEED_OBJ ? "the expected object" : m ? "NOT the expected object" : "not set yet",
       r[0], r[1], r[2], ids, ft_switch() ? "" : ": posting off (phoned/no_toasts)");
 }
+#define FT_ICON_WAIT 6.0       // a toast for an app whose icon is on its way (just installed): held this long for it
+static double g_ftnow;   // ft_tick's clock
+static char g_fthold[24]; static double g_fthold_until;   // the app whose icon a toast shows: owntex.c keeps the icon until it's gone
+static int ft_holds(const char *slug, double t) { return t < g_fthold_until && !strncmp(g_fthold, slug, sizeof g_fthold); }
+static int ft_icon_soon(const char *slug, double age) {   // its home icon should be in shortly: worth holding the toast for
+    if (!g_icons || age > FT_ICON_WAIT || !strcmp(slug, "fruitbasket")) return 0;
+    for (int k = 0; k < PH_MAXAPPS; k++) if (A[k].used && !strncmp(A[k].slug, slug, 24)) return ot_icon_pending(k);   // (registered: its screen, its pictures, then its icon)
+    char p[160]; snprintf(p, sizeof p, FB_APPS "/%s/icon.bc7", slug);   // not yet: an app (not a payload) that was just installed, starting
+    if (access(p, F_OK)) return 0;
+    snprintf(p, sizeof p, FB_APPS "/%s/app.json", slug); char *j = fb_slurp(p, 8192, NULL); if (!j) return 0;
+    int app = !strstr(j, "\"payload\"") && !strstr(j, "\"host\""); free(j); return app && age < 4;
+}
 static void ft_finish(int shown, const char *why) {   // the request is over (its answer went out when phoned took it)
     const char *k = g_ft.q.flags & PH_TOAST_HELP ? "help text" : "toast";
-    if (shown) L("game toasts: %s for %s posted (id %u)", k, g_ft.q.h.slug, rdw(FRES));
+    if (shown) L("game toasts: %s for %s posted (id %u): %.0f ms after it was asked, %.0f ms in the game's hands", k, g_ft.q.h.slug, rdw(FRES), (g_ftnow - g_ft.t) * 1000, (g_ftnow - g_ft.wt) * 1000);
     else L("game toasts: %s for %s not shown: %s", k, g_ft.q.h.slug, why);
     g_ft.st = FT_FREE;
 }
@@ -3095,9 +3108,11 @@ static void ft_request(const struct ph_toast *q, ssize_t n, const struct sockadd
     if (g_ft.st != FT_FREE) { ft_send(q, from, PH_TOAST_BUSY); return; }
     if (t - g_ftlast < FT_GAP) { ft_send(q, from, PH_TOAST_LIMITED); return; }
     memset(&g_ft, 0, sizeof g_ft); g_ft.q = c; g_ft.from = *from; g_ft.t = t; g_ft.pid = g_pid; g_ft.st = FT_WAIT_; g_ftlast = t;
+    if (!help) { memcpy(g_fthold, c.h.slug, sizeof g_fthold); g_fthold[sizeof g_fthold - 1] = 0; g_fthold_until = t + FT_WAIT + FT_ICON_WAIT; }   // (its icon stays: an app uninstalled says so as it stops)
     ft_send(q, from, PH_TOAST_OK);
 }
 static void ft_tick(double t) {
+    g_ftnow = t;
     if (g_pid <= 0 || !g_cr3) { if (g_ft.st) ft_finish(0, "the game went away"); g_ftpid = 0; g_ftok = 0; g_ftblk = 0; g_ftmgr = 0; return; }
     if (g_ftpid != g_pid) { g_ftpid = g_pid; g_ftok = 0; g_ftblk = 0; g_ftmgr = 0; g_ftchk = t; g_ftswt = -1e9; }
     static double tl; if (t - tl >= 5) { tl = t; ft_log_mgr(); }
@@ -3111,13 +3126,16 @@ static void ft_tick(double t) {
             else if (g_ftblk < 0 || g_ftok < 0) ft_finish(0, "off this game");
             return;
         }
-        float dur = g_ft.q.duration_ms ? g_ft.q.duration_ms / 1000.0f : 5.0f; if (dur > 30) dur = 30;
-        uint32_t fd; memcpy(&fd, &dur, 4); uint8_t txt[0x200]; memset(txt, 0, sizeof txt);
         int help = (g_ft.q.flags & PH_TOAST_HELP) != 0;
+        uint64_t ikey = 0; uint32_t imem = 0;   // the toast's picture: the app's home icon, else FruitBasket's, else none
+        if (!help && !ot_icon(g_ft.q.h.slug, &ikey, &imem)) {
+            if (ft_icon_soon(g_ft.q.h.slug, t - g_ft.t)) return;   // (just installed: its icon is a second or two away)
+            ot_icon("fruitbasket", &ikey, &imem); }
+        float dur = g_ft.q.duration_ms ? g_ft.q.duration_ms / 1000.0f : 5.0f; if (dur > 30) dur = 30;
+        if (!help) g_fthold_until = t + dur + 2;
+        uint32_t fd; memcpy(&fd, &dur, 4); uint8_t txt[0x200]; memset(txt, 0, sizeof txt);
         memcpy(txt, g_ft.q.text[0], PH_TOASTLEN - 1); if (!help) memcpy(txt + 0x100, g_ft.q.text[1], PH_TOASTLEN - 1);
         g_ft.done0 = rdw(FDONE); g_ft.bad0 = rdw(FBAD);
-        uint64_t ikey = 0; uint32_t imem = 0;   // the toast's picture: the app's home icon, else FruitBasket's, else none
-        if (!help && !ot_icon(g_ft.q.h.slug, &ikey, &imem)) ot_icon("fruitbasket", &ikey, &imem);
         if (w64(FPIC, 0) || w64(FTXD, ikey) || w32(FTXN, imem)) { ft_finish(0, "writing the request failed"); return; }
         if (w32(FKIND, help ? 4 : 12) || w32(FDUR, fd) || w32(FCAT, help ? 0 : FT_CAT_GENERAL) || w64(FMGR, FEED_OBJ) || w32(FRES, 0) ||
             dw(FTXT, txt, sizeof txt) || w32(FREQ, 1)) { ft_finish(0, "writing the request failed"); return; }

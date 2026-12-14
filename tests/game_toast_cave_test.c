@@ -109,8 +109,9 @@ int main(int argc, char **argv) {
     uint8_t *it = last_item;
     CHECK(q(it, 0) == 0xa4fb3d0 && q(it, 0x10) == 0xa4e36d0);
     CHECK(d(it, 0x2c) == 0x33104e7c && d(it, 0x40) == 12 && d(it, 0x44) == 0x40a00000 && it[0x4a] == 1);
-    for (int o = 0x50; o < 0xc0; o++) if (o != 0x7d && (o < 0x80 || o >= 0x84) && (o < 0x90 || o >= 0x98) && (o < 0xa0 || o >= 0xa8)) CHECK(it[o] == 0);
+    for (int o = 0x50; o < 0xc0; o++) if (o != 0x7d && (o < 0x80 || o >= 0x88) && (o < 0x90 || o >= 0x98) && (o < 0xa0 || o >= 0xa8)) CHECK(it[o] == 0);
     CHECK(it[0x7d] == 1 && d(it, 0x80) == 0x0fffffff);
+    { float w; memcpy(&w, it + 0x84, 4); CHECK(w == 3.0f); }   // the icon wait already over: no 3 s delay
     CHECK(!strcmp((char *)(uintptr_t)q(it, 0x90), "FruitBasket") && !strcmp((char *)(uintptr_t)q(it, 0xa0), "Hello from the phone"));
 
     // no body: DescriptionRaw stays 0 (the game's own "no text"), one string assign

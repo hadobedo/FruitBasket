@@ -48,7 +48,13 @@ static int ctl_vm_writable(uint64_t a, size_t n) { (void)a; (void)n; return g_vm
 static int live(void) { return g_live; }
 static int sym_matched(const char *name, uint64_t addr) { (void)name; (void)addr; return g_symsdone && g_symsok; }
 static int sym_done(void) { return g_symsdone; }
-static int ot_icon(const char *slug, uint64_t *key, uint32_t *member) { (void)slug; (void)key; (void)member; return 0; }
+static int g_icon_ok;   // the app "bird" has its home icon in the game
+static int ot_icon(const char *slug, uint64_t *key, uint32_t *member) { if (g_icon_ok && !strcmp(slug, "bird")) { *key = 0x1234; *member = 0x56; return 1; } return 0; }
+static int g_icons = 1;
+static struct { int used, ready; char slug[24]; } A[PH_MAXAPPS];
+static int g_coming;
+static int ot_icon_pending(int k) { return A[k].used && (!A[k].ready || g_coming) && !g_icon_ok; }
+static char *fb_slurp(const char *p, size_t m, size_t *n) { (void)p; (void)m; (void)n; return NULL; }
 static struct ph_toastack g_ack; static int g_acks;   // the answers phoned sent
 #define sendto fake_sendto
 static ssize_t fake_sendto(int s, const void *b, size_t n, int f, const struct sockaddr *to, socklen_t tl) {
@@ -58,9 +64,9 @@ static ssize_t fake_sendto(int s, const void *b, size_t n, int f, const struct s
 
 #undef sendto
 static struct sockaddr_in g_from;
-static uint32_t g_tok = 77, g_id;
+static uint32_t g_tok = 77, g_id; static const char *g_as = "toasttest";   // the app asking
 static int ask(double t, unsigned flags, const char *a, const char *b) {   // a new request; phoned's answer
-    struct ph_toast q; memset(&q, 0, sizeof q); q.h.type = PH_TOAST; q.h.ver = PH_VER; q.h.len = sizeof q; q.h.token = g_tok; strcpy(q.h.slug, "toasttest");
+    struct ph_toast q; memset(&q, 0, sizeof q); q.h.type = PH_TOAST; q.h.ver = PH_VER; q.h.len = sizeof q; q.h.token = g_tok; strcpy(q.h.slug, g_as);
     q.id = ++g_id; q.flags = flags; fb_toast_cut(q.text[0], a); fb_toast_cut(q.text[1], b);
     int n0 = g_acks; ft_request(&q, sizeof q, &g_from, t); CHECK(g_acks == n0 + 1 && g_ack.id == q.id && g_ack.h.token == q.h.token && g_ack.h.type == PH_TOASTACK);
     return g_ack.status;
@@ -196,6 +202,20 @@ int main(void) {
     g_pid = 108; game_reset(); w32(FID, HOST_ID); w32(FREQ, 1); ctl[0x1900] = 'z'; ft_tick(t); t += 10;
     CHECK(ask(t, 0, "a", "b") == PH_TOAST_OK); ft_tick(t); CHECK(rdw(FREQ) == 1 && *(char *)mem(FTXT, 1) == 'a');
     CHECK(hook(44)); ft_tick(t); CHECK(g_ft.st == FT_FREE);
+
+    // ---- a just-installed app's toast waits for its icon (up to FT_ICON_WAIT); the icon stays while the toast shows ----
+    strcpy(A[0].slug, "bird"); A[0].used = 1; A[0].ready = 0; g_icon_ok = 0; g_as = "bird"; t += 10;
+    CHECK(ask(t, 0, "Bird", "Installed") == PH_TOAST_OK); ft_tick(t); CHECK(rdw(FREQ) == 0 && g_ft.st == FT_WAIT_ && ft_holds("bird", t));   // its screen isn't in
+    A[0].ready = 1; g_coming = 1; ft_tick(t + 1); CHECK(rdw(FREQ) == 0);   // its icon on its way
+    g_icon_ok = 1; ft_tick(t + 2); CHECK(rdw(FREQ) == 1 && rq(FTXD) == 0x1234 && rdw(FTXN) == 0x56);
+    CHECK(hook(45)); ft_tick(t + 2); CHECK(g_ft.st == FT_FREE && ft_holds("bird", t + 8) && !ft_holds("bird", t + 9.5) && !ft_holds("other", t + 3));
+    // ... it never comes: FruitBasket's (none here) after FT_ICON_WAIT
+    g_icon_ok = 0; t += 20;
+    CHECK(ask(t, 0, "Bird", "Updated") == PH_TOAST_OK); ft_tick(t + 3); CHECK(rdw(FREQ) == 0);
+    ft_tick(t + FT_ICON_WAIT + 0.5); CHECK(rdw(FREQ) == 1 && rq(FTXD) == 0); CHECK(hook(46)); ft_tick(t + 7); CHECK(g_ft.st == FT_FREE);
+    // ... an app with its icon in: at once
+    g_icon_ok = 1; t += 20; CHECK(ask(t, 0, "Bird", "Hi") == PH_TOAST_OK); ft_tick(t); CHECK(rdw(FREQ) == 1 && rq(FTXD) == 0x1234); CHECK(hook(47)); ft_tick(t);
+    A[0].used = 0; g_coming = 0; g_as = "toasttest";
 
     // ---- turned off again while the game runs (cap and requests) ----
     touch("no_toasts", 1); CHECK(!ft_cap()); CHECK(ask(t + 5, 0, "a", "b") == PH_TOAST_OFF);

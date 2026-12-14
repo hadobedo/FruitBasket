@@ -104,6 +104,7 @@ static uint64_t rq(uint64_t a) { uint64_t v; dr(a, &v, 8); return v; }
 static void advance(unsigned usec);
 #define usleep advance
 #include "registration.h"
+static const char *held_slug; static int ft_holds(const char *slug, double t) { (void)t; return held_slug && !strcmp(slug, held_slug); }   // host.c: a toast shows its icon
 #include "owntex.c"
 
 static struct ot_entry lists[2][64], *list;
@@ -245,7 +246,10 @@ int main(void) {
     for (int k = 0; k < 8; k++) assert(A[k].id == ICON_BASE+k);
     uint64_t bump = g_abump;
     handover(1); run(12); assert(calls==8 && !retires && ot_count()==8 && g_icon_tile && g_abump==bump);
-    A[3].used = 0; run(9); assert(retires==1 && !ot.r[3].serial && ot_count()==7);
+    { uint64_t k3; uint32_t m3; held_slug = A[3].slug;   // a toast shows app 3's icon: it stays (ready) after the app is gone, until the toast is
+      A[3].used = 0; run(9); assert(!retires && ot.ready[3] && ot_icon(A[3].slug, &k3, &m3) && k3 == ICONS[3].key);
+      held_slug = NULL; }
+    run(9); assert(retires==1 && !ot.r[3].serial && ot_count()==7);
     add(3); run(9); assert(calls==9 && A[3].id==ICON_BASE+3 && g_abump==bump);
     // Phone model changes alone don't throw away the gallery. Full teardown does.
     ot_recheck(); run(8); assert(calls==9 && A[0].id==ICON_BASE);

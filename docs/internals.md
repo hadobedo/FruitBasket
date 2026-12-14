@@ -192,6 +192,14 @@ phoned (`host.c` "game toasts") is the only writer of the feed block:
 - `tests/game_toast_test.py` runs the real cave against stand-ins mapped at the game's addresses (stack alignment,
   every field, the fail-safe paths) and phoned's section against a fake game.
 
+Show delay: the feed asks each toast (vtable `+0x60`, `0x3768960` -> `0x3768970`) whether its icon has streamed in,
+and holds it until it has or until its clock at `+0x84` (the item's `+0x50` part's `+0x34`, plus each frame's time)
+passes 3.0 s (`0xa07d534`). Our icons are in the gallery, which that check never sees as ready, so every toast waited
+the full 3 s. The cave starts `+0x84` at 3.0: the toast slides in about 0.1-0.2 s after the post, icon and all
+(filmed). Help text has no such check (`0x493c750` always says ready). Toasts for an app that was just installed
+wait in phoned (up to 6 s) until its home icon is in the gallery, and the icon of an app that was just uninstalled
+stays in the gallery until its toast is gone (`ft_holds`), so both show the app's own icon.
+
 Console-checked (2026-12-13, 01.002.001): toasts and help text show, also while the phone is up. A toast's body wraps
 to two lines and the game cuts the rest with "…". Toasts posted 2.5 s apart show one after another, each replacing the
 last. The idle camera and cutscenes (black bars) hide the HUD and every toast with it.

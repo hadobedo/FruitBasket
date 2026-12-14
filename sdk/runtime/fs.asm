@@ -85,6 +85,8 @@ fsvc:                        ; entered like a call (rsp 8 mod 16); keeps every r
     mov [r13+0x60], eax
     mov byte [r13+0x7d], 1
     mov qword [r13+0x80], 0x0fffffff
+    mov dword [r13+0x84], 0x40400000   ; +0x84 the icon wait's clock (vtable +0x60, 0x3768970) at 3.0 s, its limit: shown at once
+                             ; (the game waits up to 3 s for a streamed icon; ours is in the gallery, which that check never sees as ready)
     lea rdi, [r13+0x90]      ; TitleRaw
     lea rsi, [FTXT]
     call .str

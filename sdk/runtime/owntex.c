@@ -343,6 +343,12 @@ static struct pic *ot_picture(int k) {
 // grid_tick (first_open.h): app k's painted icon is on its way, so its tile id is about to change from its glyph's to
 // ICON_BASE + k. Only while the icon path works this game (the tile layout is ours, the manager is there, nothing
 // blocked or failed); grid_tick waits FO_HOLD_MAX at most.
+static int ot_icon_pending(int k) {   // game toasts: app k has a home icon that isn't in yet (its screen or pictures still arriving, or the icon being made)
+    struct app *a = &A[k];
+    if (!g_icons || !ot_proc || ot.blocked || ot.stopping || !ot.manager || !(g_icon_tile || g_icon_edit > 0)) return 0;
+    if (!a->used || ot.failed[k] || ot.ready[k]) return 0;
+    return !a->ready || (a->fallback && a->npics && a->pic[a->npics - 1].icon);
+}
 static int ot_icon_coming(int k) {
     if (!g_icons || !ot_proc || ot.blocked || ot.stopping || !ot.manager || !(g_icon_tile || g_icon_edit > 0)) return 0;
     if (ot.ready[k] || ot.failed[k] || ot.closing[k]) return 0;
@@ -468,7 +474,8 @@ static void ot_reconcile(const struct ot_snapshot *s, double t) {
         else if (A[k].used) {
             ot.inherited[k] = 0;
             if (!A[k].fallback || strcmp(A[k].slug, r->slug) || (p && p->crc != r->crc)) ot.closing[k] = 1;
-        } else if (!ot.inherited[k] || t >= ot.grace) ot.closing[k] = 1;
+        } else if (ft_holds(r->slug, t)) continue;   // gone, but a toast shows its icon: retired once the toast is
+        else if (!ot.inherited[k] || t >= ot.grace) ot.closing[k] = 1;
         if (ot.closing[k]) {
             ot_show(k, 0); ot.ready[k] = 0;
             if (retire < 0 && e->state >= 6 && !e->worker && !e->retire) retire = k;

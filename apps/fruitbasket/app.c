@@ -968,7 +968,9 @@ static void remove_button(void) {   // Uninstall: the first press asks (the butt
     if (!strcmp(in->slug, APP_SLUG)) { status("FruitBasket can't remove itself"); return; }
     if (g_rm[0]) { status("Wait for %s to be removed", g_rmname); return; }
     if (!g_confirm) { g_confirm = 1; return; }
-    g_confirm = 0; uninstall(in); g_dirty = 1;
+    g_confirm = 0;
+    app_toast(in->slug, in->name, "Uninstalled");   // now, before it stops: phoned keeps its icon for the toast
+    uninstall(in); g_dirty = 1;
 }
 
 static int n_updates(void) {   // installed apps with a newer version (or payload) in the lists: the Installed tab's badge
@@ -1029,8 +1031,7 @@ void app_tick(double t) {
     if (t - g_tscan > 5) { g_tscan = t; scan_installed(); g_dirty = 1; }                             // (installs from elsewhere)
     static int pct = -2; int p = job_pct(NULL); if (p != pct) { pct = p; g_dirty = 1; }             // the progress in the row and the bar
     readme_poll();
-    if (g_rmdone) { g_rmdone = 0;   // an app was removed: a toast with its icon; its page would be empty, so back to the list
-        app_toast(g_rmapp, g_rmname, "Uninstalled");
+    if (g_rmdone) { g_rmdone = 0;   // an app was removed: its page would be empty, so back to the list
         if ((g_page == 4 || g_page == PG_README) && !strcmp(g_sel, g_rmapp)) phone_page(g_from); }
     if (g_dirty) { g_dirty = 0; scan_installed(); build_view(); render(); }
     if (g_page == 4) { int b = detail_bits(); phone_int(5, ((b >> 2) & 3) != 0); phone_int(6, !!(b & 16)); }   // Main / Uninstall pressable
