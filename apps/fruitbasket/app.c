@@ -21,6 +21,7 @@
 #include "sha256.h"
 #include "fbutil.h"
 #include "audio_settings.h"
+#include "fbcode.h"   // fb_toast_ex: a toast with another app's icon
 #define vercmp fb_vercmp
 #define json_str fb_json_str
 
@@ -286,7 +287,22 @@ static int newest(const char *slug, struct pkg *out) {   // the newest version o
 // FruitBasket's Includes is FruitBasket system (phoned): shown in its row and on its page, updated with it, not listed apart
 static const char *deps_for(const char *slug, const char *deps) { return !deps[0] && !strcmp(slug, APP_SLUG) ? "phoned" : deps; }
 static void install_deps(const struct pkg *p);
-static void install(const struct pkg *p) { g_fail[0] = 0; install_deps(p); }
+static int g_toast_each = 1;   // Update All posts one toast at the end (toasts: one per 2 s)
+static void app_toast(const char *slug, const char *title, const char *body) {   // the game's toast at the top right, with that app's home icon (FruitBasket's if it has none yet)
+    int st = fb_toast_ex(slug, 0, title, body, 0);
+    phone_log("toast %s \"%s\": %s", slug, body, st == PH_TOAST_OK ? "posted" : "not shown");
+}
+static void install_toast(const struct pkg *p, int was) {   // "Installed" / "Updated to 1.2", and what's next from the status line ("· close the game to finish")
+    if (!g_toast_each || g_fail[0]) return;
+    char st[200], b[256]; pthread_mutex_lock(&g_mu); copy(st, sizeof st, g_status); pthread_mutex_unlock(&g_mu);
+    const char *tail = strstr(st, " \xc2\xb7 ");
+    if (was) snprintf(b, sizeof b, "Updated to %s%s", p->version, tail ? tail : ""); else snprintf(b, sizeof b, "Installed%s", tail ? tail : "");
+    app_toast(p->slug, p->name, b);
+}
+static void install(const struct pkg *p) {
+    char jp[128]; struct stat st; snprintf(jp, sizeof jp, FB_APPS "/%s/app.json", p->slug); int was = !stat(jp, &st);
+    g_fail[0] = 0; install_deps(p); install_toast(p, was);
+}
 static void install_deps(const struct pkg *p) {   // its Depends first (if missing or older), then the package
     char deps[96], names[160] = ""; copy(deps, sizeof deps, deps_for(p->slug, p->depends));
     for (char *d = strtok(deps, ", "); d; d = strtok(NULL, ", ")) {
@@ -320,8 +336,11 @@ static struct pkg g_all[16]; static int g_nall;   // Update All: the apps to upd
 static void *worker(void *arg) {
     (void)arg;
     if (g_job_install == 2) {
+        g_toast_each = g_nall == 1;
         for (int i = 0; i < g_nall; i++) { g_job = g_all[i]; copy(g_subject, sizeof g_subject, g_job.slug); install(&g_job); if (g_fail[0]) break; }
+        g_toast_each = 1;
         if (!g_fail[0]) status(g_nall == 1 ? "1 app updated" : "%d apps updated", g_nall);
+        if (!g_fail[0] && g_nall > 1) { char b[64]; snprintf(b, sizeof b, "%d apps updated", g_nall); app_toast(APP_SLUG, "FruitBasket", b); }
     } else if (g_job_install) install(&g_job); else refresh();
     g_busy = 0; g_dirty = 1; return NULL;
 }
@@ -868,13 +887,13 @@ static void render_readme(void) {
     if (g_rdwhy[0]) {   // loading / why there's none: at the top, gray
         char w[96]; snprintf(w, sizeof w, "%s%s", DIM, g_rdwhy); text_if_changed(RD[0][0], ""); text_if_changed(RD[0][1], w);
         for (int i = 1; i < RD_N; i++) { text_if_changed(RD[i][0], ""); text_if_changed(RD[i][1], ""); }
-        phone_int(4, 0); return;
+        phone_int(4, 0); phone_int(5, 0); return;
     }
     for (int i = 0; i < RD_N; i++) {
         int j = g_rdpage * RD_N + i; const struct rdsec *s = !g_rdwhy[0] && j < g_nrd ? &g_rd[j] : NULL;
         text_if_changed(RD[i][0], s ? s->h : ""); text_if_changed(RD[i][1], s ? s->b : "");
     }
-    phone_int(4, (g_rdpage > 0) | (g_rdpage + 1 < rd_pages()) << 1);
+    phone_int(4, g_rdpage > 0); phone_int(5, g_rdpage + 1 < rd_pages());   // Previous / Next (gray and off without one)
 }
 #define PG_AUDIO 6
 static struct audio_settings audio;
@@ -1010,10 +1029,12 @@ void app_tick(double t) {
     if (t - g_tscan > 5) { g_tscan = t; scan_installed(); g_dirty = 1; }                             // (installs from elsewhere)
     static int pct = -2; int p = job_pct(NULL); if (p != pct) { pct = p; g_dirty = 1; }             // the progress in the row and the bar
     readme_poll();
-    if (g_rmdone) { g_rmdone = 0;   // an app was removed: its page would be empty, so back to the list, and say so there
-        if ((g_page == 4 || g_page == PG_README) && !strcmp(g_sel, g_rmapp)) { char m[96]; snprintf(m, sizeof m, "%s removed", g_rmname); phone_page(g_from); phone_help_text(m); } }
+    if (g_rmdone) { g_rmdone = 0;   // an app was removed: a toast with its icon; its page would be empty, so back to the list
+        app_toast(g_rmapp, g_rmname, "Uninstalled");
+        if ((g_page == 4 || g_page == PG_README) && !strcmp(g_sel, g_rmapp)) phone_page(g_from); }
     if (g_dirty) { g_dirty = 0; scan_installed(); build_view(); render(); }
     if (g_page == 4) { int b = detail_bits(); phone_int(5, ((b >> 2) & 3) != 0); phone_int(6, !!(b & 16)); }   // Main / Uninstall pressable
+    else if (g_page == 2) phone_int(5, n_updates() > 0);                                                    // Update All pressable (README: render_readme)
     phone_int(2, int2()); phone_int(0, (g_page == 4 || g_page == PG_README) && !(int2() & 1) ? inc_state() : (int32_t)(g_got / 1024));   // (details, no download: the switch) phone_int(1, list_page() ? 0 : (int32_t)(g_total / 1024) + 1);
 }
 void app_event(int ev) {
@@ -1025,7 +1046,7 @@ void app_event(int ev) {
         if (g_page == PG_README || g_page == 4) readme_open();   // (the details page: fetched already, as you read it)
         g_resend = 1; render(); g_resend = 0; phone_int(2, int2()); phone_int(1, g_page == PG_AUDIO ? 500 : list_page() ? 0 : (int32_t)(g_total / 1024) + 1); return;
     }
-    if (g_page == PG_AUDIO && ev < 0xe0) { audio_event(ev); return; }
+    if (g_page == PG_AUDIO && ev < 0xe0 && ev != EV_FB_DARK) { audio_event(ev); return; }   // (Settings: Dark Mode is ours)
     if ((ev & 0x7f) == EV_FB_PAGE) {   // Left / Right on a row: the previous / next ROWS
         int total = g_page == 1 ? g_nview : g_page == 2 ? g_niv : g_nsrc;
         if (g_page < 1 || g_page > 3) return;

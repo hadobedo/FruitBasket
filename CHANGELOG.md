@@ -6,7 +6,8 @@
 - The first time you open the phone in a game, our apps should come in with their own icons instead of plain ones. They still take a moment to show up
 - Options can work as Start in apps that support it, instead of pausing GTA. [Digamma](https://github.com/Bentley734/Digamma) by Bentley734 should get it soon ([PR open](https://github.com/Bentley734/Digamma/pull/2))
 - FruitBasket and app logs no longer fill up your drive, and the first start of 0.2.9 clears out old leftover files
-- In the store, uninstalling an app takes you back to the list, buttons you can't use (like Unavailable) can't be pressed, App audio moved to Settings at the top right of the home tab, and FruitBasket audio no longer shows up as its own app
+- Installing, updating or uninstalling an app shows a popup at the top right with its icon
+- In the store, uninstalling an app takes you back to the list, grayed-out buttons (like Unavailable, or Previous on a README's first page) can't be pressed, App audio and Dark Mode moved to Settings at the top right of the home tab, and FruitBasket audio no longer shows up as its own app
 
 **For developers**
 
@@ -14,6 +15,7 @@
 - Apps can open the [PS5 keyboard](docs/apps.md#text-input) over the game to let players type
 - Apps can show a real list of up to 32 rows with icons and values, filled from C. See [Lists](docs/apps.md#lists)
 - Apps can [save settings](docs/apps.md#settings) with a few lines of code
+- Grayed-out buttons made with the SDK can't be pressed. See [Grayed-out buttons](docs/apps.md#elements)
 - Live pages can take [Options as Start](docs/apps.md#options-as-start)
 - Apps can read and write the game's memory from any thread without freezing the console, and say which game version they're made for. See [The game's memory](docs/apps.md#the-games-memory)
 - Apps can call the game's natives without getting in each other's way, and look up game addresses that FruitBasket checks against your game version. See [Native calls](docs/apps.md#native-calls) and [Game addresses](docs/apps.md#game-addresses)

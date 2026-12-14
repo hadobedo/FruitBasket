@@ -4,13 +4,13 @@
 on a row of Apps / Installed: its Install / Update / Uninstall buttons). Values (app.c):
   pages 1-3: TEXT(0) the rows' left column (name, then description and version in gray: rich text), TEXT(1) the right
              column (action, size; the range under the rows);
-  page 5 (README): TEXT(0) "Page n of m", TEXT(1) / (2), (4) / (5), (6) / (7), (8) / (9) a heading and its text, INT(4) bit 0 / 1
-  Previous / Next there; page 4: TEXT(0) the app's name, TEXT(4) its depiction (rich text, wrapped; its own: no list text in it), TEXT(7) the rest of it in full, TEXT(8) how it loads, TEXT(6) what's new (TEXT(9) the rest in full, its developer);
+  page 5 (README): TEXT(0) "Page n of m", TEXT(1) / (2), (4) / (5), (6) / (7), (8) / (9) a heading and its text, INT(4) / INT(5) 1
+  while there's a Previous / Next; page 4: TEXT(0) the app's name, TEXT(4) its depiction (rich text, wrapped; its own: no list text in it), TEXT(7) the rest of it in full, TEXT(8) how it loads, TEXT(6) what's new (TEXT(9) the rest in full, its developer);
   page 4: TEXT(2) the line under the name (version, size, source; what's going on while it installs), INT(0) / INT(1)
   its download (KB); INT(1) is 0 on pages 1-3 (the rows' Left / Right);
   INT(2): bit 0 (lists) checking the sources / (details) its download, 1 dark mode, 5 updates (the Installed badge); bits 2-4 the rows filled (1-3), on 4-5
   bits 2-3 the main button (0 not available, 1 Install, 2 Update, 3 Reinstall), 4 removable, 6 confirm the uninstall;
-  page 4: INT(5) / INT(6) 1 while Install-Update-Reinstall / Uninstall can be pressed."""
+  page 4: INT(5) / INT(6) 1 while Install-Update-Reinstall / Uninstall can be pressed; page 2: INT(5) 1 while there are updates."""
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../sdk/layout'))
 from phonekit import App
@@ -91,8 +91,8 @@ def nav_items():
     a back button to their list."""
     n = app.current_page
     out = [label('TXT_Title', TITLES[n], 'WIDGET_HEADER_TEXT', CENTER(), color=INK, size=44)]
-    def btn(t, w, beh, text_=None): return panel('BTN_%s_%d' % (t, n), [rect('RECT_Hilite', color=HILITE, radius=24, lp=FILL(), binding=focus_binding()),
-                                     label('TXT_' + t, text_ or t, 'WIDGET_SUBHEADER_TEXT', CENTER(), color=LINK, size=pt(17))], LP(w, 80), beh)
+    def btn(t, w, beh, text_=None, binding=None): return panel('BTN_%s_%d' % (t, n), [rect('RECT_Hilite', color=HILITE, radius=24, lp=FILL(), binding=focus_binding()),
+                                     label('TXT_' + t, text_ or t, 'WIDGET_SUBHEADER_TEXT', CENTER(), color=LINK, size=pt(17))], LP(w, 80), beh, binding)
     if n in (1, 3):
         a = btn('Refresh', 250, [focusable(), selectable(event('FB_REFRESH'))])   # "Checking..." while it checks (INT(2) bit 0)
         lbl = a[3][-1][3][-1]; lbl[3].insert(1, bind_alpha(INT(2), {v: 100 for v in V2 if not v & 1}, default=0))
@@ -100,7 +100,7 @@ def nav_items():
                                  binding=bind_alpha(INT(2), {v: 100 for v in V2 if v & 1}, default=0)))
         out.append(stack('STACK_Bar', [a], LP(ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(pt(8), 0, 0, 0)), horizontal=True, padding=0, behaviors=[row_nav()]))
     if n == 2:   # Installed: Update All on the right, dimmed while there's nothing to update (INT(2) bit 5)
-        a = btn('UpdateAll', 300, [focusable(), selectable(event('FB_UPDATE_ALL'))], 'Update All')
+        a = btn('UpdateAll', 300, [focusable(), selectable(event('FB_UPDATE_ALL'))], 'Update All', binding=enabled_if(INT(5)))   # (Cross off while there's nothing: INT(5) 0)
         lbl = a[3][-1][3][-1]
         lbl[3].insert(1, bind_alpha(INT(2), {v: 100 for v in V2 if v & 32}, default=35))
         out.append(stack('STACK_Bar', [a], LP(ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, pt(8), 0)), horizontal=True, padding=0, behaviors=[row_nav()]))
@@ -179,17 +179,12 @@ def home():
     welcome = stack('STACK_Top', [welcome], LP(), padding=0, behaviors=[nav(None)])
     L = ABOUT['links']
     def social(i): return tile('CELL_Link%d' % i, L[i][0], L[i][1], logo=L[i][0], behaviors=[focusable(), selectable(link(L[i][2]))])   # Cross: the browser
-    # (a lone focusable row between navigable rows is skipped: each group is one kind, pairs or cells)
-    dark = cell('CELL_Dark', 'Dark Mode', behaviors=[focusable(), selectable(event('FB_DARK')), adjustable('FB_DARK')])
-    dark[3][-1][3].append(switch('Dark', lambda: bind_alpha(INT(2), {v: 100 for v in V2 if v & 2}, default=0), on_color=LINK,
-                                 lp=LP(96, 56, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, pt(15), 0))))
     body = [welcome,
             group('Start', pair('Start', tile('CELL_GetApps', 'Get Apps', icon='apps', behaviors=page_link(1, 0)),
                                          tile('CELL_Installed', 'Installed', icon='installed', behaviors=page_link(2, 0)), sep=False)),
-            header('Credits & Settings'),
+            header('Credits'),
             group('Links', pair('Links0', social(0), social(1)) + pair('Links1', social(2), social(3), sep=False)),
             gap(),
-            group('Settings', [dark]),
             group('Version', [cell('CELL_Version', 'FruitBasket v%s' % app.version, 'Inspired by Cydia (saurik)', sep=False)]),
             look.made_with(color=LINK, hilite=HILITE)]
     return stack('STACK_Home', body, LP(), padding=0)
@@ -259,7 +254,7 @@ def details_page():
         k += [label('TXT_%s%d' % (name, j), t, 'WIDGET_SUBHEADER_TEXT', CENTER(), color=c, size=pt(17), binding=when(f)()) for j, (t, c, f) in enumerate(variants)]
         # Cross does nothing while it's unavailable (INT(5) / INT(6) 0: the game's selectable behavior turned off)
         return panel('BTN_%s' % name, k, LP(HALF - 2, TILE_H, ha='HALIGN_LEFT'), [focusable(), selectable(event(ev))],
-                     binding=bind_if('BehaviorSet.Behaviors.selectable.Enabled', INT(5 if name == 'Main' else 6), 1))
+                     binding=enabled_if(INT(5 if name == 'Main' else 6)))
     # the icon, and beside it the name and the line under it, both wrapped (up to two lines each: app.c fits them),
     # centred on the icon; the row grows with them (a horizontal stack: its height is its tallest child's)
     IW = W - DX - pt(15)
@@ -342,13 +337,13 @@ def readme_page():
         # focusable, each in a navigable of its own (Down reaches the next one: the page scrolls as far as the focus)
         secs.append(stack('GRP_Rd%d' % i, [panel('PAN_Rd%d' % i, [stack('STACK_Rd', k, LP(), padding=0)], LP(), [focusable()])],
                           LP(), padding=0, behaviors=[nav(None)]))
-    # the page of pages (TEXT(0)), Previous / Next (INT(4) bit 0 / 1: there is one)
+    # the page of pages (TEXT(0)), Previous / Next (INT(4) / INT(5) 1: there is one; gray and off when not)
     def flip(name, ev, t, bit):
         k = [rect('RECT_Cell', color=CELL, lp=FILL()), rect('RECT_Hilite', color=HILITE, lp=FILL(), binding=focus_binding()),
-             label('TXT_' + name, t, 'WIDGET_SUBHEADER_TEXT', CENTER(), color=LINK, size=pt(17), binding=bind_alpha(INT(4), {v: 100 for v in range(4) if v & bit}, default=30))]
-        return panel('BTN_' + name, k, LP(HALF - 2, TILE_H, ha='HALIGN_LEFT'), [focusable(), selectable(event(ev))])
+             label('TXT_' + name, t, 'WIDGET_SUBHEADER_TEXT', CENTER(), color=LINK, size=pt(17), binding=bind_alpha(INT(bit), {1: 100}, default=30))]
+        return panel('BTN_' + name, k, LP(HALF - 2, TILE_H, ha='HALIGN_LEFT'), [focusable(), selectable(event(ev))], binding=enabled_if(INT(bit)))
     count = label('TXT_RdCount', ' ', 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_CENTER', m=(0, pt(16), 0, pt(8))), color=GRAY, size=pt(13), binding=bind_text(TEXT(0)))
-    pager = group('Pager', pair('Pager', a=flip('Prev', 'FB_RD_PREV', '\u2039 Previous', 1), b=flip('Next', 'FB_RD_NEXT', 'Next \u203a', 2), sep=False))
+    pager = group('Pager', pair('Pager', a=flip('Prev', 'FB_RD_PREV', '\u2039 Previous', 4), b=flip('Next', 'FB_RD_NEXT', 'Next \u203a', 5), sep=False))
     return stack('STACK_Readme', secs + [count, pager], LP(), padding=0)
 
 @app.page(4)
@@ -359,7 +354,7 @@ def app_details():
 def app_readme():
     return readme_page()
 
-# App audio: TEXT(2) / TEXT(0) TV and controller volume, TEXT(4) and INT(6) / INT(1) the controller delay.
+# Settings: TEXT(2) / TEXT(0) TV and controller volume, TEXT(4) and INT(6) / INT(1) the controller delay; Dark Mode (INT(2) bit 1).
 @app.page(6)
 def app_audio():
     x, d = pt(15), 56
@@ -393,7 +388,9 @@ def app_audio():
         meter('METER_Delay', tw, 10, color=LINK, binding=bind_meter(INT(6), INT(1)), lp=LP(tw, 10, ha='HALIGN_LEFT', m=(x+d+20, 97, 0, 0))),
         key('+', LP(d, d, ha='HALIGN_RIGHT', m=(0, 74, x, 0)))], slider=True)
     rows = [section('VOLUME'), step('TV', 'FB_AUDIO_TV', 'TV', 2), step('Pad', 'FB_AUDIO_PAD', 'Controller', 0),
-            gap(6), delay, footnote("Holds the controller back so it lines up with the TV. Same as FruityMusic's Controller delay.")]
+            gap(6), delay, footnote("Holds the controller back so it lines up with the TV. Same as FruityMusic's Controller delay."),
+            section('DISPLAY'), row('Dark', 'FB_DARK', 'Dark Mode', [switch('Dark', lambda: bind_alpha(INT(2), {v: 100 for v in V2 if v & 2}, default=0), on_color=LINK,
+                                                                     lp=LP(96, 56, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, x, 0)))])]
     return panel('PAN_Audio', [rect('RECT_AudioBg', color=BG, lp=FILL()), stack('STACK_Audio', rows, LP(), padding=0)], LP())
 
 if __name__ == '__main__':

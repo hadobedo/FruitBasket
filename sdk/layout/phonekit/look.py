@@ -11,7 +11,7 @@ light mode)."""
 from . import ui
 from . import picture as ui_picture
 from .ui import LP, FILL, CENTER, rect, label, panel, stack, image, focusable, selectable, adjustable, event, bind_alpha, \
-    bind_text, focus_binding, merge, page_link, row_nav, nav
+    bind_text, focus_binding, merge, page_link, row_nav, nav, shown_if, enabled_if
 
 K = 2.7
 def pt(v): return int(round(v * K))
@@ -79,13 +79,18 @@ def tab_bar(app, tabs):
     tabs_ = stack('STACK_Tabs', items, LP(ha='HALIGN_CENTER'), horizontal=True, padding=0, behaviors=[row_nav(restore=True)])
     return [panel('PAN_TabBar', [rect('RECT_TabBg', color=CELL, lp=FILL()), rect('RECT_TabTop', color=HAIR, lp=LP(h=3)), tabs_], LP(h=TAB_H, va='VALIGN_BOTTOM'))]
 
-def bar_button(app, name, text_, behaviors, right=False, chevron=False):
-    """A blue text button in the nav bar (left, or right); chevron: a back arrow before it."""
+def bar_button(app, name, text_, behaviors, right=False, chevron=False, enabled=None, off_selectable=False):
+    """A blue text button in the nav bar (left, or right); chevron: a back arrow before it. enabled (ui.button's):
+    gray while it's off, and Cross does nothing then (off_selectable=True: only gray)."""
     from .app import text_w
     k = [rect('RECT_Hilite', color=HILITE, radius=24, lp=FILL(), binding=focus_binding())]
     if chevron: k.append(image('IMG_Back', app.picture(icon('back'), 128, fit=True, tex=ui_picture.SHARED['back']), LP(pt(14), pt(20), ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(pt(6), 0, 0, 0)), color=LINK))
-    k.append(label('TXT_' + name, text_, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(pt(24) if chevron else pt(10), 0, 0, 0)), color=LINK, size=pt(17)))
-    btn = panel('BTN_%s_%d' % (name, app.current_page), k, LP((pt(30) if chevron else pt(20)) + int(text_w(text_, pt(17))), 80), behaviors)
+    tlp = lambda: LP(ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(pt(24) if chevron else pt(10), 0, 0, 0))
+    if enabled is None: k.append(label('TXT_' + name, text_, 'WIDGET_SUBHEADER_TEXT', tlp(), color=LINK, size=pt(17)))
+    else: k += [label('TXT_' + name, text_, 'WIDGET_SUBHEADER_TEXT', tlp(), color=LINK, size=pt(17), binding=shown_if(enabled)),
+                label('TXT_%sOff' % name, text_, 'WIDGET_SUBHEADER_TEXT', tlp(), color=GRAY, size=pt(17), binding=shown_if(enabled, off=True))]
+    btn = panel('BTN_%s_%d' % (name, app.current_page), k, LP((pt(30) if chevron else pt(20)) + int(text_w(text_, pt(17))), 80), behaviors,
+                binding=enabled_if(enabled) if enabled is not None and not off_selectable else None)
     return stack('STACK_Bar' + ('R' if right else 'L'), [btn], LP(ha='HALIGN_RIGHT' if right else 'HALIGN_LEFT', va='VALIGN_CENTER', m=(0, 0, pt(8), 0) if right else (pt(4), 0, 0, 0)),
                  horizontal=True, padding=0, behaviors=[row_nav()])
 
@@ -106,22 +111,26 @@ def hair(name, lp=None): return rect(name, color=HAIR, lp=lp or LP(h=3))
 def section(name, text_):
     """A section's gray caps title above a group."""
     return label(name, text_.upper(), 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', m=(pt(15), pt(18), 0, pt(6))), color=GRAY, size=pt(13))
-def cell(name, text_, sub=None, value=None, value_binding=None, text_color=None, ev=None, adjust=False, sep=True, focus=True, h=None):
+def cell(name, text_, sub=None, value=None, value_binding=None, text_color=None, ev=None, adjust=False, sep=True, focus=True, h=None,
+         enabled=None, off_selectable=False):
     """A grouped-table row: text (+ a gray second line), a gray value on the right (static, or value_binding:
-    bind_text(...)), gray while focused. ev: Cross posts it (adjust: Left / Right too)."""
+    bind_text(...)), gray while focused. ev: Cross posts it (adjust: Left / Right too). enabled (ui.button's): its
+    text gray while it's off, and Cross does nothing then (off_selectable=True: only gray)."""
     h = h or (pt(58) if sub else pt(44)); x = pt(15)
     k = [rect('RECT_Cell', color=CELL, lp=FILL())]
     if focus: k.append(rect('RECT_Hilite', color=HILITE, lp=FILL(), binding=focus_binding()))
-    if sub:
-        k += [label('TXT_Cell', text_, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', m=(x, pt(8), pt(30), 0)), color=text_color or INK, size=pt(17), ellipsis=True, fit=True),
-              label('TXT_Sub', sub, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', va='VALIGN_BOTTOM', m=(x, 0, pt(30), pt(8))), color=GRAY, size=pt(12), ellipsis=True, fit=True)]
-    else: k.append(label('TXT_Cell', text_, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(x, 0, pt(30), 0)), color=text_color or INK, size=pt(17)))
+    def txt(name, color, binding=None):   # the row's text (enabled=: a gray copy shown while it's off)
+        if sub: return label(name, text_, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', m=(x, pt(8), pt(30), 0)), color=color, size=pt(17), ellipsis=True, fit=True, binding=binding)
+        return label(name, text_, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(x, 0, pt(30), 0)), color=color, size=pt(17), binding=binding)
+    if enabled is None: k.append(txt('TXT_Cell', text_color or INK))
+    else: k += [txt('TXT_Cell', text_color or INK, shown_if(enabled)), txt('TXT_CellOff', GRAY, shown_if(enabled, off=True))]
+    if sub: k.append(label('TXT_Sub', sub, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', va='VALIGN_BOTTOM', m=(x, 0, pt(30), pt(8))), color=GRAY, size=pt(12), ellipsis=True, fit=True))
     if value or value_binding:
         k.append(label('TXT_Value', value or ' ', 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, pt(15), 0)), color=GRAY, size=pt(17),
                        halign='RIGHT', binding=value_binding))
     if sep: k.append(hair('RECT_Sep', LP(h=3, va='VALIGN_BOTTOM', m=(x, 0, 0, 0))))
     beh = [focusable(), selectable(event(ev or 'LOOK_NOP'))] + ([adjustable(ev)] if adjust and ev else []) if focus else []
-    return panel(name, k, LP(h=h), beh)
+    return panel(name, k, LP(h=h), beh, binding=enabled_if(enabled) if enabled is not None and focus and not off_selectable else None)
 def group(name, rows):
     """A grouped section: hairline, rows (build the last with sep=False), hairline; Up / Down step through it."""
     return stack('GRP_' + name, [hair('RECT_Top')] + rows + [hair('RECT_Bottom')], LP(), padding=0, behaviors=[nav(None)])

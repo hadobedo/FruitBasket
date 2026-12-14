@@ -172,19 +172,24 @@ def focus_on_enter(pages, index=0, none=63):
 def focus_binding():
     """BindingSet: Visible <- the parent's focusable.Focused (a focus ring)."""
     return S('BindingSet', S('LinkRequests', _link('Visible', '^.^.BehaviorSet.Behaviors.focusable.Focused', True)))
-def button(ev, text_, w, h, bg='COLOR_GRAY_XDARK', fg='COLOR_WHITE', size=None, content=None, radius=None):
+def button(ev, text_, w, h, bg='COLOR_GRAY_XDARK', fg='COLOR_WHITE', size=None, content=None, radius=None,
+           enabled=None, off_fg='COLOR_GRAY_MID', off_selectable=False):
     """Focusable button: Cross posts CELLPHONE script event `ev` (-> app_event(EV_<ev>) in C).
-    content replaces the text label (e.g. an image); radius defaults to a pill/circle."""
+    content replaces the text label (e.g. an image); radius defaults to a pill/circle.
+    enabled: an int path (on while it's 1), (path, value) or (path, value, op): while it's off the text is off_fg and
+    Cross does nothing (off_selectable=True: it's only grayed, Cross still posts ev)."""
     r = h // 2 if radius is None else radius
     sel = ITEM('uiScreenSelectableBehavior', V('Name', 'selectable'), V('Flags', 'OP_TRIGGER_FLAGS_ON_SELECT'),
                S('ScriptEventOp', V('EventChannel', 'CELLPHONE'), V('HashParameter', event(ev))),
                V('HintText', 'IB_SELECT'), V('Message', 'rage__fwuiInputMessageAccept'))
     foc = ITEM('uiScreenFocusableBehavior', V('Name', 'focusable'))
     ring = rect('RECT_Focus', style='WIDGET_FOCUS_ADORNMENT', radius=r, binding=focus_binding())
-    inner = panel('PAN_Inner', [rect('RECT_Bg', color=bg, radius=max(r - 8, 0)),
-                                content or label('TXT_Label', text_, 'WIDGET_HEADER_TEXT', CENTER(), color=fg, size=size)],
-                  FILL(m=(8, 8, 8, 8)))
-    return panel('BTN_' + ev, [ring, inner], CENTER(w, h), [foc, sel])
+    if content is not None: face = [content]
+    elif enabled is None: face = [label('TXT_Label', text_, 'WIDGET_HEADER_TEXT', CENTER(), color=fg, size=size)]
+    else: face = [label('TXT_Label', text_, 'WIDGET_HEADER_TEXT', CENTER(), color=fg, size=size, binding=shown_if(enabled)),
+                  label('TXT_LabelOff', text_, 'WIDGET_HEADER_TEXT', CENTER(), color=off_fg, size=size, binding=shown_if(enabled, off=True))]
+    inner = panel('PAN_Inner', [rect('RECT_Bg', color=bg, radius=max(r - 8, 0))] + face, FILL(m=(8, 8, 8, 8)))
+    return panel('BTN_' + ev, [ring, inner], CENTER(w, h), [foc, sel], binding=enabled_if(enabled) if enabled is not None and not off_selectable else None)
 
 # ---- bindings (element property <- a value) ----
 def _link(member, path, local=False, *extra):
@@ -251,6 +256,24 @@ def bool_link(member, path, value, op=None):
 def bind_if(member, path, value, op=None):
     """BindingSet: bool member (e.g. 'Visible') <- (int path OP value)."""
     return S('BindingSet', S('LinkRequests', bool_link(member, path, value, op)))
+_NOT = {None: 'NOT_EQUAL', 'NOT_EQUAL': None, 'GREATER': 'LESS_EQUAL', 'LESS_EQUAL': 'GREATER', 'LESS': 'GREATER_EQUAL', 'GREATER_EQUAL': 'LESS'}
+def on_if(enabled):
+    """(path, value, op) of an enabled= argument: a path (on while it's 1), (path, value) or (path, value, op)."""
+    if isinstance(enabled, str): return enabled, 1, None
+    path, value, op = (tuple(enabled) + (None,))[:3]
+    assert op in _NOT, 'enabled=: op %r (EQUAL is None; NOT_EQUAL, GREATER, GREATER_EQUAL, LESS, LESS_EQUAL)' % (op,)
+    return path, value, op
+def shown_if(enabled, off=False):
+    """BindingSet: Visible while enabled= is on (off=True: while it's off). E.g. a normal and a gray copy of a label."""
+    path, value, op = on_if(enabled)
+    return bind_if('Visible', path, value, _NOT[op] if off else op)
+def enabled_if(enabled):
+    """BindingSet for an element with a selectable behavior: while enabled= is off, Cross does nothing and the prompt
+    bar hides its hint (the game's own selectable.Enabled / HintVisible). Gray it yourself; button(enabled=),
+    look.cell(enabled=) and look.bar_button(enabled=) do both."""
+    path, value, op = on_if(enabled)
+    return S('BindingSet', S('LinkRequests', bool_link('BehaviorSet.Behaviors.selectable.Enabled', path, value, op),
+                             bool_link('BehaviorSet.Behaviors.selectable.HintVisible', path, value, op)))
 
 # ---- pages: an app has up to 8 screens (page 0 = @app.screen, more with @app.page(n); ui.ABOUT = the About page) ----
 # Each page is its own screen file. page_link(n) on an element: focusing it posts PAGE_<n> (the host then puts page n's

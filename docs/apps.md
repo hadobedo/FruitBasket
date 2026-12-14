@@ -84,12 +84,23 @@ Sizes are layout units. The screen is about 864 × 1536.
 | `panel(name, children, lp)` | children stacked on top of each other |
 | `stack(name, children, lp, horizontal=, padding=, behaviors=)` | children in a column or row |
 | `meter(name, w, h, color=, track=)` | a progress bar |
-| `button(EVENT, text, w, h, bg=, fg=, size=)` | Cross sends `EV_<EVENT>` to `app_event` |
+| `button(EVENT, text, w, h, bg=, fg=, size=, enabled=)` | Cross sends `EV_<EVENT>` to `app_event` |
 | `switch(name, on)` | an on/off pill |
 | `LP(w, h, ha=, va=, m=(l, t, r, b))`, `CENTER(w, h)`, `FILL()` | layout parameters |
 
 Behaviors: `row_nav(restore=)` moves Left / Right through a row. `nav(None)` makes a column the D-pad steps through.
 `adjustable(ev)` sends Left / Right as events. `marquee()` scrolls long text.
+
+**Grayed-out buttons.** Give `button`, `look.cell` or `look.bar_button` an `enabled=` and it goes gray while that's
+off. Cross does nothing on it then, and its hint leaves the prompt bar. `enabled=INT(0)` is on while int 0 is 1;
+`(INT(0), 3)` while it's 3; `(INT(0), 0, 'GREATER')` while it's above 0 (also `NOT_EQUAL`, `LESS`, `LESS_EQUAL`,
+`GREATER_EQUAL`). Set the int from C with `phone_int`. To keep Cross working on a gray one (to say why it can't
+be used, say), add `off_selectable=True`. For your own elements, `enabled_if(...)` as a panel's `binding=`
+turns Cross off the same way and `shown_if(...)` swaps in a gray copy.
+
+```python
+button('MY_SAVE', 'Save', 300, 100, enabled=INT(1))      # gray, and Cross does nothing, until phone_int(1, 1)
+```
 
 Each element needs a name, unique among its siblings. Focusable elements need names that are unique on the page; the
 build stops otherwise.
