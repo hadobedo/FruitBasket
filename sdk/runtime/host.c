@@ -3643,7 +3643,7 @@ static void on_event(uint32_t e4[4]) {
 #define LOADER_PORT 9021
 #define LAUNCH_TRIES 3
 #define LAUNCH_GAP 20.0       // seconds between launches of one app (it registers within ~1 s of starting)
-static struct launch { char slug[24]; int tries, stopped, want, parked, upd, oldctl; double last, wantt, updt; pid_t game; long long cm, cs, sm, ss, si, sc; int cres; char was[65], now[65]; } g_ln[32];   // sm/ss/si/sc: the app.elf (mtime, size, inode, ctime) when it stopped, sm -1: gone since   // upd: payload_update's state; cm/cs/cres: the app.elf last checked (mtime, size) and the answer   // parked: a boot payload waiting for the game to close   // want: switched on (<dir>/start)
+static struct launch { char slug[24]; int tries, stopped, want, parked, upd, oldctl; double last, wantt, updt; pid_t game; long long cm, cs, sm, ss, si, sc; int cres, pin; char was[65], now[65]; } g_ln[32];   // sm/ss/si/sc: the app.elf (mtime, size, inode, ctime) when it stopped, sm -1: gone since; pin: that app.elf held open (fd + 1, 0: none)   // upd: payload_update's state; cm/cs/cres: the app.elf last checked (mtime, size) and the answer   // parked: a boot payload waiting for the game to close   // want: switched on (<dir>/start)
 static int launch_failures(struct cap_note *n, int max) {   // apps whose launches gave up (phoned/capacity: failed)
     int c = 0;
     for (int i = 0; i < 32 && c < max; i++) if (g_ln[i].slug[0] && g_ln[i].tries >= LAUNCH_TRIES && !g_ln[i].stopped && !app_find(g_ln[i].slug)) {
@@ -3661,11 +3661,14 @@ static struct launch *launch_get(const char *slug) {
 }
 // An app that stopped itself stays stopped until its app.elf changes: uninstalled and installed again while full (the
 // store can't start it then and leaves it to us), or updated. Any of mtime, size, inode or ctime changing counts, and so
-// does the file going away while stopped (seen every 2 s), so a same-size build installed within the same second still does.
+// does the file going away while stopped (seen every 2 s). The old app.elf is held open while stopped: its inode can't
+// be freed and handed to the new file (ext4 does that), so a same-size build installed within the same second still counts.
+static void launch_unpin(struct launch *l) { if (l->pin) close(l->pin - 1); l->pin = 0; }
 static void launch_seen(struct launch *l) {   // records the stopped app's app.elf
-    char p[160]; struct stat st; snprintf(p, sizeof p, FB_APPS "/%s/app.elf", l->slug);
-    if (stat(p, &st)) { l->sm = l->ss = l->si = l->sc = -1; return; }
-    l->sm = st.st_mtime; l->ss = st.st_size; l->si = (long long)st.st_ino; l->sc = st.st_ctime;
+    char p[160]; struct stat st; snprintf(p, sizeof p, FB_APPS "/%s/app.elf", l->slug); launch_unpin(l);
+    int fd = open(p, O_RDONLY | O_CLOEXEC);
+    if (fd < 0 || fstat(fd, &st)) { if (fd >= 0) close(fd); l->sm = l->ss = l->si = l->sc = -1; return; }
+    l->pin = fd + 1; l->sm = st.st_mtime; l->ss = st.st_size; l->si = (long long)st.st_ino; l->sc = st.st_ctime;
 }
 static int launch_reinstalled(const struct launch *l, const struct stat *st) {
     return l->sm < 0 || st->st_mtime != l->sm || st->st_size != l->ss || (long long)st->st_ino != l->si || st->st_ctime != l->sc;
@@ -3675,7 +3678,7 @@ static void launch_note(const char *slug, int stopped) {
     struct launch *l = launch_get(slug); if (!l) return;
     if (stopped && !strcmp(slug, g_restart)) { stopped = 0; g_restart[0] = 0; l->tries = 0; L("app %s: restarting with the new build", slug); }
     l->stopped = stopped;
-    if (stopped) launch_seen(l);   // (an install after this starts it again)
+    if (stopped) launch_seen(l); else launch_unpin(l);   // (an install after this starts it again)
 }
 static int elf_send(const char *path) {    // to the ELF loader, as tools/send.py does
     FILE *f = fopen(path, "rb"); if (!f) return -1;
@@ -3925,8 +3928,8 @@ static void apps_launch(double t) {
         if (!l) continue;
         if (ctl_too_old(e->d_name, l)) continue;
         if (payload_once(e->d_name, p, l)) continue;   // a payload (no phone app): once a boot
-        if (a) { l->stopped = 0; if (t - l->last > 60) l->tries = 0; continue; }   // running (for a while: tries again)
-        if (l->stopped && launch_reinstalled(l, &st)) { l->stopped = 0; l->tries = 0; L("app %s: installed again since it stopped: started once there's room", e->d_name); }
+        if (a) { l->stopped = 0; launch_unpin(l); if (t - l->last > 60) l->tries = 0; continue; }   // running (for a while: tries again)
+        if (l->stopped && launch_reinstalled(l, &st)) { l->stopped = 0; l->tries = 0; launch_unpin(l); L("app %s: installed again since it stopped: started once there's room", e->d_name); }
         if (l->stopped || l->tries >= LAUNCH_TRIES || t - l->last < LAUNCH_GAP) continue;
         if (cap_noted(e->d_name, "refused", t)) continue;   // (running, turned away: it registers by itself once there's room)
         if (strcmp(e->d_name, APP_FB)) {   // full: not started (no try used up), the store says why

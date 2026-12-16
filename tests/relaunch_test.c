@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <utime.h>
+#include <fcntl.h>
 #define FB_APPS "tests/build/relaunch"
 #define APP_FB "fruitbasket"
 static char lastlog[512];
@@ -33,7 +34,7 @@ static int payload_once(const char *s, const char *p, struct launch *l) { (void)
 static double phone_now(void) { return 0; }
 /*@HOST@*/
 static int fails;
-#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL relaunch_test.c:%d: %s\n", __LINE__, #c); fails++; } } while (0)
 static void install(const char *slug, const char *body, time_t mtime) {   // as the store does: a temporary file, then rename
     char d[256], tmp[300], p[300]; snprintf(d, sizeof d, FB_APPS "/%s", slug); mkdir(d, 0777);
     snprintf(tmp, sizeof tmp, "%s/app.elf.tmp", d); snprintf(p, sizeof p, "%s/app.elf", d);
@@ -44,7 +45,7 @@ static void rm_app(const char *slug) { char p[256]; snprintf(p, sizeof p, "rm -r
 static void bye(void) { running = 0; launch_note("hello", 1); }   // its run ends by itself (uninstall: told to stop)
 static double t = 1000;
 static void ticks(int n) { for (int i = 0; i < n; i++) apps_launch(t += 2); }
-static void reset(void) { system("rm -rf " FB_APPS); mkdir("tests/build", 0777); mkdir(FB_APPS, 0777); memset(g_ln, 0, sizeof g_ln); running = full = sends = waiting_noted = 0; }
+static void reset(void) { system("rm -rf " FB_APPS); mkdir("tests/build", 0777); mkdir(FB_APPS, 0777); for (int i = 0; i < 32; i++) launch_unpin(&g_ln[i]); memset(g_ln, 0, sizeof g_ln); running = full = sends = waiting_noted = 0; }
 int main(void) {
     time_t now = time(NULL);
 
@@ -67,8 +68,9 @@ int main(void) {
 
     printf("same build, same size, same mtime, uninstalled and installed again between two ticks\n");
     reset(); install("hello", "build 1", now - 600); running = 1; ticks(1);
-    bye(); rm_app("hello"); install("hello", "build 1", now - 600);   // (a new file: a new inode, a new ctime)
-    ticks(20); CHECK(sends == 1);
+    bye(); CHECK(launch_get("hello")->pin); rm_app("hello"); install("hello", "build 1", now - 600);
+    { struct stat st; CHECK(!stat(FB_APPS "/hello/app.elf", &st) && (long long)st.st_ino != launch_get("hello")->si); }   // (the old one held open: never the same inode, even on ext4)
+    ticks(20); CHECK(sends == 1); CHECK(!launch_get("hello")->pin);   // (let go once started)
 
     printf("stopped, its BYE came after the folder went: installed again, started\n");
     reset(); install("hello", "build 1", now - 600); running = 1; ticks(1);
@@ -82,5 +84,5 @@ int main(void) {
     reset(); install("hello", "build 1", now - 600); running = 1; ticks(1);
     bye(); ticks(5); CHECK(!sends); install("hello", "build 22", now - 30); ticks(20); CHECK(sends == 1);
 
-    printf(fails ? "%d FAILED\n" : "relaunch ok\n", fails); return !!fails;
+    if (fails) fprintf(stderr, "relaunch_test: %d FAILED\n", fails); else printf("relaunch ok\n"); return !!fails;
 }
