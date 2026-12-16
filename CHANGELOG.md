@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- Fixed two things staying highlighted when switching home screen pages. Pressing Cross on an app could also pause your music, skip a song or open Reminders
+- Fixed the [FruityMusic](https://github.com/hadobedo/FruityMusic) widget showing another app’s picture when you moved between icons
+- Fixed home screen icons getting mixed up after updating an app and the wrong icons showing up when you reopened FruitBasket
+- You can now mix C and React Native pages in one app. [Hello World](https://github.com/hadobedo/FruitBasket/tree/v0.3.1/apps/hello) shows how
+
 ## 0.3.0
 
 ### Added

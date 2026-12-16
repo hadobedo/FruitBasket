@@ -19,6 +19,7 @@ def host_part(start, stop):
 
 STUBS = r'''
 static struct app A[NAPPS], g_stage[NAPPS];
+static const uint64_t GLYPH_KEYS[] = {5};
 static int g_options, g_active, g_inapp, g_vpage, g_pid = 1, g_picnow, g_focus, g_sock;
 static int g_mstate, g_ust[2], g_mreg, writes, acks, no_ring;
 static struct ph_ack ack;

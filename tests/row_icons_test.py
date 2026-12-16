@@ -54,12 +54,13 @@ HOST_TEST = r'''
 struct sockaddr_in { int unused; };
 struct sockaddr { int unused; };
 ''' + part(HOST, 'struct pic {', '} pic[PH_MAXPICS]') + '''};
-static struct app { int used, npics, live_picture, shown, legacy_page; uint32_t token; char slug[24]; struct sockaddr_in addr;
+static struct app { int used, npics, live_picture, card_art, shown, legacy_page; uint32_t token; char slug[24]; struct sockaddr_in addr;
                     struct pic pic[1]; } A[NAPPS];
 enum { SIZE = 2 * PH_CHUNK };
 static uint8_t pixels[SIZE];
 static unsigned writes, write_failure, sent;
-static int g_pid = 1, g_picnow, g_active = -1, g_sock;
+static const uint64_t GLYPH_KEYS[] = {5};
+static int g_pid = 1, g_picnow, g_card = -1, g_active = -1, g_sock;
 static double g_now;
 static struct ph_pics_shown last;
 static double phone_now(void) { return g_now; }

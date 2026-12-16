@@ -10,13 +10,14 @@ stubs = r'''
 #define NAPPS 2
 #define PH_MAXPICS 1
 #define PH_CHUNK 4096
-static struct app { int used, npics, live_picture, shown; char slug[24]; struct pic pic[1]; } A[NAPPS];
+static struct app { int used, npics, live_picture, card_art, shown; char slug[24]; struct pic pic[1]; } A[NAPPS];
 enum { SIZE = 8192 };
 static const uint64_t backing[] = {0x100000, 0x200000};
 static uint8_t pixels[2][SIZE];
 static unsigned active, writes, write_failure;
 static uint64_t texture = 1;
-static int g_pid = 1, g_picnow, g_active = -1;
+static const uint64_t GLYPH_KEYS[] = {5};
+static int g_pid = 1, g_picnow, g_card = -1, g_active = -1;
 static double g_now;
 static double phone_now(void) { return g_now; }
 #define L(...) (printf(__VA_ARGS__), putchar('\n'))

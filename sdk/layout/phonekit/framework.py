@@ -34,6 +34,10 @@ CARD_HOTKEY = 0x100                          # in int 2
 CARD_OPEN = 'PHONE_CARD_OPEN'     # Triangle posts it: the host puts the card app's screen in place before the load
 # the transport buttons' events: the host sends them to the card app as PH_EV_CARD + 0 (prev), 1 (play/pause), 2 (next)
 CARD_EVENTS = ('PHONE_CARD_PREV', 'PHONE_CARD_PLAYPAUSE', 'PHONE_CARD_NEXT')
+# a transport button's focus (paged home screens only: the one without pages stays the console-tested program): the
+# host counts it as the card's (CARD_FOCUS) and lets the buttons' Cross through only while the card or a button had the
+# last focus (host.c card_owner)
+CARD_CTL_FOCUS = 'PHONE_CARD_CTL'
 _CF = [(0, '_widgetHeaderText'), (0, '_widgetSubheaderText'), (1, '_widgetHeaderText'), (1, '_widgetSubheaderText')]
 _CT = [(0, '_widgetHeaderRawText'), (0, '_widgetSubheaderRawText'), (1, '_widgetHeaderRawText')]
 def CINT(i): m, f = _CF[i]; return '%s.%s' % (CARD_MODELS[m], f)
@@ -113,7 +117,7 @@ def home(pages=False):
     p = Prog(); t = p.root; scr = t.kid('UIScreen')
     grid = t.named('GRD_HomeScreenContent')
     rows = grid.kid('SpecializedLayoutParams').kid('rows')
-    _card(t, grid, rows)
+    _card(t, grid, rows, ctl_focus=bool(pages))
     # the app list (row 4) fills what the other rows leave: shrink the fixed gaps around it (1: above the card, 5: list
     # -> name, 7 + 8: the name, 9: bottom) so a fifth row of icons fits above the name. (An AUTO row 4 measures the wrap
     # panel as 0.) The fixed rows total 88 px; the name pill (64 px, NAME_H) sits in rows 7 + 8 (8 + 56 px), 16 px above
@@ -177,13 +181,14 @@ def _palette(name, w, h, path, tint, flags=()):
 
 CTL_B, CTL_GAP = 64, 10        # the card's transport buttons: size, gap
 CTL_W = 3 * CTL_B + 2 * CTL_GAP
-def _card_controls():
+def _card_controls(ctl_focus=False):
     """|<  play/pause  >| at the right of the card's subtitle line (a row in the card's container, after the card:
     Down from the card reaches it). Shown for an app with card controls; play/pause follows CARD_PLAYING."""
     W = 'COLOR_PURE_WHITE'
     def btn(i, kids_):
+        foc = [ui.ITEM('uiFocusedScriptEventBehavior', ui.V('Name', 'focusEvent'), ui.V('EventChannel', 'CELLPHONE'), ui.V('HashParameter', CARD_CTL_FOCUS))] if ctl_focus else []
         return panel('BTN_CCtl%d' % i, [rect('RECT_CCtlHi', color=ACCENT, radius=CTL_B // 2, lp=FILL(), binding=ui.focus_binding())] + kids_,
-                     LP(CTL_B, CTL_B, va='VALIGN_CENTER'), [ui.focusable(), ui.selectable(CARD_EVENTS[i])])
+                     LP(CTL_B, CTL_B, va='VALIGN_CENTER'), [ui.focusable()] + foc + [ui.selectable(CARD_EVENTS[i])])
     def skip(back):
         tri = image('IMG_CSkipTri', 'audio_play', CENTER(32, 32), color=W, flip=back)
         bar = rect('RECT_CSkipBar', color=W, radius=3, lp=CENTER(5, 26))
@@ -219,7 +224,7 @@ def _card_content():           # art | glyph + NAME / title / subtitle / progres
     info = stack('STACK_CInfo', [head, title, sub, bar], LP(TW, ha='HALIGN_LEFT', va='VALIGN_CENTER'), padding=2)
     return stack('STACK_CRow', [art, info], LP(va='VALIGN_CENTER', m=(16, 10, 16, 10)), horizontal=True, padding=24)
 
-def _card(t, grid, rows):
+def _card(t, grid, rows, ctl_focus=False):
     """The card: a copy of the game's hint widget (focusable; Cross follows our link; focus posts CARD_FOCUS) in grid
     row 3 (made AUTO), shown while a card app exists."""
     r3 = rows.kid('Item', 3); r3.kid('type').check_text('SIZING_TYPE_PIXEL'); r3.geta('size')
@@ -240,14 +245,14 @@ def _card(t, grid, rows):
     box = cont.clone(); box.kid('Name').set_text('PAN_Custom_Card'); box.drop('BindingSet')
     # (not hidden by default: a container laid out while hidden keeps a stale rect, and navigation into it breaks)
     box.insert_before('Name', bind_if('Visible', CINT(2), 1, op='GREATER_EQUAL'))
-    box.kid('DependencyLayoutParams').set_int('row', 3); box.kid('Children').set_kids([w, _card_controls()])   # (a column: Down -> controls)
+    box.kid('DependencyLayoutParams').set_int('row', 3); box.kid('Children').set_kids([w, _card_controls(ctl_focus)])   # (a column: Down -> controls)
     # last: the game's scripts index the grid's children (inserting the card before WPAN_AppList crashed the game as
     # the home screen was built)
     grid.kid('Children').append(box)
     # navigation between the grid's containers: raycast (by position, as the ATM screens do). Without it the card was
     # reachable from the app list only by Down from one icon, and Reminders not at all.
     fl = grid.beh('navigable').kid('NavData').kid('Flags'); fl.check_text('NAV_FLAGS_RESTORE_FOCUS_ON_NAVIGABLE_NAV')
-    fl.set_text('NAV_FLAGS_RESTORE_FOCUS_ON_NAVIGABLE_NAV NAV_FLAGS_RAYCAST')
+    fl.set_text(GRID_NAV_WAS)
     # the 84 px the card row had: now the app list's top margin
     a = lm.clone(); a.rename('topMargin'); a.set_raw(struct.pack('<d', 16.0))
     t.named('WPAN_AppList').kid('LayoutParams').insert(0, a)
@@ -275,6 +280,9 @@ PG_FOCUS_3 = 128       # three pages (home(pages=3), the 16-app switch): + this 
                        # (home_pages.h HP_FOCUS_3): the page value lights the dots, this shows the third
 PG_P1N = PG_F2 - PG_F1     # (page 1: icons 0..63; page 2: its PG_SLOTS)
 GRID_REST, GRID_LIST, GRID_P2 = 0, 4, 9   # (0: RECT_HomeScreenBG) the home grid's children: the game's 7 (WPAN_AppList is 4), the card, our name, page 2
+GRID_NAV_WAS = 'NAV_FLAGS_RESTORE_FOCUS_ON_NAVIGABLE_NAV NAV_FLAGS_RAYCAST'   # the grid's flags after _card
+GRID_NAV = GRID_NAV_WAS + ' ' + ui.TAKE       # with pages (_pages): page changes move the selector itself
+P2_NAV = 'NAV_FLAGS_RAYCAST ' + ui.TAKE
 PG_PAINTED = len(GLYPHS) + 1   # a tile's int for an app's painted icon r (after glyph + 1): phoned's NGLYPHS + 1 + r
 def PG_PAGE(): return PG_MODEL + '._widgetHeaderText'
 def PG_FOCUS(): return PG_MODEL + '._widgetSubheaderText'
@@ -328,7 +336,8 @@ def _pages(t, grid, scr, lr, three=False):
                                                                        fmap(f3({PG_F2 + j: j for j in range(PG_SLOTS)}), default=PG_FOCUS_NONE))))
     p2.append(ui.CHILDREN(*[_pg_tile(i) for i in range(PG_SLOTS)]))
     # (the game's list moves its focus with D-pad through the items it makes; our own tiles need moving by position)
-    p2.beh('navigable').append(ui.S('NavData', ui.V('Flags', 'NAV_FLAGS_RAYCAST')))
+    # (+ TAKE: its setFocus takes the screen's focus from wherever it is, see GRID_NAV below)
+    p2.beh('navigable').append(ui.S('NavData', ui.V('Flags', P2_NAV)))
     grid.kid('Children').append(p2)
     # page 1: the game's list, hidden on page 2; its first icon takes the focus when page 1 comes back
     wp.behaviors().append(ui.ITEM('uiSetFocusOnNavigableBehavior', ui.V('Name', 'setFocus')))
@@ -348,6 +357,13 @@ def _pages(t, grid, scr, lr, three=False):
     # widgets: a widget it reached stayed lit next to the icons and took Cross (0.2.9 test)
     gm = {PG_F1 + j: GRID_LIST for j in range(PG_P1N)}; gm.update({PG_F2 + j: GRID_P2 for j in range(PG_SLOTS)}); gm[PG_FOCUS_NONE] = GRID_REST
     grid.kid('BindingSet').kid('LinkRequests').append(fmap(f3(gm)))
+    # Focus ownership: a page change hides the page that has the focus. The game then gives the selector to the card's
+    # controls (or Reminders), and a setFocus without TAKE only moved the D-pad on to the new page: the control stayed lit
+    # next to the icon and kept Cross (0.3.0 log: Cross on MVFG on page 2 pressed FruityFish's play/pause). With TAKE the
+    # grid's and page 2's setFocus take the screen's focus itself, as app pages do (app.py: without it Cross went to a
+    # hidden page's elements). Never on WPAN_AppList: it has no NavData, and adding any changes how the game's list moves;
+    # the grid's move takes page 1's focus. The game's own value (_focusedIndex 4 on each open) already takes it.
+    gf = grid.beh('navigable').kid('NavData').kid('Flags'); gf.check_text(GRID_NAV_WAS); gf.set_text(GRID_NAV)
     # the game's page dots, on our page value: shown with a page 2, dot 1 / 2 lit on page 1 / 2 (dots 3..8: never)
     def rebind(link, path, was):
         p_ = link.kid('BindingSetup').kid('Path'); p_.check_text(was); p_.set_text(path)
@@ -446,6 +462,7 @@ def build(out):
     L.append('#define NGLYPHS %d' % len(GLYPHS))
     L.append('#define ICON_BASE 0x%xu' % ICON_BASE)
     L.append('static const char *const GLYPH_NAMES[] = {%s};' % ','.join(map(_cstr, GLYPHS)))
+    L.append('static const uint64_t GLYPH_KEYS[] = {%s};' % ','.join('0x%016xull' % key(n) for n in GLYPHS))
     L.append('static const struct { char name[16]; uint64_t key; uint32_t member; } ICONS[] = {%s};' %
              ','.join('{%s,0x%016xull,0x%08xu}' % (_cstr(n), key(n), joaat(n)) for n in ICON_NAMES))
     L.append('static const uint16_t ICON_BLOCKS[] = {%s};' % ','.join(map(str, tile_order(64, 64))))
@@ -455,6 +472,7 @@ def build(out):
     L.append('static const uint32_t CARD_EV_HASH[3] = {%s};   // the card controls (CARD_EVENTS)' % ','.join('0x%08xu' % joaat(e.lower()) for e in CARD_EVENTS))
     L.append('#define CARD_CONTROLS 0x%x\n#define CARD_PLAYING 0x%x\n#define CARD_HOTKEY 0x%x' % (CARD_CONTROLS, CARD_PLAYING, CARD_HOTKEY))
     L.append('#define CARD_OPEN_HASH 0x%08xu' % joaat(CARD_OPEN.lower()))
+    L.append('#define CARD_CTL_FOCUS_HASH 0x%08xu   // a card control\'s focus (CARD_CTL_FOCUS)' % joaat(CARD_CTL_FOCUS.lower()))
     prog = home(pages=True).bytes()   # homescreen_main with pages (unless phoned/no_pages)
     L.append('static const uint8_t PROG_home_pages[] = {%s};' % ','.join(map(str, prog)))
     prog = home(pages=3).bytes()      # with three (the 16-app switch, phoned/apps16: page 3 reuses page 2's tiles)

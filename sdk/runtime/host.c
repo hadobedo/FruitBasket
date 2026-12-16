@@ -1447,15 +1447,18 @@ static int pages_want(void) {      // serve the home screen with pages? 0 no, 2 
     if (access(PG_OFF, F_OK) == 0) return 0;   // on unless phoned/no_pages
     return 2;
 }
+static int g_cardctl;   // this game's home screen posts the card controls' focus (framework CARD_CTL_FOCUS: paged home
+                        // screens this phoned served, or one seen posting it): only then may their Cross be held back
 static void pages_served(int pages) {
     if (!g_pgloaded) pages_load();
+    g_cardctl = 1;
     g_pglayout = pages == 3 ? 3 : 1; pages_save(); g_capdirty = 1; L("pages: the home screen has %d pages; page 1 holds %d icons", pages == 3 ? 3 : 2, g_pgcap);
 }
 static void pages_lost(int game) { // the models went (a loading change), or the game: ours with them
     memset(g_pgent, 0, sizeof g_pgent); g_pgst = g_pgsent = g_pgn2 = g_pgn3 = g_pgfst = g_pgcheck = 0; g_pgpage = 1; g_pgfocus = HP_FOCUS_NONE;
     for (int i = 0; i < HP_SLOTS; i++) g_pgslot[i] = g_pgslot3[i] = -1;
     g_capdirty = 1;
-    if (game) { g_pglayout = 0; g_pgloaded = 0; g_pggame = 0; }
+    if (game) { g_pglayout = 0; g_pgloaded = 0; g_pggame = 0; g_cardctl = 0; }
     else if (g_pglayout) pages_save();
 }
 static int pages_take(const int *ord, int no) {   // grid_tick: how many of the ordered apps stay on page 1 (capacity.h cap_place)
@@ -2042,10 +2045,14 @@ static void live_tick(double t) {
 }
 #define REPAINT_S 5.0
 #define REPAINT_MAX 6
+static uint32_t g_shown_due;   // apps with new pixels painted: PH_PICS_SHOWN goes to them (pics_shown_tick)
+static void pic_unclaim(int k, struct pic *p) {   // app k's picture leaves its texture to another app's
+    p->mem = 0; p->painted[0] = 0;
+    if (p->sok) { p->sok = 0; g_shown_due |= 1u << k; }   // (the app hides it until its pixels are back: phone_picture_shown)
+}
 static int store_icon(int k, int i) {
     return (!i || A[k].pic[i].icon) && A[k].pic[i].w == 256 && !strcmp(A[k].slug, "fruitbasket");
 }
-static uint32_t g_shown_due;   // apps with new pixels painted: PH_PICS_SHOWN goes to them (pics_shown_tick)
 static void pic_tick(int k, int i) {        // one picture: find its texture, paint it, keep it painted
     struct pic *p = &A[k].pic[i]; uint64_t mem = 0;
     if (!p->key || !p->done || live_owns(p)) return;   // moving: live_tick keeps it
@@ -2059,23 +2066,31 @@ static void pic_tick(int k, int i) {        // one picture: find its texture, pa
     // apps' builds picked the same picture.POOL texture): the app on screen, else whichever painted it last, else the
     // lowest slot. FruitBasket's grid icon is borrowed only while the other app is shown: grid focus alone
     // (g_active) can stay on that app after it closes.
+    // The widget owns its artwork on Home, even when a different tile has focus.
+    int card = g_card >= 0 && A[g_card].card_art && GLYPH_KEYS[A[g_card].card_art - 1] == p->key ? g_card : -1;
     struct pic *o = NULL; int shared = pic_shared(p->key), icon = store_icon(k, i);
     for (int j = 0; j < NAPPS; j++) if (A[j].used && j != k) for (int q = 0; q < A[j].npics; q++) {
         struct pic *r = &A[j].pic[q];
         if (r->key != p->key || !r->done) continue;
         int other_icon = store_icon(j, q);
         int yield = shared ? j < k
+                  : k == card ? A[j].shown
+                  : j == card ? !A[k].shown
                   : icon ? A[j].shown
                   : other_icon ? !A[k].shown
                   : k == g_active ? 0                              // on screen: ours
                   : j == g_active ? 1                              // the other app is on screen: theirs
                   : r->mem ? !p->mem || j < k                      // neither: whoever paints it now keeps it
                   : !p->mem && j < k;
-        if (yield) { p->mem = 0; p->painted[0] = 0; p->sok = 0; return; }
-        if (icon || other_icon) {   // hand off now, even if the other picture's turn is in a later pass
+        if (yield) { pic_unclaim(k, p); return; }
+        // ours: the other app's claim ends now, even if its turn is in a later pass. Two claims on one texture (Digamma's
+        // and FruitBasket's row icons, both apps' builds picked the same POOL texture) each kept repainting it, and the
+        // app whose pixels were gone was still told they were shown: FruitBasket reopened after Digamma updated
+        // showed Digamma's pictures in its rows
+        if (icon || other_icon || (!shared && r->mem)) {
             struct ring *ring = live_ring(r);
             if (ring) live_end(ring, "off screen");
-            r->mem = 0;
+            pic_unclaim(j, r);
         }
         o = r; }
     if (mem != p->mem) {                // new (or the game reloaded it): keep the original pixels, then ours
@@ -2206,8 +2221,19 @@ static void stage_free(struct app *s) {
 static void pics_release(struct app *a);
 static void set_active(int k);
 static void screen_switch(int k);
+static int ot_icon(const char *slug, uint64_t *key, uint32_t *member);   // (owntex.c) the app's home icon is in the game
+// The tile id after app k's in-place replacement. A staged registration carries its glyph's id; while the old run's
+// painted icon is still in the game, the tile keeps ICON_BASE + k (owntex.c keeps that icon until the new picture
+// differs, then shows the glyph itself). Taking the glyph's id here made new grid objects for it and listed the
+// glyph, then the icon again a moment later: the home screen glitched after updates (Digamma, 1401 -> 1081 -> 1401)
+static uint32_t swap_tile(int k, uint32_t was, const struct app *n) {
+    uint64_t key; uint32_t member;
+    if (k < 0 || k >= CAP_ICONS || !n->fallback || was != ICON_BASE + (uint32_t)k) return n->id;
+    return ot_icon(n->slug, &key, &member) ? was : n->id;
+}
 static void stage_swap(int k) {   // the staged registration replaces app k: same slot, same tile, its screen shown next
     struct app *o = &A[k], *s = &g_stage[k];
+    s->id = swap_tile(k, o->id, s);
     for (int i = 0; i < o->npics; i++) for (int j = 0; j < s->npics; j++)   // a texture both builds use: the new picture takes it (and its original pixels)
         if (s->pic[j].key == o->pic[i].key && !s->pic[j].orig) { s->pic[j].orig = o->pic[i].orig; o->pic[i].orig = NULL; break; }
     pics_release(o);
@@ -3246,8 +3272,14 @@ static uint32_t g_lastgrid;   // the grid icon focused when the app was opened (
 static double ms(void) { double t = phone_now(); return (t - (long)t) * 1000; }   // log: the millisecond   // g_onpage: page n >= 1 on screen
 static void vpage_reset(void);
 static int g_gridseen;   // a home grid focus came since this phoned started: g_active says what's on screen
+// The card's controls take Cross only while the selector is really on the card: its own focus or a control's
+// (framework CARD_CTL_FOCUS) came last. A page change hid the focused page; the game moved the selector to a control,
+// then the page's setFocus moved the D-pad on and left that control lit, taking Cross (0.3.0: Cross on MVFG on page 2
+// skipped FruityFish's track). Any other home focus (an icon, a page-2 tile, Reminders) ends the card's turn.
+static int g_cardown;
+static int card_owner(uint32_t focused) { return g_cardown = focused == CARD_FOCUS_HASH; }
 static void grid_focus(const uint32_t e4[4]) {   // home grid focus: one of ours? (the page goes back to 0 after each load)
-    g_gridseen = 1; g_homeup = 1; pages_focus_seen(e4[2]);
+    g_gridseen = 1; g_homeup = 1; pages_focus_seen(e4[2]); card_owner(e4[2]);
     if (!g_alt) { g_alt = 1; L("launcher in: the page slot takes its table entry"); page_arm(-1, 0); }
     g_page = 0; g_inapp = 0; g_onpage = 0; g_lastgrid = e4[2];
     int k = -1; for (int i = 0; i < NAPPS; i++) if (A[i].used && A[i].ready &&
@@ -3590,6 +3622,7 @@ static void on_event(uint32_t e4[4]) {
     if (!g_phoneseen) { g_phoneseen = 1; g_inapp = 0; g_open_t = phone_now(); }   // the first phone event: in an app only if this event says so (one
                                                          // a takeover kept would flash on screen as the phone opens on home)
     if (pages_event(e4)) return;
+    if (e4[1] == EV_FOCUS && e4[2] == CARD_CTL_FOCUS_HASH) { g_cardctl = 1; e4[2] = CARD_FOCUS_HASH; }   // a card control: as the card's own focus (card_owner)
     // ui.page_link: focusing a tab / About posts PAGE_<n>: the next load of the app screen (Cross follows the reload link)
     // shows page n
     for (int n = 0; n < (g_active >= 0 && A[g_active].single ? NVPAGES : NPAGES); n++) if (g_active >= 0 && (e4[1] == PAGE_HASH[n] || e4[2] == PAGE_HASH[n] || e4[3] == PAGE_HASH[n])) {
@@ -3626,6 +3659,7 @@ static void on_event(uint32_t e4[4]) {
     if (g_card >= 0 && (e4[1] == CARD_OPEN_HASH || e4[2] == CARD_OPEN_HASH || e4[3] == CARD_OPEN_HASH)) {   // Triangle: the card
         set_active(g_card); screen_switch(g_card); vpage_reset(); L("Triangle: %s", A[g_card].slug); return; }                // app's screen, now
     for (int j = 0; j < 3; j++) if (g_card >= 0 && (e4[1] == CARD_EV_HASH[j] || e4[2] == CARD_EV_HASH[j] || e4[3] == CARD_EV_HASH[j])) {
+        if (g_cardctl && !g_cardown) { L("card button %d ignored: the selector is on the home screen, not the card (a control left lit)", j); return; }
         L("card button %d -> %s", j, A[g_card].slug); send_event(&A[g_card], PH_EV_CARD + j); return; }
     for (int pass = 0; pass < 2; pass++)    // a button event: the active app first, then any app that has it
         for (int k = 0; k < NAPPS; k++) {
