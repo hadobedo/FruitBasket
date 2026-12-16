@@ -27,6 +27,12 @@ def key(name):
     return (h1 + h2) & M64
 assert key('audio_mix_the_vault') == 0x718dc4e912037335   # verified in game (The Vault's wheel icon)
 
+def station_name(slug, id='main'):
+    """The texture name of a radio station's own picture (fbstation.c fb_station_icon_key): use it as an image's
+    texture in a phone screen to show the station's picture (painted by fb_station_icon while the station is open)."""
+    return ('fbst_%s_%s' % (slug, id or 'main')).lower()
+def station_key(slug, id='main'): return key(station_name(slug, id))
+
 # Textures a picture may borrow: name -> (width, height, format). 0x62 = BC7. Append only (the tile palette's glyph
 # indices follow this order). radio_mudclub: the icon of Mud Club, a radio station the game keeps hidden;
 # vehicle_*: toggles of the vehicle controls that only special vehicles show (armed ones, tow trucks).
