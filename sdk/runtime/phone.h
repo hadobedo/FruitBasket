@@ -17,7 +17,14 @@
 #include <stddef.h>
 
 // ---- implemented by the app ----
+// Lifecycle (docs/jobs.md): app_init, then the main loop (app_tick, app_event, jobs' done callbacks, all on this one
+// thread) until the stop trigger or a newer run of the app, then app_stop if the app has one. The host and the game come
+// and go meanwhile: phone_live() = the host has the app and the game's phone is ready (not that the app is on screen);
+// phone_shown() = its screen is up (-1 on hosts before 0.2.4); PHONE_EV_GAME = another game process.
 void app_init(void);             // once, when the payload starts (the host or the game may not be running yet)
+void app_stop(void);             // optional (SDK 0.3; leave it out if there's nothing to clean up): once, on the main loop,
+                                 // when the app is leaving, after its jobs are cancelled and their done callbacks ran.
+                                 // Skipped if a worker is still running after the shutdown timeout
 void app_tick(double now);       // ~10 times a second (PHONE_TICK_S, client.c)
 void app_event(int ev);          // a button posted one of the app's events (EV_* in app_gen.h, from layout.py), or with
                                  // App(card_controls=True) one of the card's buttons: PHONE_EV_CARD_PREV / _PLAYPAUSE / _NEXT
@@ -54,6 +61,11 @@ int phone_picture(int i, const void *bc7, uint32_t size);   // replace picture i
                                            // pixels (BC7, its exact size). -1: bad size
                                            // NULL restores the built-in image for static slots. For a live slot it
                                            // discards the queued frame. The host restores its image when the page ends.
+int phone_picture_shown(int i);             // 1 once the game shows picture i's current pixels (phone_picture's last), 0
+                                           // while they're on their way: hide what goes with them until then (e.g. a list
+                                           // row's icon beside its new name). Asking also sends picture i's new pixels at
+                                           // once, not at the next resend. 0.3.0 hosts say when; with an older one it's 1
+                                           // about 0.7 s after they went out
 int phone_live_picture_supported(void);     // host accepted this app's PHONE_LIVE_PAGE registration
 int phone_live_picture_visible(void);       // the host tracks its live picture page as foreground
 int phone_pad_state(uint16_t *held, uint16_t *pressed); // fresh foreground DualSense sample, 0 when unavailable
@@ -182,4 +194,34 @@ int phone_lists_supported(void);           // 1: the host shows lists (PH_CAP_RO
 int phone_text_input(const char *title, const char *initial, unsigned max_chars);   // open it: 0, then PHONE_EV_TEXT
                                            // later; or PHONE_TEXT_BUSY / _FAILED at once. max_chars 0: PHONE_TEXT_MAX
 int phone_text_input_result(char *out, unsigned size);   // the last keyboard's PHONE_TEXT_*; out: the typed UTF-8 ("" unless OK)
-// triggers the client handles: <dir>/stop (leave the phone and exit)
+// ---- background work (SDK 0.3, any FruitBasket: it's all in the app). docs/jobs.md.
+// work(arg) runs on a worker thread (one, unless the app builds with -DPHONE_JOB_WORKERS=n, up to 4): slow things like
+// downloads, files, phone_native. It must not call the setters (phone_text, phone_int, phone_list_*, phone_page,
+// pictures, audio): return what it found instead. done(result, status, arg) then runs on the main loop, like
+// app_event, once per accepted job unless it outlives shutdown: show the result there and free result and arg. status is
+// PHONE_JOB_CANCELLED after phone_job_cancel / _cancel_owner (or when the app stops): drop the result, still free it.
+// Jobs run in the order they were started (with one worker); done callbacks come in the order the jobs finished.
+#define PHONE_JOBS_MAX      16    // queued + running + finished-but-not-delivered, together
+#define PHONE_JOB_DONE      0     // done's status: the work ran and wasn't cancelled
+#define PHONE_JOB_CANCELLED 1     // done's status: cancelled (the work may not have run: result NULL then)
+#define PHONE_JOB_BUSY      (-1)  // PHONE_JOBS_MAX jobs not delivered yet: try again later (nothing was taken)
+#define PHONE_JOB_STOPPED   (-2)  // the app is stopping
+#define PHONE_JOB_BAD       (-3)  // no work function
+#define PHONE_JOB_FAILED    (-4)  // no worker thread could be started
+typedef void *(*phone_job_fn)(void *arg);
+typedef void (*phone_job_done_fn)(void *result, int status, void *arg);
+int phone_job(phone_job_fn work, void *arg, phone_job_done_fn done);   // a job id (> 0), or PHONE_JOB_* (< 0): then
+                                           // nothing runs and done is never called (free arg yourself). done may be NULL
+int phone_job_for(int owner, phone_job_fn work, void *arg, phone_job_done_fn done);   // the same, owned by owner
+                                           // (e.g. a page: PHONE_EV_PAGE's n + 1) for phone_job_cancel_owner; 0 = none
+int phone_job_cancel(int id);              // cancel a job not delivered yet: 0, or -1 (unknown, or already delivered).
+                                           // Queued: it never runs. Running: phone_job_cancelled() turns 1 for it
+int phone_job_cancel_owner(int owner);     // cancel every job of owner (not 0) not cancelled yet; how many
+int phone_job_cancelled(void);             // in work(): 1 once its job was cancelled (stop early, return what you have)
+int phone_jobs_pending(int owner);         // jobs of owner not delivered yet (-1: all), e.g. for a "Loading..." line
+// Any thread may start or cancel jobs; done always comes on the main loop.
+
+// triggers the client handles: <dir>/stop (leave the phone and exit: app_stop runs and settings are saved first). FruitBasket
+// writes it for its Stop button and uninstall; phoned writes it when an app built with App(close_on_exit=True) (or
+// -DPHONE_CLOSE_ON_EXIT=1) is left by the player (FruitBasket 0.3.0 hosts; see docs/apps.md "Closing when the player
+// leaves"). A stopped app stays stopped until FruitBasket's Start, a reinstall, or phoned's next start.

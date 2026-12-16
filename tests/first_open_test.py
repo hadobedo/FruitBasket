@@ -40,7 +40,8 @@ harness = r'''
 #include <string.h>
 #include <strings.h>
 #include "home_pages.h"
-#define PH_MAXAPPS 8
+#include "capacity.h"
+#define NAPPS CAP_TABLE
 #define MRETRY 5
 #define MRETRY_S 5.0
 #define GAME_MAX 32
@@ -60,6 +61,7 @@ static int heap(uint64_t p) { return p >= HEAP_LO && p < HEAP_HI; }
 #define HSLOT3 (CTL + 0x750)
 #define GREQ (CTL + 0x700)
 #define GCNT (CTL + 0x704)
+#define GOBJ (CTL + 0x708)
 #define GLTY (CTL + 0x720)
 #define GITY (CTL + 0x738)
 #define GLAST (CTL + 0x748)
@@ -78,11 +80,11 @@ static uint32_t rdw(uint64_t a) { uint32_t v; dr(a, &v, 4); return v; }
 static int w32(uint64_t a, uint32_t v) { return dw(a, &v, 4); }
 static int w64(uint64_t a, uint64_t v) { return dw(a, &v, 8); }
 // ---- phoned's state the grid code uses ----
-struct app { int used, ready; uint32_t id; char slug[24], name[32]; };
-static struct app A[PH_MAXAPPS];
+struct app { int used, ready, hidden; uint32_t id; char slug[24], name[32]; };
+static struct app A[NAPPS];
 static uint64_t g_gobj, g_goff, g_gity, g_gbty;
 struct gobj { uint32_t id; uint64_t item_e, box_e; };
-static struct gobj GO[32]; static int g_ngo;
+static struct gobj GO[CAP_GOBJ]; static int g_ngo, g_gofull, g_capdirty;
 static int g_gdirty, g_gbusy, g_gretry; static double g_gfail;
 static int g_live = 1; static int live(void) { return g_live; }
 static void waiting(const char *what, double since, double t) { (void)what; (void)since; (void)t; }
@@ -93,10 +95,12 @@ static int logged(const char *s) { for (int i = 0; i < nlog; i++) if (strstr(log
 static uint64_t handle_entry(uint64_t slot) { uint32_t h = rdw(slot); return h ? 0xf0e0000000ull + h * 8 : 0; }
 // the page side (pages_tick's state)
 static int g_pglayout, g_pgst, g_pgrun, g_pggame, g_pgcap = HP_CAP, g_pgn2, g_pgpage = 1, g_pgslot[HP_SLOTS];
+static int g_pgn3, g_pgslot3[HP_SLOTS];
 '''
-harness += decls + learn
+harness += cut("static void grid_seen(", "#define GAME_MAX")
+harness += decls + learn + cut("static int pg_count(void) {", "static const int *pg_tiles(")
 harness += r'''
-static int icon_coming[PH_MAXAPPS];
+static int icon_coming[NAPPS];
 static int pages_take(const int *ord, int no);
 '''
 harness += grid + pages
@@ -116,11 +120,11 @@ static void reset(int napps, int pagesl) {
     g_ngo = 0; g_gdirty = 1; g_gbusy = 0; g_gretry = 0; g_gstate = 0; g_gpend = 0; g_inapp = 0; nlog = 0; handles = 0;
     g_gity = 0x80000001000ull; g_gbty = 0x80000002000ull; w64(ATYPE, 0x80000003000ull); w32(AREQ, 9);
     g_glgame = g_gheld = g_gshown = 0; g_open_t = 0; memset(&g_ghold, 0, sizeof g_ghold); g_fastoff = 0;
-    g_pglayout = g_pgrun = pagesl; g_pgst = 0; g_pggame = 0; g_pgcap = HP_CAP; g_pgn2 = 0; g_pgpage = 1;
+    g_pglayout = g_pgrun = pagesl; g_pgst = 0; g_pggame = 0; g_pgcap = HP_CAP; g_pgn2 = g_pgn3 = 0; g_pgpage = 1;
     for (int i = 0; i < HP_SLOTS; i++) g_pgslot[i] = -1;
     publishes = last_n = 0;
     for (int k = 0; k < napps; k++) { A[k].used = A[k].ready = 1; A[k].id = 0x1000 + 0x40 * (k + 1) + k;
-        snprintf(A[k].slug, sizeof A[k].slug, "app%d", k); snprintf(A[k].name, sizeof A[k].name, "App %d", k); }
+        snprintf(A[k].slug, sizeof A[k].slug, "app%d", k); snprintf(A[k].name, sizeof A[k].name, "App %02d", k); }
 }
 static void step(double t) {
     cave();
@@ -143,6 +147,17 @@ static void make_list(int n, int ours) {
     }
 }
 int main(void) {
+    // A takeover can replay the closed phone's list before GTA reuses its address.
+    reset(7, 1);
+    uint64_t home = 0xf000100000ull;
+    grid_seen(home, 0x40);
+    w64(home, 0x80000005000ull);
+    grid_seen(home, 0x40);
+    assert(rq(GOBJ) == home && rq(GOBJ + 8) == 0x48 && rq(GOBJ + 16) == rq(home));
+    w64(home, 0x80000006000ull);
+    grid_seen(home, 0x40);
+    assert(rq(GOBJ + 16) == rq(home));
+
     // 1. grid_learn counts the game's apps in the list it learns (ours past them don't count)
     reset(0, 1); make_list(14, 2); grid_learn(10);
     assert(g_gity == 0x80000001000ull && g_gbty == 0x80000002000ull && g_glgame == 14);
@@ -188,7 +203,7 @@ int main(void) {
     for (t = 0; t < FO_HOLD_MAX + 0.5; t += 0.01) step(t);
     assert(publishes == 1 && last_n == 2 && has_obj(A[0].id) && logged("stopped waiting after 3 s (icons)"));
 
-    // 6. phoned/no_fast_setup: the lazy path, a list per step, the split only once the G cave counted the game's apps
+    // 6. phoned/no_fast_setup: the lazy path, a list per tile change, the split only once the G cave counted the game's apps
     reset(7, 1); g_fastoff = 1; g_glgame = 14;
     for (int k = 0; k < 5; k++) icon_coming[k] = 1;
     for (t = 0; t < 1.5; t += 0.01) {
@@ -196,7 +211,7 @@ int main(void) {
         if (t >= 0.9 && g_pgst != 6) { g_pgst = 6; g_gdirty = 1; }
         step(t);
     }
-    assert(publishes >= 3 && last_n == 7 && g_pgn2 == 0 && !logged("waits"));   // (GGAME not known: no split)
+    assert(publishes == 2 && last_n == 7 && g_pgn2 == 0 && !logged("waits"));   // (GGAME not known: no split)
     assert(has_obj(0x1000 + 0x40 + 0) && has_obj(ICON_BASE));                    // glyph objects first, then the icon's
     g_pggame = 14; g_gdirty = 1; step(t += 0.01);
     assert(last_n == 2 && g_pgn2 == 5);
@@ -207,7 +222,7 @@ int main(void) {
     assert(publishes == 1 && last_n == 2);
     A[2].used = A[2].ready = 1; A[2].id = 0x1000 + 0x40 * 3 + 2; strcpy(A[2].slug, "late"); strcpy(A[2].name, "Late");
     for (t = 0.2; t < 0.3; t += 0.01) step(t);
-    assert(publishes == 2 && last_n == 2 && g_pgn2 == 1);   // (16 - 14 = 2 on page 1, the third on page 2)
+    assert(publishes == 1 && last_n == 2 && g_pgn2 == 1 && g_pgslot[0] == 2);   // (16 - 14 = 2 on page 1, the third on page 2)
 
     // 8. after the game's first list nothing waits: an icon on its way later (a new app, a manager reset) as before
     reset(1, 0);
@@ -222,6 +237,18 @@ int main(void) {
     g_glgame = 14; assert(!pages_pending());
     g_pgst = 9; g_glgame = 0; assert(!pages_pending());
     g_pgst = 0; g_pgrun = 0; assert(!pages_pending());
+    // 16 registered, only two spaces left among the game's icons.
+    reset(16, 3); g_pgst = 6; g_pggame = 14;
+    for (t = 0; t < 1; t += 0.01) step(t);
+    assert(last_n == 2 && g_pgn2 == 8 && g_pgn3 == 6 && pg_count() == 3);
+    for (int i = 0; i < 8; i++) assert(g_pgslot[i] == 2 + i);
+    for (int i = 0; i < 6; i++) assert(g_pgslot3[i] == 10 + i);
+    assert(g_pgslot3[6] == -1 && g_pgslot3[7] == -1);
+    // Removing the extra apps must clear the third page and its focus.
+    g_pgpage = 3;
+    for (int i = 8; i < 16; i++) A[i].used = 0;
+    g_gdirty = 1; step(t);
+    assert(g_pgpage == 1 && !g_pgn3 && g_pgslot3[0] == -1 && g_pgn2 == 6);
     puts("first open ok");
     return 0;
 }

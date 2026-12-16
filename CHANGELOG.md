@@ -1,8 +1,29 @@
 # Changelog
 
-## 0.2.10
+## 0.3.0
 
-- **Area names now show every time you enter an area,** not just the first time. You can turn it off in Settings under Tweaks
+### Added
+
+- **You can now build phone apps with [React Native](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/sdk/react-native/README.md)! And what better way to demo this than by releasing [T3Code-FruitBasket](https://github.com/hadobedo/T3Code-FruitBasket), my 'port' of [T3 Code](https://github.com/pingdotgg/t3code) to FruitBasket, made possible by the React Native SDK? ;)**
+- **You can now have more than 8 apps installed!** Only 8 can run at once, including FruitBasket. Go to **Installed** and pick an app to **Start** or **Stop** it without losing its settings
+- [Gully Bird](https://github.com/hadobedo/GullyBird) and the [ps5-mvfg](https://github.com/hadobedo/ps5-mvfg) menu close two seconds after you back out. Frame generation keeps running, as do FruitBasket and [FruityMusic](https://github.com/hadobedo/FruityMusic)
+- **Tweaks** is at the top left of FruitBasket. **District Title Cards** shows the name and logo again when you return to an area. It waits a minute before repeating the same card
+
+### Fixed
+
+- Apps you reinstall while all 8 slots are in use should now start once there's room
+- Updating FruitBasket mid-game could leave icons missing or spill extra icons onto the first page
+- Fixed icons briefly showing up beside the wrong app when switching tabs or paging through Apps and Installed
+- Fixed FruitBasket crashing if you left a blank line in `sources.txt`
+
+### For developers
+
+- **You can now preview and test [your apps](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/docs/desktop.md) directly on your machine w/o running in-game!** Start with [Starter](https://github.com/hadobedo/FruitBasket/tree/v0.3.0/apps/starter) for C or [RN Notes](https://github.com/hadobedo/FruitBasket/tree/v0.3.0/examples/rnnotes) for React Native
+- Use the same [names for text boxes and other slots](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/docs/named-slots.md) in your layout and C code
+- Run slow work in a [background job](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/docs/jobs.md) so your app can still respond to button presses
+- Use [`App(close_on_exit=True)`](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/docs/apps.md#closing-when-the-player-leaves) to free up a slot when someone backs out of your app
+- [`phone_picture_shown()`](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/sdk/runtime/phone.h) tells you when the game has drawn the latest picture
+- Run [`make check`](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/docs/desktop.md#check-an-app-before-a-release) to catch mistakes in your app's name, icon or version before sharing it
 
 ## 0.2.9
 

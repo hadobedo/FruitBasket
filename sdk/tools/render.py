@@ -2,18 +2,17 @@
 """Local preview of a phone app's screen (RAGE fwui screen, RBF0), approximated in HTML.
 
   python3 render.py <app dir>       # <app>/build/rbf/screen.rbf -> <app>/build/preview/app.html
-                                    # (+ app.png if a headless chromium is available); run make in the app first
+                                    # (+ app.png if a headless Chromium is available); run make layout first
   python3 render.py --debug         # outline + name every element, hover for type/rect/LayoutParams
-  python3 render.py --live <app>    # build the screen in memory from <app>/layout.py (needs the game extract)
+  python3 render.py --live <app>    # build the screen in memory from <app>/layout.py
+  python3 render.py --state empty <app>  # use sample values from layout.py's PREVIEW_STATES
   python3 render.py --tree          # also print the laid-out tree (type, name, x/y/w/h in screen units)
   python3 render.py --focus BTN_NEXT | --focus none
   python3 render.py --sample TITLE="Some Song" --sample STATUS="Paused"
   python3 render.py --rows 3         # a ui.list_view with 3 sample rows (default 6; 0: empty)
 
-Source choice: by default the deployed bytes (out2/app_sandbox_main.rbf) are parsed with rbftree.parse. That is the
-exact file the console gets, it already contains the surrounding game screen (header grid, scroll viewer) that
-app2.build_app() splices into, and it needs neither the game extract nor app2's binding helpers. --live is for
-iterating on app2.py without regenerating out2 (it calls gen2.app_screen(), which only reads game files).
+By default, render the generated screen, including its header and scroll viewer. Use --live to try a layout edit
+before rebuilding its files.
 
 Units: one unit = one fwui layout pixel. The phone screen canvas is CANVAS (864 x 1536, 9:16). That size is
 measured from the in-game screenshot (the 200/240 px buttons give ~0.375 screenshot px per unit, the screen is
@@ -77,7 +76,7 @@ STYLE_MAP = {
 POINT_SCALE = 0.85          # @PointSize -> units (PointSize 70 on TXT_Header ~= 60 units measured). guess-ish
 LINE_HEIGHT = 1.30          # text line box / font size (fits the card height: 4 lines + meter + paddings = ~472 units)
 CANVAS = (864, 1536)        # phone screen in units (see module doc)
-METER_MARK = 0.123456789    # app2.METER_MARK: the payload rewrites this @Value; preview uses SAMPLE progress instead
+METER_MARK = 0.123456789    # the payload rewrites this @Value; preview uses SAMPLE progress instead
 SAMPLE = {                  # '@@JFM_<KEY>@@' slot -> preview text
     'TITLE': 'Jailbroken', 'ARTIST': 'Fax Gang', 'TEL': '0:04', 'TREM': '-3:40', 'PLAY': 'Pause',
     'STATUS': 'Track 448 of 2396  |  Volume 85', 'ELAPSED_S': '4', 'TOTAL_S': '224',
@@ -124,7 +123,7 @@ class El:
         self.name = strval(node, 'Name') or ''
         lpn = s_kid(node, 'LayoutParams'); lp = attrs(lpn) if lpn else {}
         self.margin = [lp.get(k, 0.0) for k in ('leftMargin', 'topMargin', 'rightMargin', 'bottomMargin')]
-        self.width, self.height = lp.get('width'), lp.get('height')   # set => fixed (app2 pairs them with CONTENT_MODE_RAW)
+        self.width, self.height = lp.get('width'), lp.get('height')   # set => fixed with CONTENT_MODE_RAW
         self.wmode = strval(lpn, 'widthContentMode') if lpn else None
         self.hmode = strval(lpn, 'heightContentMode') if lpn else None
         self.ha = (strval(lpn, 'horizontalAlignment') if lpn else None) or 'HALIGN_STRETCH'
@@ -187,18 +186,26 @@ class El:
         yield self
         for c in self.children: yield from c.walk()
 
-def load_tree(args):
+def load_layout(app):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('layout', os.path.join(app, 'layout.py'))
+    mod = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, app)
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.path.pop(0)
+    return mod
+
+def load_tree(args, layout):
     if args.live:
-        import importlib.util
-        spec = importlib.util.spec_from_file_location('layout', os.path.join(args.app, 'layout.py'))
-        mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
-        top, t = mod.app.app_screen(); src = 'live: %s/layout.py' % args.app
+        top, t = layout.app.preview_screen(); src = 'live: %s/layout.py' % args.app
     else:
         path = args.rbf or os.path.join(args.app, 'build', 'rbf', 'screen.rbf')
         top, t = rbf_parse(open(path, 'rb').read()); src = path
         lay = os.path.join(args.app, 'layout.py')
         if not args.rbf and os.path.exists(lay) and os.path.getmtime(lay) > os.path.getmtime(path) + 1:
-            print('warning: layout.py is newer than %s; run make or use --live' % src, file=sys.stderr)
+            print('warning: layout.py is newer than %s; run make layout or use --live' % src, file=sys.stderr)
     roots = [n for n in t if n[0] == 'S']
     root = roots[0]
     return El(root, root[1] if root[1] != 'Item' else attrs(root).get('type')), src
@@ -630,32 +637,48 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--debug', action='store_true', help='outline every element with its name; hover for details')
     ap.add_argument('app', nargs='?', default='.', help='app directory (default: the current one)')
-    ap.add_argument('--live', action='store_true', help='build the screen from layout.py in memory (needs the game extract)')
+    ap.add_argument('--live', action='store_true', help='build the screen from layout.py in memory')
+    ap.add_argument('--state', help="name of a state from layout.py's PREVIEW_STATES")
     ap.add_argument('--rbf', help='render another RBF screen file instead of <app>/build/rbf/screen.rbf')
     ap.add_argument('--focus', default=None, help='name of the focused button (default: first focusable), or "none"')
-    ap.add_argument('--sample', action='append', default=[], metavar='KEY=VALUE', help='override slot sample text')
+    ap.add_argument('--sample', action='append', default=[], metavar='KEY=VALUE',
+                    help='override a sample text (KEY can be a binding path)')
     ap.add_argument('--int', action='append', default=[], metavar='PATH=N',
                     help='seed an int for its Visible / Alpha bindings, e.g. --int PhoneApp._widgetHeaderText=11 '
                          '(repeatable; bindings to unseeded ints are ignored)')
-    ap.add_argument('--rows', type=int, default=6, help='sample rows in a ui.list_view (default 6, 0: empty)')
+    ap.add_argument('--rows', type=int, help='sample rows in a ui.list_view (default 6, 0: empty)')
     ap.add_argument('--out', default=None, help='default: <app>/build/preview/app.html')
     ap.add_argument('--scale', type=float, default=0.5, help='display scale of the phone in the HTML (default 0.5)')
     ap.add_argument('--no-png', action='store_true')
     ap.add_argument('--tree', action='store_true', help='print the laid-out element tree')
     args = ap.parse_args()
     args.app = os.path.abspath(args.app)
-    if not args.out: args.out = os.path.join(args.app, 'build', 'preview', 'app.html')
-    for kv in args.sample:
-        k, _, v = kv.partition('='); SAMPLE[k.upper()] = v
-    values = {}
+    args.out = os.path.abspath(args.out or os.path.join(args.app, 'build', 'preview', 'app.html'))
+    layout = load_layout(args.app) if args.live or args.state else None
+    state = {}
+    if args.state:
+        states = getattr(layout, 'PREVIEW_STATES', {})
+        if args.state not in states:
+            ap.error('unknown preview state %r (available: %s)' % (args.state, ', '.join(states) or 'none'))
+        state = states[args.state]
+    if args.rows is None: args.rows = state.get('rows', 6)
+    if args.focus is None: args.focus = state.get('focus')
+    root, src = load_tree(args, layout)
+    values = layout.app.preview_values(state.get('ints', {})) if state else {}
     for kv in args.int:
         k, _, v = kv.partition('=')
         try: values[k.strip()] = int(v)
         except ValueError: sys.exit('--int %s: %r is not an int' % (kv, v))
     if 'PhoneNav._widgetHeaderText' in values: values.setdefault('PhoneExt._widgetHeaderText', values['PhoneNav._widgetHeaderText'])   # (ui.PAGE2: the page again)
 
-    root, src = load_tree(args)
     for k, v in sample_rows(root, max(0, min(32, args.rows))).items(): values.setdefault(k, v)
+    INTS.update(values)
+    if state: TEXTS.update(layout.app.preview_values(state.get('texts', {})))
+    for kv in args.sample:
+        k, sep, v = kv.partition('=')
+        if not sep or not k: ap.error('--sample needs KEY=VALUE')
+        if '.' in k: TEXTS[k] = v
+        else: SAMPLE[k.upper()] = v
     focusables = [e for e in root.walk() if e.focusable]
     if args.focus == 'none': focused = None
     elif args.focus:

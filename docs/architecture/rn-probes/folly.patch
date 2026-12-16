@@ -1,0 +1,45 @@
+diff --git a/folly/lang/Exception.cpp b/folly/lang/Exception.cpp
+index b6ae6d2..fa92572 100644
+--- a/folly/lang/Exception.cpp
++++ b/folly/lang/Exception.cpp
+@@ -26,3 +26,3 @@
+ #include <cxxabi.h>
+-#if !defined(__FreeBSD__)
++#if (!defined(__FreeBSD__) || defined(__SCE__))
+ #include <unwind.h>
+@@ -32,3 +32,3 @@
+ #if defined(__GLIBCXX__) || defined(_LIBCPP_VERSION)
+-#if !defined(__FreeBSD__) // cxxabi.h already declares these
++#if (!defined(__FreeBSD__) || defined(__SCE__)) // cxxabi.h already declares these
+ 
+@@ -132,3 +132,3 @@ struct __cxa_refcounted_exception {
+ 
+-#if defined(_LIBCPP_VERSION) && !defined(__FreeBSD__)
++#if defined(_LIBCPP_VERSION) && (!defined(__FreeBSD__) || defined(__SCE__))
+ 
+@@ -229,5 +229,5 @@ namespace abi = __cxxabiv1;
+ 
+-#endif // defined(_LIBCPP_VERSION) && !defined(__FreeBSD__)
++#endif // defined(_LIBCPP_VERSION) && (!defined(__FreeBSD__) || defined(__SCE__))
+ 
+-#if defined(__FreeBSD__)
++#if defined(__FreeBSD__) && !defined(__SCE__)
+ 
+@@ -356,3 +356,3 @@ void* exception_ptr_get_object_(
+ 
+-#if defined(_LIBCPP_VERSION) && !defined(__FreeBSD__)
++#if defined(_LIBCPP_VERSION) && (!defined(__FreeBSD__) || defined(__SCE__))
+ 
+@@ -458,5 +458,5 @@ void* exception_ptr_get_object_(
+ 
+-#endif // defined(_LIBCPP_VERSION) && !defined(__FreeBSD__)
++#endif // defined(_LIBCPP_VERSION) && (!defined(__FreeBSD__) || defined(__SCE__))
+ 
+-#if defined(__FreeBSD__)
++#if defined(__FreeBSD__) && !defined(__SCE__)
+ 
+@@ -718,3 +718,3 @@ std::exception_ptr make_exception_ptr_with_(
+   cxxabi_with_cxa_exception(object, [&](auto exception) {
+-#if defined(__FreeBSD__)
++#if defined(__FreeBSD__) && !defined(__SCE__)
+     exception->unexpectedHandler = nullptr;

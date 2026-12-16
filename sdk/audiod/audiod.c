@@ -19,7 +19,7 @@ struct stream {
     unsigned pos, queued, active;
     int16_t ring[RING][2];  // future PCM plus the last 500 ms for independent output taps
 };
-static struct stream streams[PH_MAXAPPS];
+static struct stream streams[AUDIO_MAXAPPS];   // one per slot of the state (v4: the first eight)
 static struct audio_state state;
 
 static int eligible(const struct audio_app *a, unsigned flags) {
@@ -36,15 +36,15 @@ static void flush(struct stream *s) {
 static void set_state(const struct audio_state *next) {
     if (next->tv_volume > 100 || next->pad_volume > 100 ||
         next->tv_ms > DELAY_MS || next->pad_ms > DELAY_MS) return;
-    for (int i = 0; i < PH_MAXAPPS; i++) if (next->apps[i].volume > 100) return;
+    for (int i = 0; i < AUDIO_MAXAPPS; i++) if (next->apps[i].volume > 100) return;
     int moved = next->tv_ms != state.tv_ms || next->pad_ms != state.pad_ms;
-    for (int i = 0; i < PH_MAXAPPS; i++) {
+    for (int i = 0; i < AUDIO_MAXAPPS; i++) {
         const struct audio_app *a = &state.apps[i], *b = &next->apps[i];
         if (a->id != b->id || a->token != b->token || a->port != b->port)
             memset(&streams[i], 0, sizeof streams[i]);
     }
     state = *next;
-    for (int i = 0; i < PH_MAXAPPS; i++) {
+    for (int i = 0; i < AUDIO_MAXAPPS; i++) {
         struct stream *s = &streams[i];
         if (s->active && (moved || !eligible(&state.apps[i], s->flags))) flush(s);
     }
@@ -53,7 +53,7 @@ static void notef(const char *fmt, ...);
 static void enqueue(const struct audio_packet *p, uint16_t port, uint32_t now) {
     unsigned n = p->h.frames;
     if (!port || !p->stream || !audio_flags_valid(p->flags)) return;
-    for (int i = 0; i < PH_MAXAPPS; i++) {
+    for (int i = 0; i < AUDIO_MAXAPPS; i++) {
         const struct audio_app *a = &state.apps[i];
         if (a->port != port || p->app != a->id || p->token != a->token) continue;
         struct stream *s = &streams[i];
@@ -71,13 +71,14 @@ static void enqueue(const struct audio_packet *p, uint16_t port, uint32_t now) {
     static uint32_t said; if (now - said > 10000) { said = now; notef("a packet from app %u (port %u) matches no registered app", p->app, ntohs(port)); }
 }
 static void receive_audio(int fd, uint32_t now) {
-    union { struct audio_header h; struct audio_packet p; struct audio_state state;
+    union { struct audio_header h; struct audio_packet p;
             uint8_t bytes[sizeof(struct audio_packet) + 1]; } m; // catch oversize datagrams
+    _Static_assert(sizeof m > AUDIO_STATE_MAX, "room for any state");
     for (int guard = 0; guard < 64; guard++) {
         struct sockaddr_in from; socklen_t len = sizeof from;
         ssize_t n = recvfrom(fd, &m, sizeof m, MSG_DONTWAIT, (struct sockaddr *)&from, &len);
         if (n < 0) return;
-        if (n < (ssize_t)sizeof m.h || m.h.version != (m.h.type == AUDIO_PCM ? AUDIO_PCM_VERSION : AUDIO_VERSION) ||
+        if (n < (ssize_t)sizeof m.h || (m.h.type == AUDIO_PCM ? m.h.version != AUDIO_PCM_VERSION : m.h.version != AUDIO_VERSION && m.h.version != AUDIO_VERSION_V5) ||
             from.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
             static uint32_t said; if (now - said > 10000 && n >= (ssize_t)sizeof m.h) { said = now;
                 notef("dropped a packet: type %u version %u from %08x:%u (%d bytes)", m.h.type, m.h.version, ntohl(from.sin_addr.s_addr), ntohs(from.sin_port), (int)n); }
@@ -85,10 +86,17 @@ static void receive_audio(int fd, uint32_t now) {
         }
         int32_t age = now - m.h.ms;
         if (age < -1) continue;
-        if (m.h.type == AUDIO_STATE && from.sin_port == htons(PH_PORT) && n == sizeof m.state &&
-            age <= 250 && (!state.h.version || (int32_t)(m.h.ms - state.h.ms) >= 0))
-            set_state(&m.state);
-        else if (m.h.type == AUDIO_PCM && m.h.frames <= AUDIO_MAX && age <= 32 &&
+        if (m.h.type == AUDIO_STATE) {
+            struct audio_state next;
+            // Either version from any host. Once on v5, a v4 state waits until v5 has gone quiet (mix: 350 ms).
+            if (from.sin_port != htons(PH_PORT) || age > 250) continue;
+            unsigned v = audio_state_decode(&next, &m, n);
+            if (v && (!state.h.version || ((int32_t)(m.h.ms - state.h.ms) >= 0 && v >= state.h.version)))
+                set_state(&next);
+            else if (!v) {
+                static uint32_t said; if (now - said > 10000) { said = now; notef("dropped a state: version %u, %d bytes", m.h.version, (int)n); }
+            }
+        } else if (m.h.type == AUDIO_PCM && m.h.frames <= AUDIO_MAX && age <= 32 &&
                  n == (ssize_t)(offsetof(struct audio_packet, pcm) + m.h.frames * 4))
             enqueue(&m.p, from.sin_port, now);
         else if (m.h.type == AUDIO_PCM) {
@@ -103,7 +111,7 @@ static int mix(uint32_t now) {
     int left[AUDIO_BLOCK] = {0}, right[AUDIO_BLOCK] = {0}, mono[AUDIO_BLOCK] = {0};
     int16_t tv[2 * AUDIO_BLOCK], pad[AUDIO_BLOCK];
     if (state.h.version && (int32_t)(now - state.h.ms) > 350) set_state(&(struct audio_state){0});
-    for (int i = 0; i < PH_MAXAPPS; i++) {
+    for (int i = 0; i < AUDIO_MAXAPPS; i++) {
         struct stream *s = &streams[i];
         if (!s->active) continue;
         if (now - s->heard > 600) { flush(s); continue; }
@@ -130,6 +138,9 @@ static int mix(uint32_t now) {
     }
     return audio_out_write(tv, pad);
 }
+
+// Every host takes this (token 4); v5 hosts read the slug as "state v5 too".
+static const struct ph_hdr ready = { .type = AUDIO_READY, .ver = PH_VER, .len = sizeof ready, .token = AUDIO_VERSION, .slug = AUDIO_READY_V5 };
 
 #ifndef AUDIO_DIR
 #define AUDIO_DIR "/data/fruitbasket/audiod"
@@ -164,7 +175,6 @@ int main(void) {
         return 1;
     }
     addr.sin_port = htons(PH_PORT);
-    struct ph_hdr ready = { .type = AUDIO_READY, .ver = PH_VER, .len = sizeof ready, .token = AUDIO_VERSION };
     // Resident: a lost speaker service (ShellUI restarted, replaced) is reconnected; apps' sound is dropped meanwhile
     for (int said = 0;; ) {
         if (audio_out_open()) {
@@ -180,7 +190,7 @@ int main(void) {
         for (;;) {
             uint32_t now = audio_ms();
             if (now - previous > 32)   // backend stalled: no catch-up playback
-                for (int i = 0; i < PH_MAXAPPS; i++) if (streams[i].active) flush(&streams[i]);
+                for (int i = 0; i < AUDIO_MAXAPPS; i++) if (streams[i].active) flush(&streams[i]);
             previous = now;
             if (now - last >= 250) {
                 if (stop_asked()) { note("Stopping (a new build)"); audio_out_close(); close(fd); return 0; }
@@ -190,7 +200,7 @@ int main(void) {
             receive_audio(fd, now);
             if (mix(now)) break;
         }
-        for (int i = 0; i < PH_MAXAPPS; i++) if (streams[i].active) flush(&streams[i]);
+        for (int i = 0; i < AUDIO_MAXAPPS; i++) if (streams[i].active) flush(&streams[i]);
         note("Speaker disconnected or stalled, reconnecting");
     }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """FruitBasket: the package manager (a homage to Cydia: its iOS 7 look, its Debian-style repos). Pages (the tab bar): 0 Home,
 1 Apps (every app your sources offer, updates first, then newest), 2 Installed, 3 Sources; 4 / 5 an app's details (Cross
-on a row of Apps / Installed: its Install / Update / Uninstall buttons). Values (app.c):
+on a row of Apps / Installed: its Install / Update / Uninstall buttons); 6 Settings, 7 Tweaks (Home's nav bar). Values (app.c):
   pages 1-3: TEXT(0) the rows' left column (name, then description and version in gray: rich text), TEXT(1) the right
              column (action, size; the range under the rows);
   page 5 (README): TEXT(0) "Page n of m", TEXT(1) / (2), (4) / (5), (6) / (7), (8) / (9) a heading and its text, INT(4) / INT(5) 1
@@ -10,13 +10,16 @@ on a row of Apps / Installed: its Install / Update / Uninstall buttons). Values 
   its download (KB); INT(1) is 0 on pages 1-3 (the rows' Left / Right);
   INT(2): bit 0 (lists) checking the sources / (details) its download, 1 dark mode, 5 updates (the Installed badge); bits 2-4 the rows filled (1-3), on 4-5
   bits 2-3 the main button (0 not available, 1 Install, 2 Update, 3 Reinstall), 4 removable, 6 confirm the uninstall;
-  page 4: INT(5) / INT(6) 1 while Install-Update-Reinstall / Uninstall can be pressed; page 2: INT(5) 1 while there are updates."""
+  page 4: INT(5) / INT(6) 1 while Install-Update-Reinstall / Uninstall can be pressed; page 2: INT(5) 1 while there are updates;
+  page 4: INT(4) the Start / Stop row (0 hidden, 1 Start, 2 Stop: app.c run_action);
+  pages 1-3: INT(6) ROW_ICONS | bit i: row i's icon shows (filled, and the game has its picture: app.c row_icons)."""
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../sdk/layout'))
 from phonekit import App
 from phonekit.app import CREDITS_H, text_w
 from phonekit.ui import *
 from phonekit import look
+from phonekit.game import set_bool
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from author import ABOUT, AUTHOR, CREDITS
 
@@ -33,9 +36,10 @@ TAB_GRAY = 'COLOR_GRAY_MID'
 globals().update(DARK)
 
 DEFAULT_SOURCE = 'github.com/hadobedo/FruitBasket-repo'   # app.c DEFAULT_SOURCE
-TITLES = {0: 'FruitBasket', 1: 'Apps', 2: 'Installed', 3: 'Sources', 4: 'Details', 5: 'README', 6: 'Settings'}
-PARENT = {4: UP, 5: 4, 6: 0}         # details: back to the list it was opened from (Apps or Installed); its README: to it
+TITLES = {0: 'FruitBasket', 1: 'Apps', 2: 'Installed', 3: 'Sources', 4: 'Details', 5: 'README', 6: 'Settings', 7: 'Tweaks'}
+PARENT = {4: UP, 5: 4, 6: 0, 7: 0}         # details: back to the list it was opened from (Apps or Installed); its README: to it
 V2 = range(128)                # INT(2)'s values
+ROW_ICONS = 0x1000             # INT(6) on pages 1-3 (app.c ROW_ICONS): this | bit i = row i's icon shows
 INC_ON, INC_OFF = 2000000, 2000001   # INT(0) on the details pages: the INCLUDES switch (app.c)
 HERE = os.path.dirname(os.path.abspath(__file__))
 ICON = os.path.join(HERE, 'icon.png')
@@ -104,9 +108,11 @@ def nav_items():
         lbl = a[3][-1][3][-1]
         lbl[3].insert(1, bind_alpha(INT(2), {v: 100 for v in V2 if v & 32}, default=35))
         out.append(stack('STACK_Bar', [a], LP(ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, pt(8), 0)), horizontal=True, padding=0, behaviors=[row_nav()]))
-    if n == 0:   # Home: Settings (app audio) on the right
-        a = btn('Settings', 250, page_link(6, n))
-        out.append(stack('STACK_Bar', [a], LP(ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, pt(8), 0)), horizontal=True, padding=0, behaviors=[row_nav()]))
+    if n == 0:   # Home: Tweaks on the left, Settings (app audio) on the right: one row (Left / Right between them), an
+        # empty gap under the title between the two
+        bw = 250; gw = W - 2 * pt(8) - 2 * bw
+        out.append(stack('STACK_Bar', [btn('Tweaks', bw, page_link(7, n)), panel('PAN_BarGap', [], LP(gw, 80)), btn('Settings', bw, page_link(6, n))],
+                         LP(ha='HALIGN_CENTER', va='VALIGN_CENTER'), horizontal=True, padding=0, behaviors=[row_nav()]))
     if n in PARENT:
         t = 'Back'
         a = panel('BTN_Back_%d' % n, [rect('RECT_Hilite', color=HILITE, radius=24, lp=FILL(), binding=focus_binding()),
@@ -120,7 +126,7 @@ META_PT = pt(13)                 # the line under a details page's name (app.c M
 
 app = App(author=AUTHOR, name='FruitBasket', slug='fruitbasket', glyph='APP_ICON_CRYPTO_SMALL', icon=ICON, title=' ', header_style='WIDGET_HEADER_TEXT', header_color=INK,
           header_bg=CELL, background=lambda n: BG if n == 0 else CELL, header_items=nav_items, footer_items=tab_bar, footer_height=TAB_H,
-          version='0.2.9', description='Get apps for the GTA VI phone', credits=CREDITS, credits_color=GRAY, tab_hotkey=len(TABS),
+          version='0.3.0', description='Get apps for the GTA VI phone', credits=CREDITS, credits_color=GRAY, tab_hotkey=len(TABS),
           parents=PARENT, no_credits=(0,))   # Home has them under its welcome line
 
 LIGHT_ON = False
@@ -206,7 +212,9 @@ def list_page():
     p = app.current_page; rows = []
     details = 4 if p in (1, 2) else None   # (Apps and Installed: the same rows, one copy in the screen)
     for i in range(ROWS):
-        shown = lambda: bind_alpha(INT(2), {v: 100 for v in V2 if ((v >> 2) & 7) > i}, default=0)   # INT(2) bits 2-4: rows filled
+        # INT(6): the row is filled and the game has its picture (app.c row_icons; any other value: none shows, so never
+        # the last page's icon beside a new name)
+        shown = lambda: bind_alpha(INT(6), {ROW_ICONS | m: 100 for m in range(1 << ROWS) if m >> i & 1}, default=0)
         lp = LP(ICON, ICON, ha='HALIGN_LEFT', va='VALIGN_TOP', m=(pt(15), ROW_TOP + 8, 0, 0))
         k = [rect('RECT_RowHi', color=HILITE, lp=FILL(), binding=focus_binding()),
              image('IMG_Icon', app.picture(app_tile(), 128, slot='ROW%d' % i), lp, color='COLOR_PURE_WHITE', binding=shown()),
@@ -276,6 +284,17 @@ def details_page():
         b=action('Remove', 'FB_REMOVE', [('Uninstall', 'COLOR_VALUE_NEGATIVE', lambda v: rem(v) and not conf(v)),
                                        ('Confirm', 'COLOR_VALUE_NEGATIVE', lambda v: rem(v) and conf(v)),
                                        ('Uninstall', HAIR, lambda v: not rem(v))]), sep=False))
+    # Start / Stop under them (INT(4): 1 Start a stopped app, 2 Stop a running one, 0 hidden), a navigable group of its
+    # own (Down from the buttons). Shown only for installed phone apps on a 0.3.0 phoned (app.c run_action)
+    RUN = INT(4)
+    run_cell = panel('CELL_Run', [rect('RECT_Cell', color=CELL, lp=FILL()), rect('RECT_Hilite', color=HILITE, lp=FILL(), binding=focus_binding()),
+                                  label('TXT_RunStart', 'Start', 'WIDGET_SUBHEADER_TEXT', CENTER(), color=LINK, size=pt(17), binding=bind_alpha(RUN, {1: 100}, default=0)),
+                                  label('TXT_RunStop', 'Stop', 'WIDGET_SUBHEADER_TEXT', CENTER(), color='COLOR_VALUE_NEGATIVE', size=pt(17), binding=bind_alpha(RUN, {2: 100}, default=0))],
+                     LP(h=TILE_H), [focusable(), selectable(event('FB_RUN'))], binding=enabled_if((RUN, 0, 'GREATER')))
+    run = stack('GRP_Run', [hair('RECT_Top'), run_cell, hair('RECT_Bottom')], LP(), padding=0, behaviors=[nav(None)],
+                binding=bind_if('Visible', RUN, 0, op='GREATER'))
+    set_bool(run, 'Visible', False)   # (hidden, and no room taken, until app.c says there's something to do: as ui.shown_on)
+    buttons = stack('STACK_Actions', [buttons, run], LP(), padding=0)
     # the depiction sized by its text (a fixed height centred the lines in it), then its size and source under the line
     # (two texts: a long one in full goes on in TEXT(7), then how it loads and "less"; Cross: "more" / "less", app.c)
     # how it loads (TEXT(8)) under it, small and gray
@@ -354,48 +373,58 @@ def app_details():
 def app_readme():
     return readme_page()
 
-# Settings: TEXT(2) / TEXT(0) TV and controller volume, TEXT(4) and INT(6) / INT(1) the controller delay; Dark Mode (INT(2) bit 1);
-# Tweaks: area names every time (INT(4) 1: phoned/no_area_names doesn't exist; INT(2) is at its 32 bindings).
+# Settings (page 6): TEXT(2) / TEXT(0) TV and controller volume, TEXT(4) and INT(6) / INT(1) the controller delay; Dark Mode
+# (INT(2) bit 1). Tweaks (page 7): District Title Cards (INT(4) 1: phoned/no_area_names doesn't exist; INT(2) is at its 32 bindings).
+SX, KEY_D = pt(15), 56
+def footnote(t):
+    return label('TXT_Foot', t, 'WIDGET_SUBHEADER_TEXT', LP(W - 2*SX, ha='HALIGN_LEFT', m=(SX, 10, 0, 0)),
+                 color=GRAY, size=30, wrap=True)
+def section(t):
+    return label('TXT_Section', t, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', m=(SX, 22, 0, 10)), color=GRAY, size=32)
+def set_row(name, ev, title, controls, binding=None, visible=None, slider=False):
+    """A settings row: its title on the left, its controls (a switch, - value +, a slider) on the right."""
+    x = SX
+    k = [rect('RECT_Cell', color=CELL, lp=FILL()), rect('RECT_Hilite', color=HILITE, lp=FILL(), binding=focus_binding()),
+         label('TXT_' + name, title, 'WIDGET_SUBHEADER_TEXT',
+               LP(W - 2*x - 120 if binding else None, ha='HALIGN_LEFT', va='VALIGN_TOP' if slider else 'VALIGN_CENTER',
+                  m=(x, 10 if slider else 0, 0, 0)), color=INK, size=40, binding=binding, ellipsis=True)]
+    btn = panel('CELL_' + name, k + controls, LP(h=144 if slider else 94), [focusable(), selectable(event(ev)), adjustable(ev)])
+    return stack('STACK_' + name, [btn, hair('RECT_Sep', LP(h=3, m=(x, 0, 0, 0)))], LP(), padding=0,
+                 behaviors=[nav(None)], binding=visible)
+def set_switch(name, on):
+    return switch(name, on, on_color=LINK, lp=LP(96, 56, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, SX, 0)))
+def set_page(name, rows):
+    return panel('PAN_' + name, [rect('RECT_%sBg' % name, color=BG, lp=FILL()), stack('STACK_' + name, rows, LP(), padding=0)], LP())
+
 @app.page(6)
 def app_audio():
-    x, d = pt(15), 56
-    def footnote(t):
-        return label('TXT_Foot', t, 'WIDGET_SUBHEADER_TEXT', LP(W - 2*x, ha='HALIGN_LEFT', m=(x, 10, 0, 0)),
-                     color=GRAY, size=30, wrap=True)
-    def section(t):
-        return label('TXT_Section', t, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', m=(x, 22, 0, 10)), color=GRAY, size=32)
-    def row(name, ev, title, controls, binding=None, visible=None, slider=False):
-        k = [rect('RECT_Cell', color=CELL, lp=FILL()), rect('RECT_Hilite', color=HILITE, lp=FILL(), binding=focus_binding()),
-             label('TXT_' + name, title, 'WIDGET_SUBHEADER_TEXT',
-                   LP(W - 2*x - 120 if binding else None, ha='HALIGN_LEFT', va='VALIGN_TOP' if slider else 'VALIGN_CENTER',
-                      m=(x, 10 if slider else 0, 0, 0)), color=INK, size=40, binding=binding, ellipsis=True)]
-        btn = panel('CELL_' + name, k + controls, LP(h=144 if slider else 94), [focusable(), selectable(event(ev)), adjustable(ev)])
-        return stack('STACK_' + name, [btn, hair('RECT_Sep', LP(h=3, m=(x, 0, 0, 0)))], LP(), padding=0,
-                     behaviors=[nav(None)], binding=visible)
+    x, d = SX, KEY_D
     def key(g, lp):
         return panel('PAN_Key', [rect('RECT_KeyBg', color=HAIR, radius=d//2, lp=FILL()),
                                  rect('RECT_KeyHi', color=LINK, radius=d//2, lp=FILL(), binding=focus_binding()),
                                  label('TXT_Key', g, 'WIDGET_HEADER_TEXT', CENTER(), color=INK, size=42)], lp)
     def step(name, ev, title, slot, vw=180):
         def at(r): return LP(d, d, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, r, 0))
-        return row(name, ev, title, [key('−', at(x + d + vw)),
-                   label('TXT_Value', ' ', 'WIDGET_SUBHEADER_TEXT', LP(vw, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, x+d, 0)),
-                         color=GRAY, size=40, halign='CENTER', binding=bind_text(TEXT(slot))),
-                   key('+', at(x))])
+        return set_row(name, ev, title, [key('−', at(x + d + vw)),
+                       label('TXT_Value', ' ', 'WIDGET_SUBHEADER_TEXT', LP(vw, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, x+d, 0)),
+                             color=GRAY, size=40, halign='CENTER', binding=bind_text(TEXT(slot))),
+                       key('+', at(x))])
     tw = W - 2*(x + d + 20)
-    delay = row('Delay', 'FB_AUDIO_DELAY', 'Controller delay', [
+    delay = set_row('Delay', 'FB_AUDIO_DELAY', 'Controller delay', [
         label('TXT_Value', ' ', 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_RIGHT', m=(0, 10, x, 0)), color=GRAY, size=40, binding=bind_text(TEXT(4))),
         key('−', LP(d, d, ha='HALIGN_LEFT', m=(x, 74, 0, 0))),
         meter('METER_Delay', tw, 10, color=LINK, binding=bind_meter(INT(6), INT(1)), lp=LP(tw, 10, ha='HALIGN_LEFT', m=(x+d+20, 97, 0, 0))),
         key('+', LP(d, d, ha='HALIGN_RIGHT', m=(0, 74, x, 0)))], slider=True)
     rows = [section('VOLUME'), step('TV', 'FB_AUDIO_TV', 'TV', 2), step('Pad', 'FB_AUDIO_PAD', 'Controller', 0),
             gap(6), delay, footnote("Holds the controller back so it lines up with the TV. Same as FruityMusic's Controller delay."),
-            section('DISPLAY'), row('Dark', 'FB_DARK', 'Dark Mode', [switch('Dark', lambda: bind_alpha(INT(2), {v: 100 for v in V2 if v & 2}, default=0), on_color=LINK,
-                                                                     lp=LP(96, 56, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, x, 0)))]),
-            section('TWEAKS'), row('Areas', 'FB_AREAS', 'Area names every time', [switch('Areas', lambda: bind_alpha(INT(4), {1: 100}, default=0), on_color=LINK,
-                                                                     lp=LP(96, 56, ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, x, 0)))]),
-            footnote("Shows the big area name every time you enter an area, not just the first time.")]
-    return panel('PAN_Audio', [rect('RECT_AudioBg', color=BG, lp=FILL()), stack('STACK_Audio', rows, LP(), padding=0)], LP())
+            section('DISPLAY'), set_row('Dark', 'FB_DARK', 'Dark Mode', [set_switch('Dark', lambda: bind_alpha(INT(2), {v: 100 for v in V2 if v & 2}, default=0))])]
+    return set_page('Audio', rows)
+
+@app.page(7)
+def app_tweaks():
+    rows = [section('GAME'), set_row('Areas', 'FB_AREAS', 'District Title Cards', [set_switch('Areas', lambda: bind_alpha(INT(4), {1: 100}, default=0))]),
+            footnote("Shows the district's title card again when you go back to an area you already know, not just the first time.")]
+    return set_page('Tweaks', rows)
 
 if __name__ == '__main__':
     app.main()

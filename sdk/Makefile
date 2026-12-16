@@ -32,10 +32,31 @@ $(B)/audiod.elf: audiod/audiod.c audiod/audio_out.c audiod/inject.c audiod/blob.
 # from an older running one. A test build keeps the version: one of the same version takes over by its build stamp
 # (FB_STAMP, the newest input's time), so the version shown is never a timestamp
 FB_VER := $(shell sed -n 's/^\#define FB_VERSION *"\([^"]*\)".*/\1/p' $(RT)/proto.h $(RT)/audio_proto.h)
-$(B)/phoned.elf: $(RT)/host.c $(RT)/fbnotify.h $(RT)/fblog.h $(RT)/audio_settings.h $(RT)/audio_proto.h $(RT)/owntex.c $(RT)/edit.c $(RT)/proto.h $(RT)/fbutil.h $(RT)/sha256.h $(RT)/copy_bounds.h $(RT)/foreground_pad.h $(RT)/home_pages.h $(RT)/fbgame.h $(B)/files.h $(B)/caves.h $(B)/store.h $(B)/gamesyms.h
+PHONED_SRC := $(RT)/host.c $(RT)/fbnotify.h $(RT)/fblog.h $(RT)/audio_settings.h $(RT)/audio_proto.h $(RT)/audio_host.h $(RT)/owntex.c $(RT)/edit.c $(RT)/proto.h $(RT)/fbutil.h $(RT)/sha256.h $(RT)/copy_bounds.h $(RT)/foreground_pad.h $(RT)/home_pages.h $(RT)/capacity.h $(RT)/fbgame.h
+PHONED_GEN := $(B)/files.h $(B)/caves.h $(B)/store.h $(B)/gamesyms.h
+$(B)/phoned.elf: $(PHONED_SRC) $(PHONED_GEN)
 	$(eval PV := $(FB_VER))
 	$(CC) $(CFLAGS) -DPHONED_VERSION='"$(PV)"' -DFB_STAMP='"PHSTAMP:$(shell cat $^ | sha1sum | cut -c1-16):$(shell stat -c %Y $^ | sort -n | tail -1)"' -o $@ $(RT)/host.c -lkernel_sys -lpthread
 	echo $(PV) > $(B)/phoned.version
+
+# experimental, opt-in: phoned with owned portrait snapshots (host.c FB_OWNED_PORTRAIT, sdk/runtime/owned_surface.h),
+# built on its own (build/phoned-owned.elf; phoned.elf never has it). OWNED_PORTRAIT_PROVIDER=path/provider.h: the
+# header defining fb_owned_provider() (host.c says what it needs); without one there is no provider, so no app is told
+# it can send. owned_gallery.h is listed for runtime/owned_gallery_provider.h, which includes it.
+# Send it like phoned.elf: make send-owned PS5=<console ip>
+OWNED_PORTRAIT_PROVIDER ?=
+OWNED_DEFS := -DFB_OWNED_PORTRAIT $(if $(OWNED_PORTRAIT_PROVIDER),'-DFB_OWNED_PORTRAIT_PROVIDER="$(abspath $(OWNED_PORTRAIT_PROVIDER))"')
+$(B)/phoned-owned.elf: $(PHONED_SRC) $(RT)/owned_surface.h $(RT)/owned_surface_host.h $(RT)/owned_gallery.h $(B)/owned-mode $(PHONED_GEN) $(OWNED_PORTRAIT_PROVIDER)
+	$(eval PV := $(FB_VER))
+	$(CC) $(CFLAGS) $(OWNED_DEFS) -DPHONED_VERSION='"$(PV)"' -DFB_STAMP='"PHSTAMP:$(shell cat $^ | sha1sum | cut -c1-16):$(shell stat -c %Y $^ | sort -n | tail -1)"' -o $@ $(RT)/host.c -lkernel_sys -lpthread
+$(B)/owned-mode: FORCE
+	@mkdir -p $(B)
+	@echo '$(OWNED_DEFS)' | cmp -s - $@ || echo '$(OWNED_DEFS)' > $@
+owned: $(B)/phoned-owned.elf
+send-owned: $(B)/phoned-owned.elf
+	@test -n "$(PS5)" || { echo "set PS5=<console ip>"; exit 1; }
+	python3 tools/send.py $(PS5) $<
+FORCE:
 
 # the game address tables (game/<version>.txt), checked by phoned for apps (phone_sym): docs/internals.md
 $(B)/gamesyms.h: $(wildcard game/*.txt) tools/gametable.py
@@ -71,4 +92,4 @@ send: $(B)/phoned.elf
 clean:
 	rm -rf $(B)
 
-.PHONY: all send clean check store-app
+.PHONY: all send clean check store-app owned send-owned FORCE

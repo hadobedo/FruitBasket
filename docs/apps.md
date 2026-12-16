@@ -1,23 +1,48 @@
 # Writing an app
 
-An app is a folder with three files:
+Writing JSX? Start with the [React Native SDK](../sdk/react-native/README.md#build-a-standalone-app) and [RN Notes](../examples/rnnotes). The steps below cover C apps.
+
+An app starts with three files and can include a desktop test:
 
 - `Makefile`: two lines
 - `layout.py`: the screens, in Python, run at build time
 - `app.c`: the logic, in C, running on the console
+- `test.c` (optional): [test the app on your PC](desktop.md)
 
-Start from `apps/hello`:
+## Your first app
+
+Use a checkout of this branch. From the repo root, install Make, a C compiler and Python 3 with Pillow and NumPy.
+Copy only [Starter](../apps/starter)'s source files so you start with a fresh build.
 
 ```sh
-cp -r apps/hello apps/myapp
-cd apps/myapp
-# Makefile:  APP := myapp
-# layout.py: App(name='My App', slug='myapp', glyph='audio_play')
-make && make send PS5=192.168.1.x    # run it once
-make release                         # build/install-myapp.elf: installs it, phoned starts it at every boot
+mkdir apps/myapp
+cp apps/starter/{Makefile,layout.py,app.c,test.c} apps/myapp/
 ```
 
-The host (`phoned`) must already be running. Apps never need a game restart.
+In the new Makefile change `APP := starter` to `APP := myapp`. In layout.py change the slug to `myapp`,
+set your name and description, and rename both the app and its home page. Keep the slot and event names for this test.
+
+```sh
+make layout APP=myapp
+make preview APP=myapp PREVIEW_FLAGS=--no-png
+make test APP=myapp
+make check APP=myapp
+```
+
+Open `apps/myapp/build/preview/app.html` for a static preview. The test runs the C code and checks both counts.
+See [desktop tools](desktop.md) for sample data and keyboard tests. For a smaller example see [Hello World](../apps/hello).
+
+For a console build, install the [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk) and set
+`PS5_PAYLOAD_SDK` to its directory. With FruitBasket running, replace the address below with your PS5's.
+
+```sh
+make -C apps/myapp release
+make send APP=myapp PS5=192.168.1.20
+```
+
+The send command runs the app once. For an install that survives a reboot, use
+`apps/myapp/build/install-myapp.elf`. See [publishing](../README.md#publish-your-app).
+The root build discovers every Makefile in `apps/`. Keep private copies out of release builds.
 
 An installed app lives in `/data/fruitbasket/apps/<slug>/`: `app.elf`, `app.json` (name, slug, version, requires),
 optional `icon.bc7`, its log and its own files. `phoned` starts every installed app when it starts and restarts an app that dies (up to
@@ -28,6 +53,25 @@ optional `icon.bc7`, its log and its own files. `phoned` starts every installed 
 The app's start log and `app.json` (`"sdk"`) show which SDK built it (`FB_SDK_VERSION` in `proto.h`).
 For a separate payload, add `-I<FruitBasket>/sdk/runtime` to your compiler flags, replacing `<FruitBasket>` with
 the path to your FruitBasket submodule. Include `fbcode.h`, `proto.h` or `fbgame.h` directly. No copies needed.
+
+## Walk through Starter
+
+[Starter](../apps/starter) counts primes up to 100 or 1000. Open Settings to change the
+limit, then go back and press Count primes.
+
+1. In [layout.py](../apps/starter/layout.py), `@app.screen` builds the main page and
+   `@app.page(1)` builds Settings. Each page puts its buttons directly inside a
+   `look.group` so focus lands on the first button when the page opens. `app.text('limit')`
+   gives the layout a slot to bind and gives C the matching `TXT_LIMIT` in `app_gen.h`.
+2. In [app.c](../apps/starter/app.c), `app_init` loads the limit. Changing it updates the
+   screen and saves the setting. If saving fails, Settings shows “Could not save”.
+3. Count primes copies the current limit into a `phone_job`. The worker counts primes
+   and the completion callback shows the result. The phone shows “Counting...” while
+   the job runs and an error if it can't start.
+
+Run `make test APP=starter` from the repo root. The
+[desktop test](../apps/starter/test.c) opens Settings, checks the save error from the
+desktop settings stub, and checks the count at both limits.
 
 ## layout.py
 
@@ -70,7 +114,9 @@ if __name__ == '__main__':
 | `changes` | What's new in this version. The store uses your release notes instead, so you usually leave this empty. |
 | `credits` | lines shown small and centred at the end of every page, e.g. `['Created by @me on X']`; `credits_color` sets their color |
 | `requires` | `[(what, where)]`: things the app needs, e.g. `[('MVFG', 'github.com/Swordpdf/ps5-mvfg')]`. While `app.c` reports one missing, the app shows a "Needs" screen listing them. |
+| `close_on_exit` | `True`: the app stops when the player leaves it, so it doesn't hold one of the 8 app slots. Off by default. See [Closing when the player leaves](#closing-when-the-player-leaves). |
 | `keep_circle` | Pages where Circle stays with the app instead of going back, e.g. a game page that reads Circle with `phone_pad_state()`. The app leaves the page itself with `phone_page()` (needs FruitBasket 0.2.5). |
+| `circle_int()` | Single-page apps: an int (`INT_CIRCLE_APP`) that turns Circle's "leave the app" off while it's 1, so the app can read Circle with `phone_pad_state()` and go back a step itself. Set it back to 0 wherever there's nothing to go back to. React Native: `screen(app, circle=True)`. |
 
 ### Elements
 
@@ -200,7 +246,9 @@ One list per app. The rows belong to FruitBasket and every app shares them, so t
 Lists need FruitBasket 0.2.9, and the build adds that requirement. On an older FruitBasket the app shows its Needs
 screen. To show something else there, use `list_view(..., required=False)` and check `phone_lists_supported()`.
 
-`apps/listdemo` is a full example. Preview it with `python3 sdk/tools/render.py apps/listdemo --rows 8`.
+[List Demo](../apps/listdemo/app.c) reuses 24 rows for 48 items. Choose **Next page** to switch pages.
+It keeps the selected item on each page and stores tap counts by item ID. Try `make test APP=listdemo`
+or `make preview APP=listdemo PREVIEW_FLAGS='--state filled'`.
 
 A known quirk: the game's D-pad only jumps to rows that are on screen, so wrapping from the top to the bottom of a long
 list can land a row or so short of the last one.
@@ -316,6 +364,8 @@ them with your app's name. Up to 96 per app (more than 32 need FruitBasket 0.2).
 
 ## app.c
 
+See [App calls at a glance](calls.md) for thread rules, host requirements, waits and return values.
+
 ```c
 #include "phone.h"
 #include "app_gen.h"
@@ -330,8 +380,8 @@ once a tick; `CFLAGS += -DPHONE_TICK_S=0.04` in the Makefile (after the include)
 
 | call | what |
 | --- | --- |
-| `phone_int(i, v)`, `phone_text(i, s)` | set a live value, any time |
-| `phone_live()` | 1 while the app is on the phone |
+| `phone_int(i, v)`, `phone_text(i, s)` | set a live value on the app loop, even before registration |
+| `phone_live()` | 1 when the host has the app and the phone is ready |
 | `phone_focused()` | 1 while its grid icon has focus |
 | `phone_shown()` | 1 while the app's screen is on the phone, 0 when not (`PHONE_EV_SHOWN` / `PHONE_EV_HIDDEN` come on each change). -1: the host can't say. 0.2.4 hosts |
 | `phone_card_hotkey(on)` | Triangle on the home screen opens the card app |
@@ -353,6 +403,31 @@ card, `PHONE_EV_SHOWN` / `PHONE_EV_HIDDEN` when the app's screen comes on or goe
 for the screen, like animations, there), `PHONE_EV_GAME` when the game process changes, and `ev | PHONE_EV_LEFT` for Left on an adjustable row.
 
 The rest is plain C on the PS5 payload SDK: sockets, files and threads all work.
+
+### Closing when the player leaves
+
+Apps keep running in the background by default, and that stays the right choice for anything that works while you
+play (a radio, a mod's menu that hooks the game). Only 8 apps run at once, the store included, so an app the player
+only opens now and then can give its slot back instead:
+
+```python
+app = App(..., close_on_exit=True)
+```
+
+Or `CFLAGS += -DPHONE_CLOSE_ON_EXIT=1` in the Makefile. That one also builds with an older SDK, where it does nothing.
+
+- When the player backs out of the app to the home screen, or goes straight to another app, and doesn't come back
+  within 2 seconds, phoned writes the app's `stop` trigger. The app stops the usual way: jobs cancelled, `app_stop`,
+  settings saved. Its icon leaves the home screen and an app that was waiting for a slot can start.
+- It doesn't close when the phone is put away, the game restarts, the host asks apps to register again or a new
+  FruitBasket takes over. `PHONE_EV_HIDDEN` alone never means "closing".
+- It stays stopped. The player starts it again from FruitBasket: Installed, the app, **Start**. A reinstall or the
+  next console boot also starts it.
+- Save what matters as you go (settings save themselves) or in `app_stop`. A fresh start begins at `app_init`.
+- Needs FruitBasket 0.3.0. Older hosts ignore it and the app keeps running, as every app does. The store never closes.
+
+Players can also stop any running app themselves from the app's page in Installed (**Stop**). That uses the same
+`stop` trigger, so an app needs nothing extra for it. Payloads aren't stopped this way: they have their own switch.
 
 ### Settings
 
@@ -590,7 +665,9 @@ its bytes from the game's eboot. Payloads use `fb_sym(pid, name)` from [fbgame.h
 
 ## Limits
 
-- 8 apps at a time
+- 8 apps at a time by default, including the store. More can be installed: the rest wait for a slot, and the player
+  can stop one in Installed to make room (or the app can [close when the player leaves](#closing-when-the-player-leaves)).
+  The experimental 16-app setting needs the new host, mixer and three-page home screen.
 - 6 ints and 10 texts per app (text 3 belongs to the card app only), each text up to 511 bytes. Long text needs
   several labels: FruitBasket's README page splits a README into sections and pages (`apps/fruitbasket`)
 - 96 events per app, 16 pages per single-screen app
@@ -601,7 +678,7 @@ its bytes from the game's eboot. Payloads use `fb_sym(pid, name)` from [fbgame.h
 - 32 bindings per value in a screen (the game overflows past that)
 - Elements stay in place at runtime. Images keep their aspect ratio by default. For movement, draw inside the picture.
 - one home-screen card
-- each of the eight apps can have its own home icon. Other pictures share the borrowed pool
+- the first eight slots can have custom home icons. Extra apps use their glyph. Other pictures share the borrowed pool
 - no entries in the phone's own message list yet. Sound needs FruitBasket 0.2.8 (see [App audio](#app-audio)).
   Game toasts and the keyboard need 0.2.9 (see [Notifications](#notifications), [Text input](#text-input))
 - icons reach the home grid 20–30 frames after the game's own (the grid is patched from the script thread)

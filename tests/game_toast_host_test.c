@@ -13,6 +13,8 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include "proto.h"
+#include "capacity.h"
+#define NAPPS CAP_TABLE
 #include "fbcode.h"
 
 static int g_quiet = 1; static char g_lastlog[512];
@@ -51,7 +53,7 @@ static int sym_done(void) { return g_symsdone; }
 static int g_icon_ok;   // the app "bird" has its home icon in the game
 static int ot_icon(const char *slug, uint64_t *key, uint32_t *member) { if (g_icon_ok && !strcmp(slug, "bird")) { *key = 0x1234; *member = 0x56; return 1; } return 0; }
 static int g_icons = 1;
-static struct { int used, ready; char slug[24]; } A[PH_MAXAPPS];
+static struct { int used, ready; char slug[24]; } A[NAPPS];
 static int g_coming;
 static int ot_icon_pending(int k) { return A[k].used && (!A[k].ready || g_coming) && !g_icon_ok; }
 static char *fb_slurp(const char *p, size_t m, size_t *n) { (void)p; (void)m; (void)n; return NULL; }

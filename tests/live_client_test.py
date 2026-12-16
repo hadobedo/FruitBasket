@@ -38,7 +38,7 @@ def main():
 #define APP_NAME "Demo"
 #define APP_VERSION "1"
 #define APP_GLYPH 0
-#define APP_NEVENTS 0
+#define APP_NEVENTS 1
 #define APP_NPICS 2
 #define APP_NPAGES 1
 #define APP_TABS 0
@@ -71,7 +71,7 @@ static uint32_t g_token = 123, g_app_id, g_caps, g_picture_acks;
 static double now = 3, g_acked, g_live_retry;
 static struct fb_pad_input g_pad;
 static struct ph_reg registration;
-static unsigned chunks, legacy_sleeps, burst_sleeps, last_generation, last_first_byte;
+static unsigned chunks, legacy_sleeps, burst_sleeps, last_generation, last_first_byte, tile_flags;
 static uint8_t received[512];
 static size_t received_size;
 
@@ -102,6 +102,7 @@ static void tx(const void *p, size_t n) {
             last_generation = pic->gen;
             last_first_byte = pic->data[0];
         }
+        if (pic->idx) tile_flags = pic->flags;
         chunks++;
     }
 }
@@ -171,7 +172,7 @@ static void test_live(void) {
     assert(phone_live_picture_supported() && phone_live_picture_visible());
     phone_sync_frames(3);
     assert(g_sync == 2 && !g_frames);   // only the other slot can join a commit
-    assert(chunks == 17 && legacy_sleeps == 17 && !last_generation && last_first_byte == 11);
+    assert(chunks == 17 && !tile_flags && legacy_sleeps == 17 && !last_generation && last_first_byte == 11);
     static uint8_t frame[sizeof original];
     for (unsigned i = 0; i < 300; i++) {
         frame[0] = (uint8_t)i;
@@ -220,11 +221,29 @@ static void test_live(void) {
     assert(!phone_live_picture_visible() && !g_pdata[0]);
     ack(caps, 3);
     assert(!phone_pad_state(&held, &pressed) && !held && !pressed);
+#if PHONE_LIVE_TILES
+    pics_tick(now);
+    assert(!phone_picture(1, art, sizeof art));
+    pics_tick(now + .01);
+    assert(chunks == 50 && tile_flags == PH_PIC_LIVE && g_presend[1] == 2);
+    pics_tick(now + .02);
+    assert(chunks == 50);
+    now += .45;
+    ack(caps, 3);
+    pics_tick(now);
+    assert(chunks == 51 && tile_flags == PH_PIC_LIVE);
+    assert(!phone_picture(1, NULL, 0));
+    pics_tick(now + .01);
+    assert(chunks == 51 && tile_flags == PH_PIC_LIVE);
+    pics_tick(now + .5);
+    assert(chunks == 52 && !tile_flags);
+#endif
+    unsigned before_hide = chunks;
     ack(base | PH_CAP_LIVE_PAGE | PH_CAP_PAD, 3);
     assert(!g_pdata[0] && !phone_live_picture_visible());
     assert(!phone_picture(0, frame, sizeof frame));
     pics_tick(now);
-    assert(chunks == 49);
+    assert(chunks == before_hide);
     struct ph_hdr reset;
     hdr(&reset, PH_RESET, sizeof reset);
     deliver(&reset, sizeof reset);
@@ -260,6 +279,7 @@ int main(void) {
         test_source = work / "live_client.c"
         test_source.write_text(harness, encoding="utf-8")
         for page, pad, extra in ((-1, 0, []), (1, 0, []), (1, 1, []), (1, 1, ["-DAPP_ICON_GLYPH=12"]),
+                                 (1, 1, ["-DPHONE_LIVE_TILES=1"]),
                                  (1, 1, ["-DPHONE_LIVE_OPTIONS=1"]), (1, 0, ["-DPHONE_LIVE_OPTIONS=1"])):
             executable = work / f"client-{page}-{pad}.exe"
             subprocess.run([

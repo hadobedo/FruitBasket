@@ -11,6 +11,8 @@
 #include <sys/types.h>
 #include "copy_bounds.h"
 #include "proto.h"
+#include "capacity.h"
+#define NAPPS CAP_TABLE
 #pragma clang diagnostic ignored "-Wunused-function"
 
 #define PDIR "tests/build/owntex"

@@ -18,8 +18,11 @@ end = source.index('static void grid_tick(', start)
 function = source[start:end]
 harness = r'''
 #include <assert.h>
+#include <string.h>
+int g_gshown;
 #include <stdint.h>
 #include <stddef.h>
+#include "capacity.h"
 #include <stdio.h>
 enum { GN = 1, GCNT, GREQ, GTAB };
 static uint32_t previous, appended;
@@ -48,10 +51,18 @@ static void reset(uint32_t count, uint32_t appends) {
 }
 int main(void) {
     const uint64_t table[2] = {100, 200};
+    reset(0, 0); assert(grid_publish(table, CAP_GRID + 1) == -1 && !writes);
     reset(0, 0); assert(grid_publish(table, 0) == 0 && !writes && !g_gdirty && !g_gpend);
     reset(1, 0); assert(grid_publish(table, 0) == 1 && writes == 3 && !previous && g_gpend);
     reset(0, 1); assert(grid_publish(table, 0) == 1 && writes == 3 && g_gpend); // adopted list removal
     reset(0, 0); assert(grid_publish(table, 1) == 1 && writes == 4 && previous == 1 && g_gpend);
+    // Replacing a page-two app leaves the page-one list unchanged.
+    g_gshown = 1; g_gdirty = 1; g_gpend = 0; writes = 0;
+    assert(grid_publish(table, 1) == 0 && !writes && !g_gpend && !g_gdirty);
+    const uint64_t changed[2] = {100, 201};
+    assert(grid_publish(changed, 1) == 1 && writes == 4 && g_gpend);
+    g_gshown = 0; // same handle values after restarting the game
+    reset(0, 0); assert(grid_publish(changed, 1) == 1 && writes == 4);
     for (int i = 1; i <= 4; ++i) {
         reset(0, 0); fail_write = i;
         assert(grid_publish(table, 1) == -1 && writes == i && g_gdirty && !g_gpend);
@@ -70,5 +81,5 @@ c = out / 'grid_publish_host.c'
 c.write_text(harness, encoding='utf-8')
 exe = out / ('grid_publish_host.exe' if os.name == 'nt' else 'grid_publish_host')
 subprocess.run([args.cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                str(c), *(['-static'] if os.name == 'nt' else []), '-o', str(exe)], check=True)
+                '-I', str(root / 'sdk/runtime'), str(c), *(['-static'] if os.name == 'nt' else []), '-o', str(exe)], check=True)
 subprocess.run([str(exe)], check=True)

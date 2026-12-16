@@ -71,6 +71,46 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.check_call([args.cc, '-std=c11', '-Wall', '-Werror', '-I', str(root / 'sdk/runtime'), src, '-o', exe])
     assert subprocess.check_output([exe]).strip() == b'ok'
 
+# Replay L1 after leaving a page-two app. The game can move the ring without
+# sending another focus event. A pending focus from that app must not win later.
+host = (root / 'sdk/runtime/host.c').read_text()
+def function(name):
+    start = host.index('static void ' + name + '(')
+    return host[start:host.index('\n}', start) + 2]
+replay = r'''
+#include <assert.h>
+#include "home_pages.h"
+#define L(...) ((void)0)
+#define PG_FOCUS_WAIT 0.05
+static int g_pgpage = 2, g_pglayout = 1, g_pgland, g_pgfst, g_pgfocus, g_held = 1;
+static double g_pgft;
+static int g_focus = 1;
+static int count = 2;
+static inline double phone_now(void) { return 0; }
+static inline void pg_pos_set(int pos) {}
+static inline int pg_count(void) { return 2; }
+static int pg_ntiles(void) { return 5; }
+static int pg_list(uint32_t *ids, int max) { return count; }
+static void set_int(int i, int v) { assert(i == 3 && v == 0); }
+''' + function('pages_go') + r'''
+int main(void) {
+    pages_go(-1, 0, "L1");
+    assert(g_pgpage == 1 && g_pgfocus == 1 && !g_focus && !g_held);
+    g_pgpage = 2;
+    pages_go(1, -1, "wrap");
+    assert(g_pgfocus == 0);
+    g_pgpage = 2; count = -1;
+    pages_go(-1, 0, "L1");
+    assert(g_pgfocus == HP_FOCUS_NONE);
+    pages_go(1, 0, "R1");
+    assert(g_pgpage == 2 && g_pgfocus == HP_FOCUS_P2 + 1);
+}
+'''
+with tempfile.TemporaryDirectory() as d:
+    exe = Path(d) / 'replay'
+    subprocess.run([args.cc, '-std=c11', '-I', str(root / 'sdk/runtime'), '-xc', '-', '-o', exe], input=replay, text=True, check=True)
+    subprocess.check_call([exe], cwd=d)
+
 # the C header and the framework agree
 h = (root / 'sdk/runtime/home_pages.h').read_text()
 def define(name): return int(re.search(r'#define %s (\d+)' % name, h).group(1))
@@ -113,6 +153,11 @@ for f in prog.frags:
     for n in parse(f)[1]: walk(n)
 for i in range(fw.PG_SLOTS):
     assert 'PAN_PgTile%d' % i in names
+    # A hidden page-2 tile took Cross on page 1 after L1. Only the home screen
+    # should handle Accept. Tiles report focus without opening a scene.
+    tile = fw._pg_tile(i)
+    assert not any(fw.kids(b, 'FlowOp') or fw.kids(b, 'ScriptEventOp')
+                   for b in fw.kids(fw.behaviors(tile), 'Item')), i
     # each tile's icon value: its images, disc and tile (the game takes 32 bindings per value)
     assert paths.count(fw.PG_ICON(i)) <= 32
 assert len(set(n for n in names if n.startswith('PAN_PgTile'))) == fw.PG_SLOTS   # focusables need distinct names

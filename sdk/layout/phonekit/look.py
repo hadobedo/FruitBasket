@@ -89,7 +89,7 @@ def bar_button(app, name, text_, behaviors, right=False, chevron=False, enabled=
     if enabled is None: k.append(label('TXT_' + name, text_, 'WIDGET_SUBHEADER_TEXT', tlp(), color=LINK, size=pt(17)))
     else: k += [label('TXT_' + name, text_, 'WIDGET_SUBHEADER_TEXT', tlp(), color=LINK, size=pt(17), binding=shown_if(enabled)),
                 label('TXT_%sOff' % name, text_, 'WIDGET_SUBHEADER_TEXT', tlp(), color=GRAY, size=pt(17), binding=shown_if(enabled, off=True))]
-    btn = panel('BTN_%s_%d' % (name, app.current_page), k, LP((pt(30) if chevron else pt(20)) + int(text_w(text_, pt(17))), 80), behaviors,
+    btn = panel('BTN_%s_%s' % (name, app.current_page), k, LP((pt(30) if chevron else pt(20)) + int(text_w(text_, pt(17))), 80), behaviors,
                 binding=enabled_if(enabled) if enabled is not None and not off_selectable else None)
     return stack('STACK_Bar' + ('R' if right else 'L'), [btn], LP(ha='HALIGN_RIGHT' if right else 'HALIGN_LEFT', va='VALIGN_CENTER', m=(0, 0, pt(8), 0) if right else (pt(4), 0, 0, 0)),
                  horizontal=True, padding=0, behaviors=[row_nav()])

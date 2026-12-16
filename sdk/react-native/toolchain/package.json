@@ -1,0 +1,9 @@
+{
+  "dependencies": {
+    "@react-native/codegen": "0.88.1",
+    "esbuild": "0.25.12",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "scheduler": "0.28.0"
+  }
+}

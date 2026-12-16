@@ -16,6 +16,8 @@ Install, update and remove apps and payloads from the phone. Needs a jailbroken 
 
 Browse apps in the Apps tab. Updates, FruitBasket's own included, show up in Installed.
 
+You can install more than 8 apps! Up to 8 run at once, including FruitBasket. If an app says **Waiting**, go to **Installed**, pick a running app and press **Stop**. Its icon disappears but its settings stay. To bring it back, pick it in **Installed** and press **Start**.
+
 Using LeonidaLoader? If GTA VI won't start again after you close it, that comes from LeonidaLoader and ps5debug, not FruitBasket. Restarting the console clears it.
 
 ## Apps
@@ -40,17 +42,13 @@ To add other repos, put their URLs in `/data/fruitbasket/sources.txt`, one per l
 
 ## Make your own apps
 
-Needs the [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk), `python3` (numpy, Pillow) and `nasm`.
+Start with the [FruitBasket SDK](sdk/README.md).
 
-```sh
-make                                  # everything
-make send APP=hello PS5=192.168.1.x   # try an app without installing it
-make repo REPO=../my-repo             # your own repo (push it to GitHub, add it as a source)
-make release                          # FruitBasket.elf
-```
+- [Build your first app in C](docs/apps.md). Try [Starter](apps/starter) on your PC with `make test APP=starter`. You only need Make, Python 3 with NumPy and Pillow, and a C compiler.
+- [Build a React Native app](sdk/react-native/README.md) with [RN Notes](examples/rnnotes). You’ll need a separate toolchain.
 
-Start with [docs/apps.md](docs/apps.md) and `apps/hello`. Also: [pages and tabs](docs/pages.md),
-[payload menus](docs/menus.md), [the store](docs/store.md), [internals](docs/internals.md).
+For the full build, install the [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk) and NASM too.
+Run `make release` for FruitBasket and the bundled installers. See [the store](docs/store.md) to host your own repo.
 
 ## Publish your app
 
@@ -70,6 +68,7 @@ README page too. Details, and payloads without a phone app, in [docs/store.md](d
 - Sword_PDF for [ps5-mvfg](https://github.com/mastersword64/ps5-mvfg)
 - [Bentley734](https://github.com/Bentley734) for fixes ([#1](https://github.com/hadobedo/FruitBasket/pull/1), [#2](https://github.com/hadobedo/FruitBasket/pull/2), [#4](https://github.com/hadobedo/FruitBasket/pull/4)), live pages with DualSense input ([#9](https://github.com/hadobedo/FruitBasket/pull/9)), and Digamma in the store plus the idea for keeping Circle in apps ([#11](https://github.com/hadobedo/FruitBasket/pull/11)), and the LeonidaLoader fix ([#10](https://github.com/hadobedo/FruitBasket/pull/10))
 - [Simple Icons](https://simpleicons.org) (CC0), [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk)
+- The SDK uses [React Native](https://github.com/facebook/react-native), [Hermes](https://github.com/facebook/hermes), [Yoga](https://github.com/facebook/yoga) and [Mbed TLS](https://github.com/Mbed-TLS/mbedtls)
 - Made by [Nick's Works](https://x.com/Nicks_Works) (me!)
 
 GPL-3.0 ([LICENSE](LICENSE)).

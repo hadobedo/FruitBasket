@@ -6,8 +6,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define FB_VERSION  "0.2.9"
-#define FB_SDK_VERSION "0.2.9"
+#define FB_VERSION  "0.3.0"
+#define FB_SDK_VERSION "0.3.0"
 #ifndef FB_ROOT
 #define FB_ROOT     "/data/fruitbasket"
 #endif
@@ -87,7 +87,7 @@ struct ph_hdr { uint8_t type, ver; uint16_t len; uint32_t token; char slug[24]; 
 struct ph_reg { struct ph_hdr h; char name[48]; uint8_t glyph, nev, card, card_art; uint32_t screen_size; uint32_t ev[PH_MAXEV];
                 uint8_t npics, pad[3]; uint32_t build; uint64_t pic_key[PH_MAXPICS]; uint32_t pic_size[PH_MAXPICS]; uint16_t pic_w[PH_MAXPICS], pic_h[PH_MAXPICS]; uint8_t pic_fmt[PH_MAXPICS];
                 uint8_t npages, tabs, flags, live_page; uint32_t page_size[PH_MAXPAGES];   // tabs: L1 / R1 cycle pages 0..tabs-1 (App tab_hotkey; 0: none)
-                uint8_t nev_ext, pad3[3]; uint32_t ev_ext[PH_MAXEV_ALL - PH_MAXEV];   // events 32..: appended (an older host reads the part before)
+                uint8_t nev_ext, flags2, pad3[2]; uint32_t ev_ext[PH_MAXEV_ALL - PH_MAXEV];   // events 32..: appended (an older host reads the part before); flags2: PH_REG2_*
                 char version[16]; };   // the app's version (layout.py; FruitBasket's Installed: phoned/apps), appended after the events
 #define PH_REG_V3 offsetof(struct ph_reg, nev_ext)   // the registration without the extension (older clients)
 // build: a hash of the app's default screen (its variants share it; 0 = not tracked). The game keeps the first
@@ -98,6 +98,9 @@ struct ph_reg { struct ph_hdr h; char name[48]; uint8_t glyph, nev, card, card_a
 #define PH_REG_ICON      0x10  // last picture is the static home icon, pad[0] its fallback glyph
 #define PH_REG_OPTIONS   0x80  // capture Options on the live pad page
 #define PH_REG_LIVE_PAD  0x08  // also send controller samples on that page
+// flags2 (0.3.0 hosts read it; it was padding, so an older client sends 0 and an older host never looks):
+#define PH_REG2_CLOSE_ON_EXIT 0x01  // the player leaving the app (the home screen or another app, the phone still out) stops it
+                                    // (phoned writes its <dir>/stop); FruitBasket's Start runs it again. Not FruitBasket itself
 // pictures: key = the texture's 64-bit key, w x h, fmt (0x62 BC7) and size of the encoded pixels; sent in PIC chunks
 // card: 1 = the app wants the home-screen card (it shows its text 0, text 1, int 0 of int 1), | 2 = with transport buttons
 // (play/pause shows bit 0 of int 2 as playing; they arrive as events PH_EV_CARD + 0 prev, 1 play/pause, 2 next);
@@ -155,6 +158,18 @@ enum { PH_TOAST = 34, PH_TOASTACK };   // app -> host, host -> app (after PH_ROW
 #define PH_TOASTLEN 256        // each text with the NUL
 struct ph_toast { struct ph_hdr h; uint32_t id, flags, duration_ms, pad; char text[2][PH_TOASTLEN]; };   // title, body (help: text[0])
 struct ph_toastack { struct ph_hdr h; uint32_t id; int32_t status; int32_t game, pad; };
+// Owned portrait snapshots (experimental, opt-in; owned_surface.h has the messages and both ends). Only the numbers
+// live here so nothing else takes them. No host sets PH_CAP_OWNED until it has a real provider.
+#define PH_CAP_OWNED      0x8000
+enum { PH_OWN_BEGIN = 36, PH_OWN_CHUNK, PH_OWN_CANCEL,   // app -> host
+       PH_OWN_STATUS };                                  // host -> app
+// PICS_SHOWN (PH_CAP_PICS_SHOWN hosts, FruitBasket 0.3.0): host -> app after every ack, and as soon as a picture's new
+// pixels are painted. Bit i of shown: picture i is in its game texture now, gen[i] the generation painted there
+// (phone_picture's; 0 = the registered image). Lets an app keep a picture hidden until its new pixels are on screen
+// (phone_picture_shown). An older app ignores the message.
+#define PH_CAP_PICS_SHOWN 0x10000
+enum { PH_PICS_SHOWN = 40 };   // host -> app (after PH_OWN_*)
+struct ph_pics_shown { struct ph_hdr h; uint32_t shown; uint8_t gen[PH_MAXPICS]; };
 enum { PH_TOAST_OK = 0, PH_TOAST_LIMITED, PH_TOAST_BUSY,   // taken / one per 2 s / another one is on its way
        PH_TOAST_OFF, PH_TOAST_NOGAME, PH_TOAST_BAD };      // off on this host (or for this game) / no game, or its hooks aren't in / no text
 

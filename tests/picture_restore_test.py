@@ -7,10 +7,10 @@ host = open('sdk/runtime/host.c').read()
 pic = host[host.index('struct pic {'):host.index('} pic[PH_MAXPICS]')] + '};'
 functions = host[host.index('static int pic_paint('):host.index('static void launch_note(')]
 stubs = r'''
-#define PH_MAXAPPS 2
+#define NAPPS 2
 #define PH_MAXPICS 1
 #define PH_CHUNK 4096
-static struct app { int used, npics, live_picture, shown; char slug[24]; struct pic pic[1]; } A[PH_MAXAPPS];
+static struct app { int used, npics, live_picture, shown; char slug[24]; struct pic pic[1]; } A[NAPPS];
 enum { SIZE = 8192 };
 static const uint64_t backing[] = {0x100000, 0x200000};
 static uint8_t pixels[2][SIZE];
@@ -26,7 +26,7 @@ static int txp(uint64_t p) { (void)p; return 0; }
 static void tex_probe(void) {}
 static int pic_shared(uint64_t key) { return key == 2; }
 static struct pic *pic_other(uint64_t key, const struct app *except) {
-    for (int i = 0; i < PH_MAXAPPS; i++) if (&A[i] != except && A[i].used && A[i].npics && A[i].pic[0].key == key) return &A[i].pic[0];
+    for (int i = 0; i < NAPPS; i++) if (&A[i] != except && A[i].used && A[i].npics && A[i].pic[0].key == key) return &A[i].pic[0];
     return NULL; }
 static int pic_painted_by_other(const struct pic *p, const uint8_t first[16]) { (void)p; (void)first; return 0; }
 static int tex_taken(uint64_t tex, const struct pic *self) { (void)tex; (void)self; return 0; }

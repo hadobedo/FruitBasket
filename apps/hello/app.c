@@ -8,9 +8,9 @@ static int g_taps; static double g_start;
 
 static void show_taps(void) {
     char b[64]; snprintf(b, sizeof b, "%d of 10", g_taps);
-    phone_text(1, b);
-    phone_int(0, g_taps < 10 ? g_taps : 10); phone_int(1, 10);   // meter: value / maximum
-    phone_int(2, g_taps >= 10);                                   // the "Ten taps" line's alpha
+    phone_text(TXT_TAPS, b);
+    phone_int(INT_TAPS, g_taps < 10 ? g_taps : 10); phone_int(INT_TARGET, 10);   // meter: value / maximum
+    phone_int(INT_GOAL, g_taps >= 10);                                   // the "Ten taps" line's alpha
 }
 
 void app_init(void) { show_taps(); }
@@ -19,7 +19,7 @@ void app_tick(double now) {
     if (!g_start) g_start = now;
     int s = (int)(now - g_start); char b[64];
     snprintf(b, sizeof b, "%d:%02d", s / 60, s % 60);
-    phone_text(0, b);                  // sent only when it changes (once a second)
+    phone_text(TXT_UPTIME, b);                  // sent only when it changes (once a second)
 }
 
 void app_event(int ev) {

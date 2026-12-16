@@ -12,20 +12,21 @@ enum { OT_SUBMIT, OT_RETIRE, OT_SNAPSHOT };
 // app.icon_texture (the store's welcome logo, About pages) uses the same name as
 // its tile. Resolve the SDK placeholder before the screen enters the screen cache.
 // In legacy mode emit only TiledTextureId. A UIImage must never have both sources.
-static int icon_fields(en *node, const char *name) {
+// owned: the app has a painted icon slot (capacity.h CAP_ICONS: app slots past it show their glyph, as with icons off).
+static int icon_fields(en *node, const char *name, int owned) {
     int found = 0;
     for (unsigned i = 0; i < node->nk; i++) {
         en *c = node->kid[i];
         if (!e_is(c, 'S', "TextureDictionary", 17) || !e_text_is(c, "fruitbasket_xx", 14) ||
             i + 1 == node->nk || !e_is(node->kid[i+1], 'S', "Texture", 7) || !e_text_is(node->kid[i+1], "fruitbasket_xx", 14)) {
-            found |= icon_fields(c, name); continue;
+            found |= icon_fields(c, name, owned); continue;
         }
         found = 1;
-        if (!g_icons) {
+        if (!owned) {
             c->name = "TiledTextureId"; c->nlen = 14;
             memmove(node->kid+i+1, node->kid+i+2, (node->nk-i-2)*sizeof(en *)); node->nk--;
         }
-        for (int j = 0; j <= g_icons; j++) {
+        for (int j = 0; j <= owned; j++) {
             en *b = node->kid[i+j]->kid[0];
             b->raw = (const uint8_t *)name; b->rawlen = strlen(name) + 1;
         }
@@ -34,7 +35,8 @@ static int icon_fields(en *node, const char *name) {
 }
 static void icon_screen(struct app *a, int k) {
     if (!a->npics || !a->pic[a->npics-1].icon) return;
-    const char *name = g_icons ? ICONS[k].name : GLYPH_NAMES[a->pic[a->npics-1].legacy];
+    int owned = g_icons && k >= 0 && k < CAP_ICONS;
+    const char *name = owned ? ICONS[k].name : GLYPH_NAMES[a->pic[a->npics-1].legacy];
     uint32_t lengths[PH_MAXPAGES], n = 0;
     uint8_t *out = malloc(a->ssize + 4096), *work = edit_workspace();
     if (!out || !work) goto fail;
@@ -45,14 +47,14 @@ static void icon_screen(struct app *a, int k) {
         if (!root || e_parse(a->screen+a->poff[i], a->psz[i], root, &top)) goto fail;
         // The game caches layouts by root name. A different slot or the kill
         // switch can give the same build a different image source this session.
-        if (icon_fields(root, name)) {
+        if (icon_fields(root, name, owned)) {
             en *screen = e_skid(root, "UIScreen", 8, -1);
             en *field = screen ? e_skid(screen, "Name", 4, -1) : NULL;
             en *b = field && field->nk == 1 ? field->kid[0] : NULL;
             if (!b || b->kind != 'B' || !b->rawlen || b->raw[b->rawlen-1]) goto fail;
             uint8_t *tag = e_alloc(b->rawlen + 2); if (!tag) goto fail;
             memcpy(tag, b->raw, b->rawlen-1);
-            tag[b->rawlen-1] = 'i'; tag[b->rawlen] = g_icons ? '1'+k : '0'; tag[b->rawlen+1] = 0;
+            tag[b->rawlen-1] = 'i'; tag[b->rawlen] = owned ? '1'+k : '0'; tag[b->rawlen+1] = 0;
             b->raw = tag; b->rawlen += 2;
         }
         W.o = out + n; W.n = W.nn = 0; W.cap = a->ssize + 4096 - n;
@@ -103,9 +105,9 @@ struct ot_area {
     struct ot_id id;
     uint32_t tile, reserved[9];
     struct ot_snapshot snap;
-    struct ot_slot slot[PH_MAXAPPS];
+    struct ot_slot slot[CAP_ICONS];
 };
-_Static_assert(sizeof ICONS / sizeof *ICONS == PH_MAXAPPS && sizeof ICON_BLOCKS / sizeof *ICON_BLOCKS == 4096, "icon palette");
+_Static_assert(sizeof ICONS / sizeof *ICONS == CAP_ICONS && sizeof ICON_BLOCKS / sizeof *ICON_BLOCKS == 4096, "icon palette");
 _Static_assert(sizeof(struct ot_record) == 128 && offsetof(struct ot_record, result) == 48 &&
                offsetof(struct ot_record, serial) == 60 && sizeof(struct ot_entry) == 0x108 &&
                offsetof(struct ot_entry, worker) == 0xf8 && offsetof(struct ot_entry, retire) == 0x104, "owntex.asm");
@@ -117,9 +119,9 @@ static struct {
     double next, grace, wait, refresh;
     int pending, blocked, stopping;
     uint32_t serial;
-    struct ot_record r[PH_MAXAPPS];
-    uint8_t ready[PH_MAXAPPS], closing[PH_MAXAPPS], failed[PH_MAXAPPS];
-    uint8_t inherited[PH_MAXAPPS], lost[PH_MAXAPPS];
+    struct ot_record r[CAP_ICONS];
+    uint8_t ready[CAP_ICONS], closing[CAP_ICONS], failed[CAP_ICONS];
+    uint8_t inherited[CAP_ICONS], lost[CAP_ICONS];
 } ot;
 
 // As in the single-picture test, gate process copies on both sides. Never fall
@@ -151,17 +153,17 @@ static uint32_t ot_rdw(uint64_t a) { uint32_t v = 0; ot_dr(a, &v, 4); return v; 
 static int ot_w32(uint64_t a, uint32_t v) { return ot_dw(a, &v, 4); }
 static int ot_w64(uint64_t a, uint64_t v) { return ot_dw(a, &v, 8); }
 
-// 0x6af6d4d, the global map. A failed read is never a miss.
-static int ot_store(int k, uint32_t *handle) {
+// 0x6af6d4d, the global map. A failed read is never a miss. (By key: the gallery's other names use it too.)
+static int ot_store_key(uint64_t key, uint32_t *handle) {
     uint32_t n, i, capacity;
     uint64_t heads = ot_rq(0xeb92438), nodes = ot_rq(0xeb92428);
     if (ot_dr(0xeb92430, &capacity, 4) || !capacity || capacity > OT_INVALID) return -1;
-    if (!txp(heads) || !txp(nodes) || ot_dr(0xeb92440, &n, 4) || !n || ot_dr(heads + ICONS[k].key % n * 4, &i, 4)) return -1;
+    if (!txp(heads) || !txp(nodes) || ot_dr(0xeb92440, &n, 4) || !n || ot_dr(heads + key % n * 4, &i, 4)) return -1;
     for (int depth = 0; depth < 128; depth++) {
         struct { uint64_t key; uint32_t value, next; } row;
         if (i == UINT32_MAX) return 0;
         if (i >= capacity || ot_dr(nodes + 16ull * i, &row, sizeof row)) return -1;
-        if (row.key == ICONS[k].key) {
+        if (row.key == key) {
             uint32_t type;
             if (ot_dr(0xeb923bc, &type, 4)) return -1;
             *handle = (type & 63) << 22 | (row.value & OT_INVALID);
@@ -171,22 +173,24 @@ static int ot_store(int k, uint32_t *handle) {
     }
     return -1;
 }
-static uint64_t ot_member(int k, uint32_t handle) {
+static int ot_store(int k, uint32_t *handle) { return ot_store_key(ICONS[k].key, handle); }
+static uint64_t ot_member_key(uint64_t key, uint32_t member, uint32_t handle) {
     uint32_t h, stride;
-    if ((handle & OT_INVALID) == OT_INVALID || ot_store(k, &h) != 1 || h != handle) return 0;
+    if ((handle & OT_INVALID) == OT_INVALID || ot_store_key(key, &h) != 1 || h != handle) return 0;
     uint64_t slots = ot_rq(0xeb923e8);
     if (!txp(slots) || ot_dr(0xeb923f0, &stride, 4) || stride < 8) return 0;
     uint64_t d = ot_rq(slots + (uint64_t)(h & OT_INVALID) * stride);
     uint16_t count;
     if (!txp(d) || ot_dr(d + 0x28, &count, 2) || count != 1) return 0;
     uint64_t keys = ot_rq(d + 0x20), members = ot_rq(d + 0x30);
-    if (!txp(keys) || !txp(members) || ot_rdw(keys) != ICONS[k].member) return 0;
+    if (!txp(keys) || !txp(members) || ot_rdw(keys) != member) return 0;
     return ot_rq(members);
 }
+static uint64_t ot_member(int k, uint32_t handle) { return ot_member_key(ICONS[k].key, ICONS[k].member, handle); }
 
 static int ot_icon(const char *slug, uint64_t *key, uint32_t *member) {   // game toasts show it (only while it's in the gallery: ready)
     if (!g_icons) return 0;
-    for (int k = 0; k < PH_MAXAPPS; k++)
+    for (int k = 0; k < CAP_ICONS; k++)
         if (ot.ready[k] && !ot.closing[k] && !ot.failed[k] && !strncmp(ot.r[k].slug, slug, sizeof ot.r[k].slug)) {
             *key = ICONS[k].key; *member = ICONS[k].member; return 1;   // (the dictionary and the texture share the name)
         }
@@ -208,7 +212,7 @@ static void ot_show(int k, int show) {
     OT_LOG("%s: tile=%x (%s)", a->slug, id, show && g_icon_tile ? ICONS[k].name : "glyph");
 }
 static void ot_recheck(void) {
-    for (int k = 0; k < PH_MAXAPPS; k++) { ot.ready[k] = 0; ot_show(k, 0); }
+    for (int k = 0; k < CAP_ICONS; k++) { ot.ready[k] = 0; ot_show(k, 0); }
     ot.next = ot.refresh = 0;
 }
 static void ot_block(const char *why) {
@@ -255,7 +259,7 @@ static void ot_attach(void) {
         ot_dr(id.at, &check, sizeof check) || memcmp(&check, &id, sizeof id)) return ot_block("invalid inventory");
     ot.id = id;
     g_icon_tile = g_icons && ot_rdw(id.at + offsetof(struct ot_area, tile)) == 1;
-    for (int k = 0; k < PH_MAXAPPS; k++) {
+    for (int k = 0; k < CAP_ICONS; k++) {
         struct ot_record *r = &ot.r[k];
         if (ot_dr(ot_slot(k), r, sizeof *r)) return ot_block("unreadable receipt");
         if (!r->serial) continue;
@@ -277,7 +281,7 @@ static void ot_reserve(void) {
     struct ot_record empty = {0};
     if (ot_dw(id.at, &id, sizeof id) || ot_w32(id.at + offsetof(struct ot_area, tile), g_icon_tile))
         return ot_block("arena header failed");
-    for (int k = 0; k < PH_MAXAPPS; k++)
+    for (int k = 0; k < CAP_ICONS; k++)
         if (ot_dw(id.at + offsetof(struct ot_area, slot) + k * sizeof(struct ot_slot), &empty, sizeof empty))
             return ot_block("arena initialization failed");
     int fd = open(OT_FILE, O_WRONLY | O_CREAT | O_EXCL, 0666);   // /data does not support link()
@@ -335,6 +339,7 @@ static void ot_dds(uint8_t *out, const uint8_t *pixels) {
     for (int i = 0; i < 4096; i++) memcpy(out + 128 + 16*i, pixels + 16*ICON_BLOCKS[i], 16);
 }
 static struct pic *ot_picture(int k) {
+    if (k < 0 || k >= CAP_ICONS) return NULL;   // (no painted slot: its glyph)
     struct app *a = &A[k];
     if (!g_icons || ot.stopping || !a->used || !a->ready || !a->fallback || !a->npics) return NULL;
     struct pic *p = &a->pic[a->npics-1];
@@ -344,12 +349,14 @@ static struct pic *ot_picture(int k) {
 // ICON_BASE + k. Only while the icon path works this game (the tile layout is ours, the manager is there, nothing
 // blocked or failed); grid_tick waits FO_HOLD_MAX at most.
 static int ot_icon_pending(int k) {   // game toasts: app k has a home icon that isn't in yet (its screen or pictures still arriving, or the icon being made)
+    if (k < 0 || k >= CAP_ICONS) return 0;
     struct app *a = &A[k];
     if (!g_icons || !ot_proc || ot.blocked || ot.stopping || !ot.manager || !(g_icon_tile || g_icon_edit > 0)) return 0;
     if (!a->used || ot.failed[k] || ot.ready[k]) return 0;
     return !a->ready || (a->fallback && a->npics && a->pic[a->npics - 1].icon);
 }
 static int ot_icon_coming(int k) {
+    if (k < 0 || k >= CAP_ICONS) return 0;
     if (!g_icons || !ot_proc || ot.blocked || ot.stopping || !ot.manager || !(g_icon_tile || g_icon_edit > 0)) return 0;
     if (ot.ready[k] || ot.failed[k] || ot.closing[k]) return 0;
     return ot_picture(k) != NULL && A[k].id != ICON_BASE + (uint32_t)k;
@@ -378,7 +385,7 @@ static int ot_same(const struct ot_record *r, const struct ot_record *s) {
 }
 static int ot_count(void) {
     int n = 0;
-    for (int k = 0; k < PH_MAXAPPS; k++) n += ot.r[k].serial != 0;
+    for (int k = 0; k < CAP_ICONS; k++) n += ot.r[k].serial != 0;
     return n;
 }
 static void ot_clear(int k) {
@@ -394,7 +401,7 @@ static void ot_reconcile(const struct ot_snapshot *s, double t) {
         memset(ot.failed, 0, sizeof ot.failed);
         OT_LOG("manager=%lx free=%d/64 active=%d/128", (unsigned long)s->r.manager, available, s->r.index);
     }
-    for (int k = 0; k < PH_MAXAPPS; k++) {
+    for (int k = 0; k < CAP_ICONS; k++) {
         struct ot_record *r = &ot.r[k];
         struct pic *p = ot_picture(k);
         uint64_t at = ot_slot(k);
@@ -502,12 +509,30 @@ static void ot_reconcile(const struct ot_snapshot *s, double t) {
         ot_start(start, ot_picture(start), &s->r);
     }
 }
+// The gallery manager and its companion, as the adapter checks them (-1: a read failed).
+static int ot_gallery_pair(uint64_t *m, uint64_t *peer) { return ot_dr(OT_COMPANION, peer, 8) || ot_dr(OT_MANAGER, m, 8) ? -1 : 0; }
+// The gallery's other user (the opt-in owned portrait provider, host.c FB_OWNED_PORTRAIT_PROVIDER) asks before each
+// request it posts on the same channel (which itself takes one request at a time). -1: the icon path isn't up this
+// game or is blocked (post nothing); 1: not now, for a submit only (an icon snapshot is out, or an icon is on its way,
+// being retired or still wants an entry; its snapshots and retirements go on, or icons short of entries would wait on
+// it forever); 0: go. *wanted: free entries the painted icons still want (no receipt yet).
+static int ot_gallery_turn(int submit, int *wanted) {
+    int n = 0, moving = 0;
+    for (int k = 0; k < CAP_ICONS; k++) {
+        struct pic *p = ot_picture(k);
+        if (!ot.r[k].serial) n += p && !ot.failed[k];
+        else moving |= !ot.ready[k] || ot.closing[k];
+    }
+    if (wanted) *wanted = n;
+    if (!ot_proc || ot.blocked) return -1;
+    return submit && (ot.pending || n || moving);
+}
 static void ot_tick(double t) {
     if (!ot_proc || ot.blocked || t < ot.next) return;
     if (!ot_game_ok()) { ot_recheck(); ot_proc = 0; return; }
     ot.next = t + (ot.stopping ? .01 : .04);
     int need = ot.pending || t >= ot.refresh, wanted = 0;
-    for (int k = 0; k < PH_MAXAPPS; k++) {
+    for (int k = 0; k < CAP_ICONS; k++) {
         struct pic *p = ot_picture(k);
         struct ot_record *r = &ot.r[k];
         if (!r->serial && !A[k].used) ot.failed[k] = 0;
@@ -519,10 +544,10 @@ static void ot_tick(double t) {
     }
     if (!wanted && !ot_count() && !ot.pending) return;
     uint64_t m, peer;
-    if (ot_dr(OT_COMPANION, &peer, 8) || ot_dr(OT_MANAGER, &m, 8)) { ot_recheck(); return; }
+    if (ot_gallery_pair(&m, &peer)) { ot_recheck(); return; }
     if (!txp(peer) || !txp(m)) {
         if (ot.manager) { OT_LOG("manager unavailable, using glyphs"); ot_recheck(); ot.manager = 0; }
-        if (!peer || !m) for (int k = 0; k < PH_MAXAPPS; k++) if (ot.r[k].serial) ot.lost[k] = 1;
+        if (!peer || !m) for (int k = 0; k < CAP_ICONS; k++) if (ot.r[k].serial) ot.lost[k] = 1;
         return;
     }
     if (m != ot.manager || peer != ot.companion) {

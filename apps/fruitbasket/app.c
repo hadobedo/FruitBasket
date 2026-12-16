@@ -22,6 +22,7 @@
 #include "fbutil.h"
 #include "audio_settings.h"
 #include "fbcode.h"   // fb_toast_ex: a toast with another app's icon
+#include "capacity.h" // phoned/capacity: why an app isn't running or isn't on the home screen (cap_status_app)
 #define vercmp fb_vercmp
 #define json_str fb_json_str
 
@@ -76,12 +77,18 @@ static void copy(char *d, size_t n, const char *s) { snprintf(d, n, "%s", s); }
 // ---- sources ----
 static uint32_t fnv(const char *s) { uint32_t h = 2166136261u; while (*s) h = (h ^ (uint8_t)*s++) * 16777619u; return h; }
 static void add_source(const char *u) {
-    while (*u == ' ' || *u == '\t') u++;
+    // one sources.txt line: skip blank lines (also CRLF / whitespace-only), comments, and lines with no scheme or host
+    // ("://x", "https://", "https:///x")
+    while (*u == ' ' || *u == '\t' || *u == '\r' || *u == '\n') u++;
     if (!*u || *u == '#' || g_nsrc == MAXSRC) return;
-    char url[200]; snprintf(url, sizeof url, "%s%s", strstr(u, "://") ? "" : "https://", u);
-    size_t n = strlen(url); while (n && (url[n - 1] == ' ' || url[n - 1] == '\r' || url[n - 1] == '\n')) url[--n] = 0;
-    while (n && url[n - 1] == '/') url[--n] = 0;
-    char shown[200]; const char *h = strstr(url, "://") + 3; copy(shown, sizeof shown, h);
+    char line[200]; size_t n = strcspn(u, "\r\n"); if (n >= sizeof line) n = sizeof line - 1;
+    memcpy(line, u, n); line[n] = 0; while (n && (line[n - 1] == ' ' || line[n - 1] == '\t')) line[--n] = 0;
+    const char *sep = strstr(line, "://"); if (sep == line) return;
+    char url[200]; snprintf(url, sizeof url, "%s%s", sep ? "" : "https://", line);
+    char *hs = strstr(url, "://"); if (!hs) return;
+    hs += 3; if (!*hs || *hs == '/' || *hs == ' ' || *hs == '\t') return;
+    n = strlen(url); while (n > (size_t)(hs - url) + 1 && url[n - 1] == '/') url[--n] = 0;
+    char shown[200]; const char *h = hs; copy(shown, sizeof shown, h);
     // a GitHub repo page (github.com/<user>/<repo>[/tree/<branch>]): its files, from raw.githubusercontent.com
     // (HEAD: the default branch)
     char own[64], rep[64], br[64] = "HEAD", raw[200];
@@ -148,10 +155,12 @@ static int host_has(const char *word) {   // the running phoned's abilities (pho
     if (v) { strtok_r(v, " \n", &sv); for (char *w; !has && (w = strtok_r(NULL, " \n", &sv)); ) has = !strcmp(w, word); free(v); }
     return has;
 }
+static int cap_full(const char *slug, int *limit);   // (phoned/capacity: below)
 static int host_hot(void) { return host_has("hot"); }     // phoned: a newer one takes over while the game runs
 static int host_apps(void) { return host_has("apps"); }   // app updates show at once; FruitBasket's own once you leave it
 static int host_live(void) { return host_has("live"); }   // payloads marked Update: live are swapped mid-game
 static int live_payload(const char *upd) { return !strcmp(upd, "live") && host_live(); }   // swapped mid-game (host.c payload_update)
+static int host_start(void) { return host_has("start"); } // stopped apps listed (phoned/capacity: stopped), Start runs them again
 #define put fb_put
 static void json_put(FILE *f, const char *key, const char *v, int last) {
     fprintf(f, " \"%s\": \"", key); for (; *v; v++) { if (*v == '"' || *v == '\\') fputc('\\', f); if ((unsigned char)*v >= ' ') fputc(*v, f); }
@@ -275,6 +284,8 @@ static int install_one(const struct pkg *p) {   // 0: installed
         snprintf(jp, sizeof jp, "%s/pending", dir); FILE *f = fopen(jp, "w"); if (f) fclose(f);
         status("%s %s installed \xc2\xb7 %s", p->name, p->version, host_apps() ? "it updates once you leave it" : "restart the game to use it"); return 0;
     }
+    int lim = 0;
+    if (cap_full(p->slug, &lim)) { status("%s %s installed \xc2\xb7 all %d app slots are in use. It should start once there's room", p->name, p->version, lim); return 0; }   // (phoned starts it then)
     if (launch(path)) status("%s %s installed \xc2\xb7 it starts with FruitBasket", p->name, p->version);
     else status("%s %s installed", p->name, p->version);
     return 0;
@@ -342,14 +353,21 @@ static void *worker(void *arg) {
         if (!g_fail[0]) status(g_nall == 1 ? "1 app updated" : "%d apps updated", g_nall);
         if (!g_fail[0] && g_nall > 1) { char b[64]; snprintf(b, sizeof b, "%d apps updated", g_nall); app_toast(APP_SLUG, "FruitBasket", b); }
     } else if (g_job_install) install(&g_job); else refresh();
-    g_busy = 0; g_dirty = 1; return NULL;
+    return NULL;
+}
+static void job_done(void *result, int outcome, void *arg) {
+    (void)result; (void)outcome; (void)arg;
+    g_busy = 0; g_dirty = 1;
+}
+static int queue_job(void) {
+    g_busy = 1;
+    if (phone_job(worker, NULL, job_done) < 0) { g_busy = 0; status("Couldn't start"); return -1; }
+    return 0;
 }
 static int start_job(const struct pkg *p) {
     if (g_busy) { status(g_job_install ? "Wait for %s to finish" : "Wait for the check to finish", g_job.name); return -1; }
     g_job_install = p != NULL; if (p) { g_job = *p; copy(g_subject, sizeof g_subject, p->slug); }
-    g_busy = 1; pthread_t t;
-    if (pthread_create(&t, NULL, worker, NULL)) { g_busy = 0; status("Couldn't start"); return -1; }
-    pthread_detach(t); return 0;
+    return queue_job();
 }
 
 // ---- installed apps ----
@@ -364,6 +382,42 @@ static void stale_load(void) {
 static int stale(const char *slug) {   // updated, the game still shows the old build (phoned/stale; FruitBasket itself: its pending)
     struct stat st; if (!strcmp(slug, APP_SLUG) && !stat(FB_APPS "/" APP_SLUG "/pending", &st)) return 1;
     for (int i = 0; i < g_nstale; i++) if (!strcmp(g_stale[i], slug)) return 1; return 0; }
+// phoned/capacity (host.c, capacity.h): apps phoned turned away while full, didn't start, or has no room for on the home
+// screen. Read at most once a second (the main loop's copy: render). Older phoneds don't write it: nothing is shown then.
+static char *g_cap; static double g_capt = -10;
+static const char *cap_file(void) {
+    double t = phone_now();
+    if (t - g_capt >= 1) { g_capt = t; free(g_cap); g_cap = host_has("cap") ? slurp(FB_ROOT "/phoned/capacity", CAP_STATUS_MAX) : NULL; }
+    return g_cap;
+}
+static int cap_full(const char *slug, int *limit) {   // every slot in use now (FruitBasket's own included). Any thread: reads its own copy
+    char *s = host_has("cap") ? slurp(FB_ROOT "/phoned/capacity", CAP_STATUS_MAX) : NULL; const char *u = s ? strstr(s, "\nused ") : NULL;
+    char st[8], w[16], why[16]; int lim = 0; cap_status_app(s, "", st, w, &lim, why);
+    int full = u && lim > 0 && atoi(u + 6) >= lim; free(s);
+    if (full) {
+        char *apps = slurp(FB_ROOT "/phoned/apps", 4096);
+        full = apps && !cap_registered(apps, slug);   // let the host decide if the list is unavailable
+        free(apps);
+    }
+    if (limit) *limit = lim;
+    return full;
+}
+// slug's line from phoned/capacity, for people: short (the row's right column) or long (its page). NULL: nothing to say
+static const char *cap_text(const char *slug, int full) {
+    char st[8], why[16], wl[16]; int lim = 0;
+    if (!cap_status_app(cap_file(), slug, st, why, &lim, wl)) return NULL;
+    if (!strcmp(st, "stopped")) return full ? "Stopped \xc2\xb7 Start runs it again" : "Stopped";   // (it stopped, or was stopped: Start / Stop below)
+    if (!strcmp(st, "failed")) return full ? (host_start() ? "Couldn't start \xc2\xb7 press Start to try again" : "Couldn't start \xc2\xb7 turn it off and on in Installed to try again") : "Failed";
+    if (!strcmp(st, "hidden")) return !full ? "Hidden" : !strcmp(why, "place") ? "Running \xc2\xb7 no room for it on the home screen right now"
+                                                    : "Running \xc2\xb7 restart the game to see it (lots of apps this session)";
+    if (strcmp(st, "refused") && strcmp(st, "waiting")) return NULL;
+    if (!full) return "Waiting";
+    if (!strcmp(wl, "home")) return "Waiting \xc2\xb7 it starts once the game's home screen is up";
+    if (host_start()) return lim > 8 ? "Waiting \xc2\xb7 all 16 app slots are in use. Stop one in Installed to make room"
+                                     : "Waiting \xc2\xb7 all 8 app slots are in use. Stop one in Installed to make room";
+    if (lim > 8) return "Waiting \xc2\xb7 all 16 app slots are in use. Turn one off to make room";
+    return "Waiting \xc2\xb7 all 8 app slots are in use. Turn one off to make room";
+}
 static void scan_installed(void) {
     g_ninst = 0; DIR *d = opendir(FB_APPS); struct dirent *e; struct stat st; char p[160];
     while (d && (e = readdir(d)) && g_ninst < MAXINST) {
@@ -544,11 +598,63 @@ static void text_if_changed(int i, const char *t) {   // (the texts go to the ga
     static char last[10][512]; if (!g_resend && !strcmp(last[i], t)) return; copy(last[i], sizeof last[i], t); phone_text(i, t);
 }
 static int g_nopics;   // (diagnostic: <app dir>/nopics - row icons not sent)
-static void picture_if_changed(int slot, int i, const char *path) { if (g_nopics) return;   // an app's icon, else the built-in tile
-    static char last[ROWS + 1][128]; static int had[ROWS + 1];
+// an app's icon, else the built-in tile. Every time: phone_picture sends only pixels that differ from the last ones (a
+// path that stayed the same can hold a new icon: an update's)
+static void picture_set(int slot, const char *path) { if (g_nopics) return;
     size_t il = 0; uint8_t *ib = path[0] ? (uint8_t *)fb_slurp(path, ICON_SIZE, &il) : NULL; int ok = ib && il == ICON_SIZE;
-    if (g_resend || strcmp(last[i], path) || had[i] != ok) { copy(last[i], sizeof last[i], path); had[i] = ok; phone_picture(slot, ok ? ib : NULL, ICON_SIZE); }
-    free(ib);
+    phone_picture(slot, ok ? ib : NULL, ICON_SIZE); free(ib);
+}
+// The rows' icons. Each row's shows (INT(6) on pages 1-3: ROW_ICONS | bit i, layout.py list_page) only once the game
+// has that row's current picture (phone_picture_shown): texts change at once, pictures a moment later, so paging fast
+// showed the last page's icons beside the new names. And a row's pixels change only after it has been hidden for
+// ROW_HIDE_S: phoned paints new pixels on its next pass, the game takes the INT(6) that hides the row a moment later
+// (its script thread), so pixels sent together with it showed beside the old name (paging Apps fast: the built-in
+// tile over FruitBasket's and PedSwitcher's icons just before their rows emptied). An empty row keeps its pixels: it is
+// hidden, and the next app in it replaces them the same way.
+// A row that gets another app (its name: row_label) also stays hidden ROW_TEXT_S, even when its pixels are the same
+// (two apps with the built-in tile; or back on the last tab before the row's pixels changed): the game takes the new
+// names (TEXT(0) / (4), long) later than INT(6), so R1 / L1 fast showed Hello World's tile beside ps5-mvfg's name. A
+// row that keeps its app (Digamma at the top of both tabs) keeps its icon. Off the lists TEXT(0) / (4) are another
+// page's, so every row counts as new when a list comes back.
+#define ROW_ICONS 0x1000
+#define ROW_HIDE_S 0.25
+#define ROW_TEXT_S 0.5
+static const int g_rowpic[ROWS] = {PIC_ROW0, PIC_ROW1, PIC_ROW2, PIC_ROW3, PIC_ROW4, PIC_ROW5};
+static uint8_t *g_rowwant[ROWS], *g_rowhas[ROWS];   // a row's icon (ICON_SIZE; NULL: the built-in tile): wanted, sent
+static int g_rowvis;                                // the rows INT(6) shows (0 off the list pages: INT(6) is theirs)
+static double g_rowhid[ROWS];                       // when each row was last hidden
+static uint32_t g_rowlab[ROWS]; static double g_rowlabt[ROWS];   // each row's name (a hash; 0: none yet), and since when
+static void row_label(int i, const char *name) {   // render_list: row i's name ("": empty)
+    uint32_t h = 2166136261u; for (const char *c = name; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    if (!h) h = 1;
+    if (h != g_rowlab[i]) { g_rowlab[i] = h; g_rowlabt[i] = phone_now(); }
+}
+static void row_want(int i, const uint8_t *px) {    // render_list: row i's icon (NULL: none)
+    if (!px) { free(g_rowwant[i]); g_rowwant[i] = NULL; return; }
+    if (!g_rowwant[i] && !(g_rowwant[i] = malloc(ICON_SIZE))) return;
+    memcpy(g_rowwant[i], px, ICON_SIZE);
+}
+static int row_stale(int i) { return g_rowwant[i] ? !g_rowhas[i] || memcmp(g_rowwant[i], g_rowhas[i], ICON_SIZE) : g_rowhas[i] != NULL; }
+static int row_icons(double t) {
+    int m = 0;
+    for (int i = 0; i < g_filled && i < ROWS; i++) if (t - g_rowlabt[i] >= ROW_TEXT_S && (g_nopics || (!row_stale(i) && phone_picture_shown(g_rowpic[i])))) m |= 1 << i;
+    return ROW_ICONS | m;
+}
+// every tick and as a page changes (list: on pages 1-3): INT(6), then the new pixels of the filled rows hidden long
+// enough (a row hidden now waits: its INT(6) is only on its way)
+static void rows_show(double t, int list) {
+    int m = list ? row_icons(t) & 63 : 0;
+    if (!list) memset(g_rowlab, 0, sizeof g_rowlab);   // (TEXT(0) / (4) are this page's now)
+    for (int i = 0; i < ROWS; i++) if ((g_rowvis >> i & 1) && !(m >> i & 1)) g_rowhid[i] = t;
+    g_rowvis = m;
+    if (list) phone_int(6, ROW_ICONS | m);
+    if (g_nopics) return;
+    for (int i = 0; i < g_filled && i < ROWS; i++) {
+        if (!row_stale(i) || (m >> i & 1) || t - g_rowhid[i] < ROW_HIDE_S) continue;
+        if (phone_picture(g_rowpic[i], g_rowwant[i], ICON_SIZE)) continue;
+        if (!g_rowwant[i]) { free(g_rowhas[i]); g_rowhas[i] = NULL; }
+        else if (g_rowhas[i] || (g_rowhas[i] = malloc(ICON_SIZE))) memcpy(g_rowhas[i], g_rowwant[i], ICON_SIZE);
+    }
 }
 static int g_light;          // light mode (the variant screens): the file <dir>/light; dark is the default
 #define INK (g_light ? "~COLOR_PURE_BLACK~" : "~COLOR_PURE_WHITE~")
@@ -556,6 +662,17 @@ static int g_light;          // light mode (the variant screens): the file <dir>
 static int job_pct(const char *slug) {   // the download's percentage if slug is being installed, else -1
     if (!g_busy || !g_job_install || (slug && strcmp(slug, g_job.slug))) return -1;
     uint32_t t = g_total ? g_total : 1; return g_got >= t ? 100 : (int)((uint64_t)g_got * 100 / t);
+}
+// Start / Stop on an installed app's page (0.3.0 phoneds: "start" in phoned/version). Stop ends a running phone app and
+// frees its slot (its files and settings stay; a waiting app takes the slot); it stays stopped until Start. Never for
+// FruitBasket, payloads (their own switch), phoned or apps sent straight to the ELF loader. -> CAP_RUN_* (INT(4) on page 4)
+static int run_action(const char *slug) {
+    static char *apps; static int start; static double t0 = -10; double t = phone_now();
+    if (t - t0 >= 1) { t0 = t; free(apps); start = host_start(); apps = start ? slurp(FB_ROOT "/phoned/apps", 4096) : NULL; }
+    const struct inst *in = installed(slug); char st[8] = "", why[16];
+    if (!in || in->payload || in->sent || !strcmp(slug, "phoned") || (g_rm[0] && !strcmp(g_rm, slug)) || job_pct(slug) >= 0) return CAP_RUN_NONE;
+    if (!cap_status_app(cap_file(), slug, st, why, NULL, NULL)) st[0] = 0;
+    return cap_run_action(1, !strcmp(slug, APP_SLUG), apps && cap_registered(apps, slug), st, start);
 }
 static const char *start_text(const char *start) {   // when a payload loads (repo Start)
     return !strcmp(start, "game") ? "Starts with the game" : !strcmp(start, "boot") ? "Loads before the game starts" : "Loads at once";
@@ -586,7 +703,8 @@ static int dep_outdated(const char *deps) { char l[96]; int up = 0; payload_line
 static void render_list(void) {
     char A2[2][512], C2[2][512], l1[96], l2[160], l3[160], r1[48], r2[32], r3[48], t1[128], t2[160], t3[320]; size_t O2[2] = {0}, W2[2] = {0}; int total, i, filled = 0;
     A2[0][0] = A2[1][0] = C2[0][0] = C2[1][0] = 0;
-    static char icon[ROWS][128];
+    char icon[ROWS][128];
+    for (i = 0; i < ROWS; i++) { g_rowpkg[i] = -1; icon[i][0] = 0; }   // (a row after a full text stays empty: no stale app or icon)
     pthread_mutex_lock(&g_mu); int nsrc = g_nsrc; struct src srcs[MAXSRC]; memcpy(srcs, g_src, sizeof srcs);
     int napps[MAXSRC] = {0}; for (i = 0; i < MAXSRC && i < g_nsrc; i++) napps[i] = napps_of(g_pkg, g_npkg, i);   // (g_mu is held)
     pthread_mutex_unlock(&g_mu);
@@ -619,6 +737,7 @@ static void render_list(void) {
             else if (g_rm[0] && !strcmp(g_rm, slug)) copy(r1, sizeof r1, "Removing");
             else if (!strcmp(g_fail, slug) && !g_busy) copy(r1, sizeof r1, "Failed");
             else if (in && stale(slug)) { copy(r1, sizeof r1, "Restart"); blue = 1; }   // updated: the game shows it after a restart
+            else if (in && g_page == 2 && cap_text(slug, 0)) { copy(r1, sizeof r1, cap_text(slug, 0)); blue = 1; }   // not running / not shown (phoned/capacity)
             else if (up) { copy(r1, sizeof r1, "Update"); green = 1; }
             else if (!in) { copy(r1, sizeof r1, "Get"); blue = 1; }
             else if (g_page == 1) copy(r1, sizeof r1, "Installed");
@@ -630,6 +749,7 @@ static void render_list(void) {
             if (!icon[i][0] && p) icon_cached(p, icon[i], sizeof icon[i]);
         } else if (!i && !total) copy(l1, sizeof l1, g_page == 1 ? (g_busy ? "Looking for apps\xe2\x80\xa6" : "No apps yet") : g_page == 2 ? "No apps installed yet" : "No sources");
         if (g_rowpkg[i] >= 0) filled = i + 1;
+        row_label(i, l1);   // (a new app in the row: its icon hidden until its name is there: rows_show)
         // each line as wide as its column leaves: the right column's text (and a gap) on the first two
         fit(t1, sizeof t1, l1, COL_W - (r1[0] ? text_w(r1, LIST_PT) + 28 : 0), LIST_PT);
         fit(t2, sizeof t2, l2, COL_W - (r2[0] ? text_w(r2, LIST_PT) + 28 : 0), LIST_PT);
@@ -652,8 +772,10 @@ static void render_list(void) {
     }
     text_if_changed(0, A2[0]); text_if_changed(1, C2[0]); text_if_changed(4, A2[1][0] ? A2[1] : " "); text_if_changed(5, C2[1][0] ? C2[1] : " ");
     g_filled = filled;
-    static const int slot[ROWS] = {PIC_ROW0, PIC_ROW1, PIC_ROW2, PIC_ROW3, PIC_ROW4, PIC_ROW5};
-    for (i = 0; i < ROWS; i++) picture_if_changed(slot[i], i, icon[i]);
+    for (i = 0; i < filled; i++) {   // (rows_show sends them; an empty row keeps its pixels)
+        size_t il = 0; uint8_t *ib = icon[i][0] ? (uint8_t *)fb_slurp(icon[i], ICON_SIZE, &il) : NULL;
+        row_want(i, ib && il == ICON_SIZE ? ib : NULL); free(ib);
+    }
 }
 
 // ---- page 4: the app a row of Apps / Installed opened (its focus told us which: g_sel) ----
@@ -759,6 +881,8 @@ static void render_details(void) {
         int bad = !strncmp(st, "Download failed", 15) || !strncmp(st, "Couldn't", 8) || strstr(st, "isn't in your sources");
         if (pct >= 0 && pct < 100 && !strncmp(st, "Downloading", 11)) snprintf(line, sizeof line, "%s \xc2\xb7 %d%%", st, pct); else copy(line, sizeof line, st);
         fit(t, sizeof t, line, 2 * NAME_W - META_PT * 3, META_PT); snprintf(meta, sizeof meta, "%s%s", bad ? "~COLOR_VALUE_NEGATIVE~" : "~COLOR_PHONE_OS_BLUE~", t);
+    } else if (in && cap_text(in->slug, 1)) {   // not running, or not on the home screen (phoned/capacity): why
+        snprintf(line, sizeof line, "%s \xc2\xb7 %s", t, cap_text(in->slug, 1)); fit(t, sizeof t, line, 2 * NAME_W - META_PT * 3, META_PT); snprintf(meta, sizeof meta, "~COLOR_PHONE_OS_BLUE~%s", t);
     } else if (in && stale(in->slug)) {   // updated, the game still shows the old one (host.c stale_write)
         const char *why = !strcmp(in->slug, "phoned") ? "Updated \xc2\xb7 close the game to finish" : "Updated \xc2\xb7 restart the game to see it";
         snprintf(line, sizeof line, "%s \xc2\xb7 %s", t, why); fit(t, sizeof t, line, 2 * NAME_W - META_PT * 3, META_PT); snprintf(meta, sizeof meta, "~COLOR_PHONE_OS_BLUE~%s", t);
@@ -805,7 +929,7 @@ static void render_details(void) {
     char ip[128] = ""; struct stat ist;
     if (in) { snprintf(ip, sizeof ip, FB_APPS "/%s/icon.bc7", in->slug); if (stat(ip, &ist)) ip[0] = 0; }
     if (!ip[0] && p) icon_cached(p, ip, sizeof ip);
-    picture_if_changed(PIC_DETAIL, ROWS, ip);
+    picture_set(PIC_DETAIL, ip);
 }
 // ---- README (page 6): the store's Readme file (repo.py readme_page: "#" headings, paragraphs, "- " lists, *italic*),
 // fetched as the page opens, cut into sections (a heading and up to RD_MAX bytes of its text) shown RD_N to a page ----
@@ -896,6 +1020,7 @@ static void render_readme(void) {
     phone_int(4, g_rdpage > 0); phone_int(5, g_rdpage + 1 < rd_pages());   // Previous / Next (gray and off without one)
 }
 #define PG_AUDIO 6
+#define PG_TWEAKS 7              // layout.py app_tweaks: District Title Cards (INT(4))
 static struct audio_settings audio;
 
 static void render_audio(void) {
@@ -961,6 +1086,16 @@ static void payload_toggle(void) {   // INCLUDES row: Cross turns its payload of
         status(ended || (dp && !strcmp(dp->stop, "clean")) ? "%s off" : "%s off from the next restart", di->name); }
     phone_log("payload %s %s", s, dep_off(s) ? "off" : "on"); g_dirty = 1;
 }
+static void run_button(void) {   // Start / Stop (run_action): its <dir>/start for phoned, or its <dir>/stop for the app
+    const struct inst *in = installed(g_sel); int act = run_action(g_sel); g_confirm = 0;
+    if (!in || act == CAP_RUN_NONE) return;
+    copy(g_subject, sizeof g_subject, g_sel);
+    char p[160]; snprintf(p, sizeof p, FB_APPS "/%s/%s", in->slug, act == CAP_RUN_START ? "start" : "stop");
+    FILE *f = fopen(p, "w"); if (!f) { status("Couldn't %s %s", act == CAP_RUN_START ? "start" : "stop", in->name); return; } fclose(f);
+    if (act == CAP_RUN_START) status(cap_full(in->slug, NULL) ? "%s starts once there's room" : "Starting %s\xe2\x80\xa6", in->name);
+    else status("%s stopped \xc2\xb7 its settings are kept", in->name);
+    phone_log("%s %s", act == CAP_RUN_START ? "start" : "stop", in->slug); g_dirty = 1;
+}
 static void remove_button(void) {   // Uninstall: the first press asks (the button says "Press again to uninstall")
     const struct inst *in = installed(g_sel);
     copy(g_subject, sizeof g_subject, g_sel);
@@ -990,9 +1125,9 @@ static void update_all(void) {   // Installed's Update All: every app n_updates 
         g_all[g_nall++] = *p; }
     if (self >= 0 && g_nall < (int)(sizeof g_all / sizeof *g_all)) g_all[g_nall++] = *best(g_inst[g_iv[self]].slug);
     if (!g_nall) { status("Everything is up to date"); return; }
-    g_fail[0] = 0; g_job_install = 2; g_job = g_all[0]; g_busy = 1; pthread_t t;
-    if (pthread_create(&t, NULL, worker, NULL)) { g_busy = 0; status("Couldn't start"); return; }
-    pthread_detach(t); status(g_nall == 1 ? "Updating 1 app\xe2\x80\xa6" : "Updating %d apps\xe2\x80\xa6", g_nall); g_dirty = 1;
+    g_fail[0] = 0; g_job_install = 2; g_job = g_all[0];
+    if (queue_job()) return;
+    status(g_nall == 1 ? "Updating 1 app\xe2\x80\xa6" : "Updating %d apps\xe2\x80\xa6", g_nall); g_dirty = 1;
 }
 static void light_path(char *p, size_t n) { snprintf(p, n, "%s/light", phone_dir()); }
 void app_init(void) {
@@ -1019,7 +1154,7 @@ static int inc_state(void) {   // the selected app's first payload: on / off, or
     if (!s || !installed(s) || !strcmp(s, "phoned")) return 0;   // (FruitBasket system: no switch)
     return dep_off(s) ? INC_OFF : INC_ON;
 }
-#define AREAS_OFF FB_ROOT "/phoned/no_area_names"   // phoned shows a known area's name card unless it exists (checked every second); INT(4) on Settings
+#define AREAS_OFF FB_ROOT "/phoned/no_area_names"   // phoned shows a known area's name card unless it exists (checked every second); INT(4) on Tweaks
 static int int2(void) {   // INT(2): bit 0 (lists) checking / (details) its download, 1 dark mode (the switch), 2-4 rows filled (details: 2-6, detail_bits), 5 updates
     int page = g_page >= 1 && g_page <= 3 ? g_filled << 2 : g_page == 4 || g_page == PG_README ? detail_bits() : 0;
     int busy = g_page == 4 || g_page == PG_README ? job_pct(NULL) >= 0 && !strcmp(g_subject, g_sel) : g_busy && !g_job_install;   // details: its download; lists: checking
@@ -1035,27 +1170,28 @@ void app_tick(double t) {
     if (g_rmdone) { g_rmdone = 0;   // an app was removed: its page would be empty, so back to the list
         if ((g_page == 4 || g_page == PG_README) && !strcmp(g_sel, g_rmapp)) phone_page(g_from); }
     if (g_dirty) { g_dirty = 0; scan_installed(); build_view(); render(); }
-    if (g_page == 4) { int b = detail_bits(); phone_int(5, ((b >> 2) & 3) != 0); phone_int(6, !!(b & 16)); }   // Main / Uninstall pressable
+    if (g_page == 4) { int b = detail_bits(); phone_int(5, ((b >> 2) & 3) != 0); phone_int(6, !!(b & 16)); phone_int(4, run_action(g_sel)); }   // Main / Uninstall pressable; Start / Stop
     else if (g_page == 2) phone_int(5, n_updates() > 0);                                                    // Update All pressable (README: render_readme)
+    rows_show(t, list_page());                                                                              // the rows' icons whose pictures are there
     phone_int(2, int2()); phone_int(0, (g_page == 4 || g_page == PG_README) && !(int2() & 1) ? inc_state() : (int32_t)(g_got / 1024));   // (details, no download: the switch) phone_int(1, list_page() ? 0 : (int32_t)(g_total / 1024) + 1);
 }
 void app_event(int ev) {
-    if (ev >= PHONE_EV_PAGE(0) && ev < PHONE_EV_PAGE(7)) {
+    if (ev >= PHONE_EV_PAGE(0) && ev <= PHONE_EV_PAGE(PG_TWEAKS)) {
         if (ev - PHONE_EV_PAGE(0) == 4 && (g_page == 1 || g_page == 2)) g_from = g_page;
         g_page = ev - PHONE_EV_PAGE(0); g_confirm = 0; phone_log("page %d%s%s", g_page, g_page >= 4 ? ": " : "", g_page >= 4 ? g_sel : "");
         if (g_page == PG_AUDIO) audio = audio_load();
         if (g_page >= 1 && g_page <= 3) check_soon();
         if (g_page == PG_README || g_page == 4) readme_open();   // (the details page: fetched already, as you read it)
-        if (g_page == PG_AUDIO) phone_int(4, access(AREAS_OFF, F_OK) != 0);   // (Settings: the Tweaks switch; README: Previous)
-        g_resend = 1; render(); g_resend = 0; phone_int(2, int2()); phone_int(1, g_page == PG_AUDIO ? 500 : list_page() ? 0 : (int32_t)(g_total / 1024) + 1); return;
+        if (g_page == PG_TWEAKS) phone_int(4, access(AREAS_OFF, F_OK) != 0);   // (Tweaks: District Title Cards, on unless the file exists; README: Previous / Next)
+        g_resend = 1; render(); g_resend = 0; phone_int(2, int2()); rows_show(phone_now(), list_page()); phone_int(1, g_page == PG_AUDIO ? 500 : list_page() ? 0 : (int32_t)(g_total / 1024) + 1); return;
     }
-    if (g_page == PG_AUDIO && ev < 0xe0 && ev != EV_FB_DARK && ev != EV_FB_AREAS) { audio_event(ev); return; }   // (Settings: Dark Mode and Tweaks are ours)
+    if (g_page == PG_AUDIO && ev < 0xe0 && ev != EV_FB_DARK) { audio_event(ev); return; }   // (Settings: Dark Mode is ours)
     if ((ev & 0x7f) == EV_FB_PAGE) {   // Left / Right on a row: the previous / next ROWS
         int total = g_page == 1 ? g_nview : g_page == 2 ? g_niv : g_nsrc;
         if (g_page < 1 || g_page > 3) return;
         if (PHONE_EV_IS_LEFT(ev)) g_off[g_page] = g_off[g_page] >= ROWS ? g_off[g_page] - ROWS : 0;
         else if (g_off[g_page] + ROWS < total) g_off[g_page] += ROWS;
-        render(); row_focus(g_focusrow); return;
+        render(); rows_show(phone_now(), 1); row_focus(g_focusrow); return;   // (a row whose icon changes: hidden first)
     }
     static const int rows[ROWS] = {EV_FB_ROW0, EV_FB_ROW1, EV_FB_ROW2, EV_FB_ROW3, EV_FB_ROW4, EV_FB_ROW5};
     for (int i = 0; i < ROWS; i++) if (ev == rows[i]) { row_focus(i); return; }
@@ -1063,6 +1199,7 @@ void app_event(int ev) {
     case EV_FB_OPEN: open_source(); break;
     case EV_FB_MAIN: main_button(); break;
     case EV_FB_REMOVE: remove_button(); phone_int(2, int2()); break;
+    case EV_FB_RUN: run_button(); phone_int(4, run_action(g_sel)); break;
     case EV_FB_INC: payload_toggle(); break;
     case EV_FB_MORE: if (!strcmp(g_more, g_sel)) g_more[0] = 0; else copy(g_more, sizeof g_more, g_sel); g_dirty = 1; break;
     case EV_FB_RD_PREV: if (g_rdpage > 0) { g_rdpage--; g_dirty = 1; } break;
@@ -1075,7 +1212,7 @@ void app_event(int ev) {
     case EV_FB_AREAS: {
         int on = access(AREAS_OFF, F_OK) != 0;
         if (on) { FILE *f = fopen(AREAS_OFF, "w"); if (f) fclose(f); } else unlink(AREAS_OFF);
-        phone_int(4, !on); phone_log("area names every time: %s", on ? "off" : "on"); break; }
+        phone_int(4, !on); phone_log("district title cards: %s", on ? "off" : "on"); break; }
     case EV_FB_UPDATE_ALL: update_all(); break;
     case EV_FB_REFRESH: if (!start_job(NULL)) status("Checking for apps\xe2\x80\xa6"); break;
     }

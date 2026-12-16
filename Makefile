@@ -4,6 +4,9 @@
 # make release                       release/: FruitBasket.elf (phoned, with the FruitBasket app) + install-<app>.elf for the other apps
 # make repo REPO=<dir>               add every app to a FruitBasket repo (a folder to publish)
 # make test                          run the tests on this PC (tests/*_test.py; needs clang, numpy, Pillow)
+# make layout|preview|test APP=<app>  build layout, render a preview, or run an app's desktop fixture
+# make check [APP=<app>] [REPO=<dir>] before a release: each served app's (or one app's) slug, version, icon and
+#                                    app.json (no PS5 SDK needed); REPO: also against that repo's versions
 APPS := $(notdir $(patsubst %/,%,$(dir $(wildcard apps/*/Makefile))))
 PS5 ?=
 APP ?=
@@ -33,19 +36,31 @@ release: all
 # apps not served yet (built, not in the repo): mvfg_main, ps5-mvfg for Sword_PDF's main builds - waits for a main release with
 # the code-caves fix (main builds crash next to FruitBasket without it). To serve it: drop it here, and point
 # repo/mvfg_main.json at that release (MVFG_MAIN = --mirrors repo/mvfg_main.json)
-NOT_SERVED := mvfg_main beeptest nativetest listdemo toasttest imetest   # not in the repo or the release
+NOT_SERVED := mvfg_main beeptest nativetest listdemo toasttest imetest starter   # not in the repo or the release
 MVFG_MAIN =
 repo: $(APPS)
 	@test -n "$(REPO)" || { echo "set REPO=<repo dir>"; exit 1; }
 	$(MAKE) -C sdk   # phoned: the package "phoned" (repo/phoned.json)
 	python3 sdk/tools/repo.py $(REPO) --mirrors repo/phoned.json $(if $(wildcard $(REPO)/mirrors.json),--mirrors $(REPO)/mirrors.json) $(MVFG_MAIN) $(if $(wildcard repo/local.json),--mirrors repo/local.json) $(addprefix apps/,$(filter-out $(NOT_SERVED),$(APPS)))
 
+ifeq ($(strip $(APP)),)
 test:
+	@for app in $(dir $(wildcard apps/*/test.c)); do $(MAKE) -C $$app test || exit 1; done
 	@for t in tests/*_test.py; do echo "== $$t"; PYTHONPATH=sdk/layout python3 $$t > /dev/null || { echo "FAILED: $$t"; exit 1; }; done; echo "all tests passed"
+
+check:
+	@python3 sdk/tools/check_app.py --make "$(MAKE)" $(if $(REPO),--repo $(REPO)) $(addprefix apps/,$(filter-out $(NOT_SERVED),$(APPS)))
+endif
+
+layout preview $(if $(strip $(APP)),test check): app-desktop
+
+app-desktop:
+	@test -n "$(filter $(APPS),$(APP))" || { echo "set APP=<app>: $(APPS)"; exit 1; }
+	$(MAKE) -C apps/$(APP) $(filter layout preview test check,$(MAKECMDGOALS))
 
 clean:
 	$(MAKE) -C sdk clean
 	for a in $(APPS); do $(MAKE) -C apps/$$a clean; done
 	rm -rf release
 
-.PHONY: all host $(APPS) send-host send release repo test clean
+.PHONY: all host $(APPS) send-host send release repo test check layout preview app-desktop clean

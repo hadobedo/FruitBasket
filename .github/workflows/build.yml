@@ -16,6 +16,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Tools
         run: sudo apt-get update -q && sudo apt-get install -yq clang lld llvm nasm python3-numpy python3-pil
       - name: PS5 payload SDK
@@ -25,7 +28,7 @@ jobs:
           cc=$(find "$RUNNER_TEMP/sdk" -path '*/bin/prospero-clang' | head -1)
           echo "PS5_PAYLOAD_SDK=$(dirname "$(dirname "$cc")")" >> "$GITHUB_ENV"
       - name: Build
-        run: make release
+        run: make release && make check
       - name: Tests
         run: make test
       - uses: actions/upload-artifact@v4

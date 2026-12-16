@@ -31,9 +31,11 @@ ICON = os.environ.get('MVFG_ICON') or os.path.join(os.path.dirname(os.path.abspa
 CREDITS2 = [['PS5-MVFG by', ('x', '@Sword_PDF')], ['FruitBasket by', ('x', '@Nicks_Works'), ('github', 'hadobedo')]]
 # MVFG_MAIN=1 (apps/mvfg_main): the same app for ps5-mvfg's main builds (Sword_PDF's), with its own payload package
 MAIN = os.environ.get('MVFG_MAIN') == '1'
-app = App(author=AUTHOR, name='ps5-mvfg' if MAIN else 'ps5-mvfg (fork)', slug='mvfg_main' if MAIN else 'mvfg', glyph='APP_ICON_CAMERA_SMALL', icon=ICON, about=dict(ABOUT, note=''), credits=CREDITS2, version='0.1', changes='First release',
+app = App(author=AUTHOR, name='ps5-mvfg' if MAIN else 'ps5-mvfg (fork)', slug='mvfg_main' if MAIN else 'mvfg', glyph='APP_ICON_CAMERA_SMALL', icon=ICON, about=dict(ABOUT, note=''), credits=CREDITS2, version='0.1' if MAIN else '0.1.1',
+          changes='First release' if MAIN else 'Closes when you leave it, so it no longer takes up an app slot (needs FruitBasket 0.3.0). Open it again from Installed > Start. Frame generation keeps running either way',
           requires=[('ps5-mvfg', 'github.com/mastersword64/ps5-mvfg' if MAIN else 'github.com/hadobedo/ps5-mvfg')], depends=['ps5_mvfg_main' if MAIN else 'ps5_mvfg'],
-          description="ps5-mvfg's frame generation menu on the phone", **look.app_args(len(TABS)))
+          description="ps5-mvfg's frame generation menu on the phone", close_on_exit=True, **look.app_args(len(TABS)))   # (a menu: the payload
+          # keeps running; leaving the menu frees its app slot, FruitBasket's Installed starts it again)
 look.use(app, {i: t for i, (t, _) in enumerate(TABS)}, TABS)
 
 

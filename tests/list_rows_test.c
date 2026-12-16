@@ -12,6 +12,8 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include "proto.h"
+#include "capacity.h"
+#define NAPPS CAP_TABLE
 #include "phone.h"
 
 static int g_quiet = 1;
@@ -64,7 +66,7 @@ static uint32_t joaat_cs(const char *s) { uint32_t h = 0; for (; *s; s++) { h +=
 static int g_lagged; static void lag_sent(void) { g_lagged++; }
 static uint64_t handle_entry(uint64_t slot) { uint32_t idx = (rdw(slot) >> 4) & 0xffff; uint64_t e = HTAB + (uint64_t)idx * 8; return (rq(e) >> 56) ? e : 0; }
 struct app { int used; char slug[24]; uint32_t token; struct sockaddr_in addr; };
-static struct app A[PH_MAXAPPS]; static int g_active = -1;
+static struct app A[NAPPS]; static int g_active = -1;
 
 /*@HOST@*/
 

@@ -4,7 +4,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../
 from phonekit import App
 from phonekit.ui import *
 
-app = App(name='Native Test', slug='nativetest', glyph='APP_ICON_AI_ASSISTANT_SMALL', game='01.002.001', version='0.1')
+app = App(name='Native Test', slug='nativetest', glyph='APP_ICON_AI_ASSISTANT_SMALL', game='01.002.001', version='0.1',
+          description='Check which game calls are available on this build')
 
 @app.screen
 def screen():

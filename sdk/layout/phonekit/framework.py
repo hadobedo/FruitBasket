@@ -158,7 +158,7 @@ def home(pages=False):
     # the prompt bar shows one hint per input: Cross's is the enabled one's (the other's hint hidden, not greyed)
     lr.append(bool_link('BehaviorSet.Behaviors.customselect.HintVisible', ui.FOCUS(), 1))
     lr.append(bool_link('BehaviorSet.Behaviors.select.HintVisible', ui.FOCUS(), 1, op='NOT_EQUAL'))
-    if pages: _pages(t, grid, scr, lr)
+    if pages: _pages(t, grid, scr, lr, three=pages == 3)
     return p
 
 def _palette(name, w, h, path, tint, flags=()):
@@ -271,6 +271,8 @@ PG_FOCUS_NONE = 127
 PG_DOTS_H = 64.0   # the bottom grid row (16 px without pages) with the page dots in it: lifts the name pill (it runs
                    # ~16 px past its rows) and leaves the dots room under it (28 px: the dot sat under the pill)
 PG_F1, PG_F2 = 0, 64   # the focus value after a page change to page 1 / 2 (home_pages.h HP_FOCUS_P1 / _P2): + the icon
+PG_FOCUS_3 = 128       # three pages (home(pages=3), the 16-app switch): + this on every focus value while a page 3 exists
+                       # (home_pages.h HP_FOCUS_3): the page value lights the dots, this shows the third
 PG_P1N = PG_F2 - PG_F1     # (page 1: icons 0..63; page 2: its PG_SLOTS)
 GRID_REST, GRID_LIST, GRID_P2 = 0, 4, 9   # (0: RECT_HomeScreenBG) the home grid's children: the game's 7 (WPAN_AppList is 4), the card, our name, page 2
 PG_PAINTED = len(GLYPHS) + 1   # a tile's int for an app's painted icon r (after glyph + 1): phoned's NGLYPHS + 1 + r
@@ -306,9 +308,14 @@ def _pg_tile(i):
     return panel('PAN_PgTile%d' % i, [ring, icon], LP(144, 144, ha='HALIGN_LEFT', va='VALIGN_TOP'), [ui.focusable(), foc],
                  binding=bind_if('Visible', path, 1, op='GREATER_EQUAL'))
 
-def _pages(t, grid, scr, lr):
+def _pages(t, grid, scr, lr, three=False):
+    """three: page 3 is page 2's tiles again (page value 3), phoned puts the next eight apps on them. Only served with
+    the 16-app switch (phoned/apps16): the two-page program stays the console-tested one, byte for byte."""
     from .rbftree import AI
     page, focus = PG_PAGE(), PG_FOCUS()
+    def f3(m):   # three pages: every focus value also comes with + PG_FOCUS_3 (a third dot); the rest at rest too
+        if not three: return m
+        m = dict(m); m.update({k + PG_FOCUS_3: v for k, v in list(m.items())}); return m
     # page 2: a copy of the app list's wrap panel (same row, margins, spacing, navigation), our tiles in place of the
     # game's list. Last in the grid, after the card: the game's scripts index the grid's children. Not hidden by default
     # (a container laid out while hidden keeps a stale rect): its binding hides it.
@@ -317,8 +324,8 @@ def _pages(t, grid, scr, lr):
         return kids(kid(ui.bind_map(member, focus, m, default), 'LinkRequests'), 'Item')[0]
     p2 = wp.clone(); p2.kid('Name').set_text('WPAN_Custom_Page2'); p2.drop('BindingSet')
     p2.behaviors().append(ui.ITEM('uiSetFocusOnNavigableBehavior', ui.V('Name', 'setFocus')))
-    p2.insert_before('SpecializedLayoutParams', ui.S('BindingSet', ui.S('LinkRequests', bool_link('Visible', page, 2),
-                                                                       fmap({PG_F2 + j: j for j in range(PG_SLOTS)}, default=PG_FOCUS_NONE))))
+    p2.insert_before('SpecializedLayoutParams', ui.S('BindingSet', ui.S('LinkRequests', bool_link('Visible', page, 2, op='GREATER_EQUAL' if three else None),
+                                                                       fmap(f3({PG_F2 + j: j for j in range(PG_SLOTS)}), default=PG_FOCUS_NONE))))
     p2.append(ui.CHILDREN(*[_pg_tile(i) for i in range(PG_SLOTS)]))
     # (the game's list moves its focus with D-pad through the items it makes; our own tiles need moving by position)
     p2.beh('navigable').append(ui.S('NavData', ui.V('Flags', 'NAV_FLAGS_RAYCAST')))
@@ -327,7 +334,11 @@ def _pages(t, grid, scr, lr):
     wp.behaviors().append(ui.ITEM('uiSetFocusOnNavigableBehavior', ui.V('Name', 'setFocus')))
     wlr = wp.kid('BindingSet').kid('LinkRequests')
     wlr.append(bool_link('Visible', page, 1, op='LESS_EQUAL'))
-    wlr.append(fmap({PG_F2 + j: PG_FOCUS_NONE for j in range(PG_SLOTS)}))   # (page 1's values pass on: the icon itself)
+    p1 = {PG_F2 + j: PG_FOCUS_NONE for j in range(PG_SLOTS)}
+    if three:   # (+ PG_FOCUS_3: page 2 / 3's values still take nothing here, page 1's and the rest value lose it)
+        p1.update({PG_F2 + j + PG_FOCUS_3: PG_FOCUS_NONE for j in range(PG_SLOTS)}); p1.update({PG_F1 + j + PG_FOCUS_3: PG_F1 + j for j in range(PG_P1N)})
+        p1[PG_FOCUS_NONE + PG_FOCUS_3] = PG_FOCUS_NONE
+    wlr.append(fmap(p1))   # (page 1's values pass on: the icon itself)
     # the grid's own setFocus (the game's: its _focusedIndex) also takes the shown page's panel: a page's first icon
     # alone kept the D-pad on the card (hiding the other page gave the card the focus; the grid still pointed there)
     # The game's own value for it (_focusedIndex) is GRID_LIST (4) on every open (-1 closed): page 1 sets the same.
@@ -336,7 +347,7 @@ def _pages(t, grid, scr, lr):
     # 127 its Cross opened the card app; without page 1's the list's new items left the D-pad on the card). Not 3, the
     # widgets: a widget it reached stayed lit next to the icons and took Cross (0.2.9 test)
     gm = {PG_F1 + j: GRID_LIST for j in range(PG_P1N)}; gm.update({PG_F2 + j: GRID_P2 for j in range(PG_SLOTS)}); gm[PG_FOCUS_NONE] = GRID_REST
-    grid.kid('BindingSet').kid('LinkRequests').append(fmap(gm))
+    grid.kid('BindingSet').kid('LinkRequests').append(fmap(f3(gm)))
     # the game's page dots, on our page value: shown with a page 2, dot 1 / 2 lit on page 1 / 2 (dots 3..8: never)
     def rebind(link, path, was):
         p_ = link.kid('BindingSetup').kid('Path'); p_.check_text(was); p_.set_text(path)
@@ -344,7 +355,7 @@ def _pages(t, grid, scr, lr):
     # the pill is right above them. Not the pill into row 6: a name grid in that AUTO row crashed the game as the home
     # screen loaded, 0.2.9 test. Hidden until our page value says so, not all 8 dots while the home screen loads)
     # the game's name label keeps its last game app's name on page 2 (its own _showAppName stays on): see-through there
-    an = kids(kid(ui.bind_alpha(page, {2: 0}, default=100), 'LinkRequests'), 'Item')[0]
+    an = kids(kid(ui.bind_alpha(page, {2: 0, 3: 0} if three else {2: 0}, default=100), 'LinkRequests'), 'Item')[0]
     t.named('GRD_AppName').kid('BindingSet').kid('LinkRequests').append(an)
     pan = t.named('PAN_PageList'); pan.kid('DependencyLayoutParams').set_int('row', 9); pan.set_bool('Visible', False)
     grid.kid('SpecializedLayoutParams').kid('rows').kid('Item', 9).set_double('size', PG_DOTS_H)
@@ -354,6 +365,8 @@ def _pages(t, grid, scr, lr):
         pip = t.named('PRE_Pip%d' % n).kid('BindingSet').kid('LinkRequests')
         vis = pip.kid('Item', 0); rebind(vis, page, 'UiHomeScreenApp._tabCount')
         if n == 2: vis.kid('Converter').kid('TargetValue').set_int('value', 0)   # (the game's: _tabCount > 1)
+        if n == 3 and three:   # (the game's: _tabCount > 2): shown while the focus value carries PG_FOCUS_3
+            p_ = vis.kid('BindingSetup').kid('Path'); p_.set_text(focus); vis.kid('Converter').kid('TargetValue').set_int('value', PG_FOCUS_3 - 1)
         rebind(pip.kid('Item', 1), page, 'UiHomeScreenApp._currentTab')
     # L1 / R1: a tab control like an app's (the game's own ChangePage stays on its _tabCount); it posts its own hashes
     # for the two keys, with HOME_TAB. On while there is a page 2.
@@ -444,6 +457,8 @@ def build(out):
     L.append('#define CARD_OPEN_HASH 0x%08xu' % joaat(CARD_OPEN.lower()))
     prog = home(pages=True).bytes()   # homescreen_main with pages (unless phoned/no_pages)
     L.append('static const uint8_t PROG_home_pages[] = {%s};' % ','.join(map(str, prog)))
+    prog = home(pages=3).bytes()      # with three (the 16-app switch, phoned/apps16: page 3 reuses page 2's tiles)
+    L.append('static const uint8_t PROG_home_pages3[] = {%s};' % ','.join(map(str, prog)))
     L.append('static const char *const PG_NAMES[%d] = {%s};   // the page models (PhoneHome, PhoneTiles<k>)' % (1 + len(PG_TILE_MODELS), ','.join(map(_cstr, [PG_MODEL] + PG_TILE_MODELS))))
     L.append('static const uint32_t PG_FOCUS_HASH[%d] = {%s};   // page-2 tiles\' focus (PG_FOCUS_EV)' % (PG_SLOTS, ','.join('0x%08xu' % joaat(e.lower()) for e in PG_FOCUS_EV)))
     L.append('#define PG_TAB_HASH 0x%08xu\n#define PG_FOCUS_NONE %d' % (joaat(PG_TAB.lower()), PG_FOCUS_NONE))
@@ -465,8 +480,9 @@ def check(out):
     def unique(needle, want):
         hits = sorted(h for h, b in files.items() if needle.encode('latin1') + b'\0' in b)
         assert hits == [want], '%s is in %s, expected only %s' % (needle, hits, want)
-    origs['tile_icons'] = F_TILE; origs['home_pages'] = F_HOME
-    for name, p, needle in programs() + [('tile_icons', tile(owned=True), NEEDLES['app_tile']), ('home_pages', home(pages=True), NEEDLES['homescreen_main'])]:
+    origs['tile_icons'] = F_TILE; origs['home_pages'] = F_HOME; origs['home_pages3'] = F_HOME
+    for name, p, needle in programs() + [('tile_icons', tile(owned=True), NEEDLES['app_tile']), ('home_pages', home(pages=True), NEEDLES['homescreen_main']),
+                                         ('home_pages3', home(pages=3), NEEDLES['homescreen_main'])]:
         r = apply(p.bytes(), files[origs[name]]); unique(needle, origs[name])
         open(os.path.join(out, 'rbf', name + '.rbf'), 'wb').write(r)
         from .app import _binding_limit; from .rbftree import parse as _parse

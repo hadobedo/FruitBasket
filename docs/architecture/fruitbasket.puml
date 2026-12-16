@@ -1,0 +1,346 @@
+@startuml overview
+!startsub THEME
+skinparam backgroundColor #F8FAFD
+skinparam defaultFontName DejaVu Sans
+skinparam defaultFontSize 14
+skinparam defaultFontColor #132E45
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam ArrowColor #405D76
+skinparam ArrowFontColor #274761
+skinparam ArrowFontSize 13
+skinparam componentStyle rectangle
+skinparam componentBackgroundColor #DFEEFF
+skinparam componentBorderColor #527EA5
+skinparam nodeBackgroundColor #FFFFFF
+skinparam nodeBorderColor #9CB4C9
+skinparam participantBackgroundColor #DFEEFF
+skinparam participantBorderColor #527EA5
+skinparam sequenceMessageAlign center
+skinparam sequenceParticipant underline false
+skinparam stateBackgroundColor #DFEEFF
+skinparam stateBorderColor #527EA5
+skinparam classBackgroundColor #DFEEFF
+skinparam classBorderColor #527EA5
+hide footbox
+!endsub
+ [Phone app × up to 8\napp.c + linked SDK client] as A
+ [phoned\nregistry · UI · supervision] as H #CCF0E6
+ [audiod\nstream mixer] as M
+ [Standalone payload] as P
+ [Game phone UI · events · script] as G #FFE8C9
+A <--> H : UDP 9120\nvalues ⇄ input
+A --> M : PCM · UDP 9121
+H --> M : active apps + volume
+H <--> G : screens · bindings\nevents · calls
+P ..> H : optional services
+A ..> G : optional direct game API
+P ..> A : optional menu files
+@enduml
+
+@startuml build
+!includesub fruitbasket.puml!THEME
+[layout.py] --> [phonekit.App.build] : pages · events · art
+[phonekit.App.build] --> [Generated headers\nscreen · app_gen · pictures]
+[phonekit.App.build] --> [app.json + optional icon]
+[Generated headers\nscreen · app_gen · pictures] --> [app.mk\napp.c + client.c + kwrap]
+[app.mk\napp.c + client.c + kwrap] --> [App ELF]
+[App ELF] --> [Installer ELF] : embed.py
+[app.json + optional icon] --> [Installer ELF]
+[Game tables + host UI\n+ assembly sources] --> [sdk/Makefile\nhost.c + generated headers]
+[Store ELF + audiod] --> [sdk/Makefile\nhost.c + generated headers]
+[sdk/Makefile\nhost.c + generated headers] --> [phoned.elf]
+@enduml
+
+@startuml contract
+!includesub fruitbasket.puml!THEME
+hide circle
+class "Phonekit App" as App {
+  screen / page / variant
+  picture / build
+}
+class "Screen" as S {
+  fixed elements + focus order
+  up to 16 panel pages
+  up to 96 app events
+}
+class "Bindings" as B {
+  6 general ints • index 3 reserved
+  10 texts • index 3 card only
+  32 bindings per value
+}
+class "List" as L {
+  32 rows • title + subtitle
+  icon / value / focus
+}
+class "App callbacks" as C {
+  app_init()
+  app_event(event)
+  app_tick(now)
+}
+class "phone.h" as API {
+  phone_int / text / page
+  phone_list_* / picture / frame
+  prefs / audio / input / game
+}
+App *-- S
+S *-- B
+App "1" *-- "0..1" L
+App ..> C : generated event IDs
+C --> API : setters
+API ..> B : indexed values
+API ..> L : row indices
+@enduml
+
+@startuml session
+!includesub fruitbasket.puml!THEME
+participant "App" as A
+participant "SDK loop" as C
+participant phoned as H
+participant "Phone UI" as G
+C -> A : app_init()
+A -> C : initial values
+C -> H : REG (slug, token, metadata)
+H --> C : ACK (ID, caps, game, missing data)
+C -> H : SCR chunks if missing
+C -> H : PING
+H --> C : ACK (screen present, picture mask)
+C -> H : missing pictures
+H -> G : publish ready app
+loop registered
+ G -> H : button / page / visibility
+ H -> C : EVENT
+ C -> A : app_event() then tick when due
+ A -> C : set text / ints / rows
+ C -> H : dirty values + periodic refresh
+ H -> G : apply model changes
+end
+opt normal shutdown
+ C -> H : BYE
+end
+@enduml
+
+@startuml lifecycle
+!includesub fruitbasket.puml!THEME
+[*] --> Starting
+Starting --> Registering : owner + app_init
+Registering --> Registered : ACK
+state Registered {
+ [*] --> Waiting
+ Waiting --> Ready : live
+ Ready --> Shown : shown = 1
+ Shown --> Ready : hidden
+ Shown --> LivePage : page visible
+ LivePage --> Shown : leave page
+}
+Registered --> Registering : RESET or timeout
+Registered --> Stopped : stop / owner replaced
+Stopped --> [*] : flush prefs + BYE
+@enduml
+
+@startuml display
+!includesub fruitbasket.puml!THEME
+[Registered screens\n+ values + pictures] as S
+[phoned\nsession cache · first open] as H #CCF0E6
+[Home grid\npage split · card · icons] as G
+[App screen\npanels · bindings · rows] as U
+[Picture slots\nstill · frame · synced commit] as P
+[Game phone] as F #FFE8C9
+[Client event loop] as E
+S --> H
+H --> G : launch order
+H --> U : selected app
+H --> P : chunks
+G --> F
+U --> F
+P --> F
+F --> E : via phoned · focus / Cross / Back / row
+F ..> E : visible live page · pad / Options
+E ..> S : next tick
+@enduml
+
+@startuml services
+!includesub fruitbasket.puml!THEME
+[App logic] as A
+[Client loop] as C
+[IME worker] as W
+[App files\nprefs · log · owner] as F
+[System notification] as N
+[phoned services\ncapabilities · native queue\ntoasts · game symbols · code pool] as H #CCF0E6
+[Game + platform keyboard] as G #FFE8C9
+A <--> C : phone.h / events
+C --> F
+C --> N : notify
+C --> W : text input
+W ..> C : result → EV_TEXT
+W --> H : blocking native calls
+C <--> H : requests / results
+H <--> G : game adapter
+A ..> G : direct reads / guarded writes
+@enduml
+
+@startuml audio
+!includesub fruitbasket.puml!THEME
+participant App
+participant phoned
+participant audiod
+participant "Speaker service" as S
+audiod -> phoned : AUDIO_READY (v4)
+phoned --> App : ACK with audio capability
+loop state updates
+ phoned -> audiod : v4 • 8 slots, volume, visibility, delays
+end
+loop stream
+ App -> audiod : PCM v1 • ID, token, sequence
+ audiod -> audiod : match port + slot, buffer, mix
+ audiod -> S : audio_out • TCP
+ S -> S : TV / DualSense
+end
+App -> audiod : zero frames flush stream
+@enduml
+
+@startuml distribution
+!includesub fruitbasket.puml!THEME
+[Installer ELF\napp + optional payload] as I
+[repo.py / mirror] as R
+[FruitBasket store\nworker + package list] as S
+[Installed app folders\nELF · metadata · status] as D
+[phoned supervisor] as H #CCF0E6
+[ELF loader] as L
+[Phone app] as A
+[Payload] as P
+I --> R : release
+R --> S : Packages + files
+I --> D : offline install
+S --> D : install / update
+H --> D : repair store + audiod
+D --> H : scan / version / flags
+H --> L : start or replace
+I ..> L : direct app launch
+L --> A
+L --> P
+A <--> P : optional model + command files
+A ..> H : register / BYE
+@enduml
+
+@startuml updates
+!includesub fruitbasket.puml!THEME
+participant Store
+participant phoned
+participant Loader
+participant "New process" as N
+alt Store self-update
+ Store -> Store : stage files + pending marker
+ phoned -> phoned : wait for safe exit from store
+ phoned -> Loader : launch new store
+ Loader -> N : start
+ N -> N : take app ownership
+ N -> phoned : register new token
+else Host update
+ Store -> Store : install phoned package
+ phoned -> phoned : check version + handoff policy
+ phoned -> Loader : launch eligible host
+ Loader -> N : start
+ alt ownership changes
+ N -> N : adopt compatible session state
+ phoned -> phoned : old host exits
+ else timeout
+ phoned -> phoned : mark failed build, keep serving
+ end
+end
+@enduml
+
+@startuml capacity
+!includesub fruitbasket.puml!THEME
+[Store inventory\nMAXINST = 64] as I
+[PH_MAXAPPS = 8] as M #FFE8C9
+[Active registry A] as A
+[Session screens g_seen] as S
+[Audio v4 array\nexact packet size] as V
+[Grid objects GO\n32 per session] as O
+[First page\n8 custom entries max] as P
+[Second page\n8 fixed tiles] as T
+[Painted icons\n8 slots] as B
+I ..> A : candidates
+M --> A : sizes
+M --> S : sizes
+M --> V : sizes
+A --> O : look up by ID
+A --> P : first group
+A --> T : overflow
+A --> B : icon assignment
+@enduml
+
+@startuml target
+!includesub fruitbasket.puml!THEME
+[Python layout] as L
+[Generated contract\nnames · limits · required caps] as K #CCF0E6
+[Existing C apps] as A
+[Optional JS binding\nrestricted UI surface] as J
+[Public phone.h facade] as F
+[App loop\nstate · events · completions] as C #CCF0E6
+[Bounded jobs] as W
+[Desktop fake\nclock · events · recorded UI] as D
+[Console transport\nexisting protocol v3] as T
+[phoned\nregistry + supervision] as H
+[Presentation\ngrid · screens · input] as P
+[Audio state codec] as M
+[Game adapter] as G
+L --> K
+K ..> A
+K ..> J
+A --> F
+J --> F
+F --> C
+C <--> W : work / result
+C --> D
+C --> T
+T <--> H
+H --> P
+H --> M
+P --> G
+@enduml
+
+@startuml t3
+!includesub fruitbasket.puml!THEME
+participant "T3 server" as S
+participant "PC companion" as B
+participant "PS5 app" as A
+participant "Phone UI" as U
+B -> S : authenticated shell subscription
+S --> B : projects + thread summaries
+B -> A : paired link • bounded snapshot
+A -> U : up to 32 rows
+U -> A : select row
+A -> B : stable thread ID + generation
+B -> S : subscribeThread
+S --> B : snapshot + updates
+B -> A : coalesced excerpt + revision
+A -> U : paged text
+opt later • send
+ U -> A : keyboard accepted + confirm
+ A -> B : request ID + thread ID + text
+ B -> S : submit once
+ S --> B : result / updated thread
+ B --> A : confirmed or unknown
+end
+@enduml
+
+@startuml fabric
+!includesub fruitbasket.puml!THEME
+[Minimal RN app\nView · Text · Pressable] as R
+[JS runtime + JSI\ntimers · scheduler] as J
+[Fabric shadow tree\nYoga · text measurement] as F
+[PS5 mounting adapter\ncreate · update · remove] as M #CCF0E6
+[Fixed phonekit template\nknown slots + rows] as T
+[Experimental raster surface\n256 × 256 live page] as P #FFE8C9
+[Client loop + phone.h] as C
+R --> J
+J --> F : render / commit
+F --> M : mount transactions
+M --> T : supported subset
+M ..> P : alternate experiment
+T --> C : setters
+P --> C : BC7 frames
+C ..> J : focus · press · IME · suspend
+@enduml

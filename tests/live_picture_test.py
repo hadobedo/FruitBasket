@@ -18,7 +18,7 @@ def host_part(start, stop):
 
 
 STUBS = r'''
-static struct app A[PH_MAXAPPS];
+static struct app A[NAPPS], g_stage[NAPPS];
 static int g_options, g_active, g_inapp, g_vpage, g_pid = 1, g_picnow, g_focus, g_sock;
 static int g_mstate, g_ust[2], g_mreg, writes, acks, no_ring;
 static struct ph_ack ack;
@@ -55,8 +55,11 @@ static int gm_get(int k, uint64_t *va, uint64_t *entry) {
 static void gm_entry_lost(int k) { (void)k; }
 static void *gobj_of(uint32_t id) { (void)id; return A; }
 struct sockaddr { int unused; };
+static struct ph_pics_shown pics_shown;
 static int sendto(int fd, const void *data, size_t n, int flags, const struct sockaddr *to, size_t len) {
     (void)fd; (void)flags; (void)to; (void)len;
+    if (n == sizeof pics_shown && ((const struct ph_hdr *)data)->type == PH_PICS_SHOWN) {   /* (after each ack) */
+        memcpy(&pics_shown, data, n); return (int)n; }
     assert(n == sizeof ack);
     memcpy(&ack, data, n);
     assert(ack.h.type == PH_ACK);
@@ -131,7 +134,7 @@ static void run(int legacy, int fallback) {
     assert(!p->gen && writes == 1 && !acks);
     g_phoneseen = 1;
     shown_tick();
-    assert(acks == 1 && ack.shown && ack.caps == (legacy ? 15u : 255u | PH_CAP_OPTIONS | PH_CAP_NATIVE | PH_CAP_HOOKW));
+    assert(acks == 1 && ack.shown && ack.caps == (legacy ? 15u : 255u | PH_CAP_OPTIONS | PH_CAP_NATIVE | PH_CAP_HOOKW | PH_CAP_PICS_SHOWN));
     g_options = 0;
     picture(a, 1, 0x32, 15, 1);
     live_tick(now);
@@ -153,7 +156,7 @@ static void run(int legacy, int fallback) {
     picture(a, 5, 0x36, 15, 1);
     g_vpage = 0; shown_tick();   // another page in the same app
     assert(!live_owns(p) && !p->still && displayed() == 0x31 && acks == 2 && ack.shown);
-    assert(ack.caps == (legacy ? 11u : 191u | PH_CAP_NATIVE | PH_CAP_HOOKW));
+    assert(ack.caps == (legacy ? 11u : 191u | PH_CAP_NATIVE | PH_CAP_HOOKW | PH_CAP_PICS_SHOWN));
     g_vpage = 2; shown_tick();
     picture(a, 5, 0x36, 16, 1);   // old partial generation cannot finish after returning
     live_tick(now + .08);
@@ -269,6 +272,14 @@ int main(void) {
     committed_frame();
     grid_icon(0, 0);
     grid_icon(1, 1);
+    audio_host_ready(AUDIO_VERSION, now);
+    for (int k = 0; k < NAPPS; k++) {
+        reply(&g_stage[k], NULL, PH_ACK, "test", 1);
+        assert(!!(ack.caps & PH_CAP_AUDIO) == (k < AUDIO_V4_APPS));
+    }
+    audio_host_ready(AUDIO_VERSION_V5, now);
+    reply(&g_stage[NAPPS - 1], NULL, PH_ACK, "test", 1);
+    assert(ack.caps & PH_CAP_AUDIO);
     puts("live picture: foreground, complete frames, pacing and restoration passed");
     return 0;
 }
@@ -285,6 +296,9 @@ source = '''
 #include <sys/types.h>
 #include <time.h>
 #include "proto.h"
+#include "capacity.h"
+#define NAPPS CAP_TABLE
+#include "audio_host.h"
 #include "sha256.h"
 struct sockaddr_in { unsigned unused; };
 ''' + host_part("struct app {", "static struct app A") + STUBS + host_part(

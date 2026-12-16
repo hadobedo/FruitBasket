@@ -20,13 +20,19 @@ _XTEXT = ['PhoneExt._widgetHeaderRawText', 'PhoneExt._widgetSubheaderRawText', '
 NINTS, NTEXTS = 7, 10
 def INT(i):                     # app ints 0..2 in the app's models; 3 = NAV2(); 4..6 in PhoneExt / PhoneExt2 (0.2 hosts)
     assert 0 <= i < NINTS and i != 3, 'INT(%d): ints 0..2 and 4..6 (3 is NAV2())' % i
-    if i >= 4: EXT.add('int %d' % i); return _XINT[i - 4]
+    if i >= 4: EXT.add('int %d' % i)
+    return _int_path(i)
+def _int_path(i):
+    if i >= 4: return _XINT[i - 4]
     m, f = _FIELDS[i]; return '%s.%s' % (MODELS[m], f)
 def TEXT(i):                    # app texts 0..2 in the app's models; 3 in the card UI model's spare subheader (host slot 7)
     assert 0 <= i < NTEXTS, 'TEXT(%d): texts 0..%d' % (i, NTEXTS - 1)
+    if i >= 6: EXT.add('text %d' % i)
+    return _text_path(i)
+def _text_path(i):
     if i == 3: return 'PhoneCardUI._widgetSubheaderRawText'   # (framework.CARD_MODELS[1])
     if i in (4, 5): return 'PhoneNav._widget%sRawText' % ('Header' if i == 4 else 'Subheader')   # (host slots 8, 9)
-    if i >= 6: EXT.add('text %d' % i); return _XTEXT[i - 6]   # (host slots 10..13)
+    if i >= 6: return _XTEXT[i - 6]   # (host slots 10..13)
     m, f = _TFIELDS[i]; return '%s.%s' % (MODELS[m], f)
 def NAME(): return '%s._widgetSubheaderRawText' % MODELS[1]   # the focused app's name (runtime)
 def PAGE(): return 'PhoneNav._widgetHeaderText'    # the active app's page index (single-screen apps: the host sets it)
@@ -286,8 +292,11 @@ SINGLE = False     # App(single=True) while it builds: page_link posts PAGE_<n> 
 PAGE_MAP = {}      # page number -> index in the app's screen files (App.build sets it; the host's PAGE_<i> is the index)
 def goto(n):
     """Hash parameter of the host's 'next screen = page n' focus event."""
-    assert 0 <= n < VPAGES; i = PAGE_MAP.get(n, n)
-    if i >= NPAGES: EXT.add('page %d' % n)
+    if isinstance(n, str) and n not in PAGE_MAP:
+        raise ValueError('unknown page %r' % n)
+    i = PAGE_MAP.get(n, n)
+    assert 0 <= i < VPAGES
+    if i >= NPAGES: EXT.add('page %s' % n)
     return 'PAGE_%d' % i
 def selectable(hash_param):
     """Behavior: Cross posts CELLPHONE script event hash_param (an app event name via event())."""
@@ -372,10 +381,11 @@ def page_link(n, current=None):
     from .game import flowop
     if SINGLE: return [focusable(), selectable(goto(n))]   # one screen: the host shows page n (the same on every page)
     if n == current: return [focusable()]
+    target = goto(n)
     sel = ITEM('uiScreenSelectableBehavior', V('Name', 'selectable'), V('Flags', 'OP_TRIGGER_FLAGS_ON_SELECT'),
                flowop(HOME_LINK if n == 0 else '%s%d' % (PAGE_LINK, PAGE_MAP.get(n, n))),
                V('HintText', 'IB_SELECT'), V('Message', 'rage__fwuiInputMessageAccept'))
-    return [focusable(), ITEM('uiFocusedScriptEventBehavior', V('Name', 'focus'), V('EventChannel', 'CELLPHONE'), V('HashParameter', goto(n))), sel]
+    return [focusable(), ITEM('uiFocusedScriptEventBehavior', V('Name', 'focus'), V('EventChannel', 'CELLPHONE'), V('HashParameter', target)), sel]
 
 # ---- lists: up to 32 rows the app fills from C (phone_list_row ...), on the host's row models (FruitBasket 0.2.9) ----
 ROWS_MAX = 32

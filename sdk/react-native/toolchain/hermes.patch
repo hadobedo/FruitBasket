@@ -1,0 +1,81 @@
+diff --git a/external/llvh/lib/Support/SmallVector.cpp b/external/llvh/lib/Support/SmallVector.cpp
+index 6b1f993..5916601 100644
+--- a/external/llvh/lib/Support/SmallVector.cpp
++++ b/external/llvh/lib/Support/SmallVector.cpp
+@@ -28,2 +28,3 @@ static_assert(sizeof(SmallVector<void *, 0>) ==
+               "wasted space in SmallVector size 0");
++#ifndef __SCE__
+ static_assert(alignof(SmallVector<Struct16B, 0>) >= alignof(Struct16B),
+@@ -32,2 +33,3 @@ static_assert(alignof(SmallVector<Struct32B, 0>) >= alignof(Struct32B),
+               "wrong alignment for 32-byte aligned T");
++#endif
+ static_assert(sizeof(SmallVector<Struct16B, 0>) >= alignof(Struct16B),
+diff --git a/lib/Support/OSCompatPosix.cpp b/lib/Support/OSCompatPosix.cpp
+index e9b6692..7c7780d 100644
+--- a/lib/Support/OSCompatPosix.cpp
++++ b/lib/Support/OSCompatPosix.cpp
+@@ -19,2 +19,9 @@
+ #include <sys/mman.h>
++#if defined(__FreeBSD__)
++#include <pthread_np.h>
++#include <sys/resource.h>
++#ifndef MAP_NORESERVE
++#define MAP_NORESERVE 0
++#endif
++#endif
+ #include <sys/resource.h>
+@@ -283,2 +290,4 @@ void vm_unused(void *p, size_t sz) {
+ 
++#elif defined(__FreeBSD__)
++#define MADV_UNUSED MADV_FREE
+ #else
+@@ -611,2 +620,4 @@ uint64_t global_thread_id() {
+ 
++#elif defined(__FreeBSD__)
++uint64_t global_thread_id() { return pthread_getthreadid_np(); }
+ #else
+@@ -643,3 +654,7 @@ std::pair<const void *, size_t> thread_stack_bounds_impl() {
+   pthread_attr_init(&attr);
++  #if defined(__FreeBSD__)
++  pthread_attr_get_np(pthread_self(), &attr);
++#else
+   pthread_getattr_np(pthread_self(), &attr);
++#endif
+ 
+@@ -730,3 +745,10 @@ std::chrono::microseconds thread_cpu_time() {
+ 
+-#else // !(__APPLE__ && __MACH__), !__linux__
++#elif defined(__FreeBSD__)
++std::chrono::microseconds thread_cpu_time() {
++  using namespace std::chrono;
++  struct timespec ts;
++  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) return microseconds::max();
++  return microseconds(ts.tv_sec * 1000000 + ts.tv_nsec / 1000);
++}
++#else
+ #error "Thread CPU Time not supported on this platform"
+@@ -762,3 +784,5 @@ bool thread_page_fault_count(int64_t *outMinorFaults, int64_t *outMajorFaults) {
+ 
+-#else // !(__APPLE__ && __MACH__), !__linux__
++#elif defined(__FreeBSD__)
++bool thread_page_fault_count(int64_t *a, int64_t *b) { *a = *b = 0; return false; }
++#else
+ #error "Thread page fault count not supported on this platform"
+@@ -772,4 +796,8 @@ std::string thread_name() {
+   ret = prctl(PR_GET_NAME, threadName);
++#else
++#if defined(__FreeBSD__)
++  threadName[0] = 0; // the PS5 libc has no pthread_get_name_np
+ #else
+   ret = pthread_getname_np(pthread_self(), threadName, sizeof(threadName));
++#endif
+ #endif
+diff --git a/lib/VM/Instrumentation/ProcessStats.cpp b/lib/VM/Instrumentation/ProcessStats.cpp
+index eef6b8c..ca3b0dd 100644
+--- a/lib/VM/Instrumentation/ProcessStats.cpp
++++ b/lib/VM/Instrumentation/ProcessStats.cpp
+@@ -71,3 +71,3 @@ ProcessStats::Info getProcessStatSnapshot() {
+   va *= PS / 1024;
+-#elif defined(__EMSCRIPTEN__)
++#elif defined(__EMSCRIPTEN__) || defined(__FreeBSD__)
+   rss = va = 0;

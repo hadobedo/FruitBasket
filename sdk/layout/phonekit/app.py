@@ -17,6 +17,7 @@ FB_SDK_VERSION = re.search(r'#define FB_SDK_VERSION\s+"([^"]+)"', proto).group(1
 
 BACK_ENABLED = True   # Circle: per-page behaviors (page 0: exit; others: their parent)
 MAX_BINDINGS = 32
+_SLOT_PATH = 'FruitBasketNamed.'
 MAX_EVENTS = 0x60    # proto.h PH_MAXEV_ALL (past 32: FruitBasket 0.2)
 EXT_VERSION = '0.2.0'   # the host with PH_CAP_EXT
 ROWS_VERSION = '0.2.9'  # the host with PH_CAP_ROWS (ui.list_view)
@@ -137,7 +138,7 @@ def needs_text(reqs):
 class App:
     def __init__(self, name, slug, glyph, card=False, card_art=None, card_controls=False, header_color='COLOR_THEME_ACCENT_PRIMARY',
                  background='COLOR_BACKGROUND_XDARK', icon=None, icon_corner=0.5, title=None, header_style=None, header_bg=None, header_text_color=None, header_items=None, footer_items=None, footer_height=0, about=None, about_label='About',
-                 version='0.1', requires=(), description='', depiction='', changes='', credits=(), credits_color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', credits_bg=None, tab_hotkey=False, depends=(), bar_items=None, bar_height=0, parents=None, single=True, no_credits=(), header=True, keep_circle=(), author='', game=None):
+                 version='0.1', requires=(), description='', depiction='', changes='', credits=(), credits_color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', credits_bg=None, tab_hotkey=False, depends=(), bar_items=None, bar_height=0, parents=None, single=True, no_credits=(), header=True, keep_circle=(), author='', game=None, close_on_exit=False):
         """name: shown under the grid entry and in the header (up to 47 bytes); slug: short id ([a-z0-9_], up to 23
         chars: payload name, /data/fruitbasket/apps/<slug>); glyph: the icon, one of framework.GLYPHS (texture names);
         card: show the home-screen card for this app (one app at a time has it: the first that asks). It shows the app's
@@ -160,7 +161,10 @@ class App:
         the page Circle goes back to} for sub-pages (e.g. a details page -> its list; other pages go back to page 0, and
         page 0 leaves the app, as Android's back from a bottom-nav app); keep_circle: pages where Circle stays with
         the app (no back step: e.g. a game page that reads Circle with phone_pad_state(); the app leaves it itself
-        with phone_page()); single: all pages in one screen, each a set
+        with phone_page()); close_on_exit: the app stops when the player leaves it (Circle to the home screen, or
+        another app, with the phone still out), freeing its slot; FruitBasket's Start runs it again. Putting the phone
+        away, a game restart or a FruitBasket update never closes it. Off: the app keeps running in the background, as
+        every app always has (FruitBasket 0.3.0 hosts; older ones keep it running); single: all pages in one screen, each a set
         of panels shown while ui.PAGE() is its index (a page change is a value write: no screen load, no flash; L1 / R1
         through the screen's tab control: the tab before / after, wrapping). Elements that come out the same on every
         page (e.g. a tab bar whose highlight is bound to ui.PAGE()) are kept once and keep their focus across pages."""
@@ -185,6 +189,7 @@ class App:
         self.bar_items, self.bar_height = bar_items, bar_height
         self.parents, self.single = dict(parents or {}), single
         self.keep_circle = set(keep_circle)
+        self.circle_app = None   # circle_int(): an int path that turns page 0's Circle (leave the app) off while it's 1
         self.header = header   # False: no nav bar, the content takes the whole screen (a game; its own About / Back buttons)
         self.depends = list(depends)   # stores install these packages first (e.g. the payload this app controls)
         assert version and len(version) < 16 and '"' not in version, version
@@ -193,11 +198,16 @@ class App:
         if len(description) > 95: print('warning: description is %d characters, stores show 95 (put the rest in depiction)' % len(description))
         self.author = author   # who made it (app.json: stores show it next to the version)
         self.game, self.req_game = game, -1
+        assert slug != 'fruitbasket' or not close_on_exit, 'the store never closes on exit'
+        self.close_on_exit = bool(close_on_exit)
         if game:   # a requirement like any other: client.c reports it from the game's param.json
             assert len(game) < 16 and '"' not in game and game.replace('.', '').isdigit(), game
             self.req_game = len(self.requires)
             self.requires.append(('GTA VI %s' % '.'.join(str(int(x)) for x in game.split('.')), 'This app only works with that game version'))
         assert len(self.requires) <= 8 and all(len(r) == 2 for r in self.requires), requires
+        self._named_values = {'text': {}, 'int': {}}
+        self._reserved_values = {'text': set(), 'int': set()}
+        self._named_pages = {}
         self.root_tag = ''   # build(): '_<hash of the default layout>' - each build's screens get their own root name
         self._screen = None; self._variant = None; self.current_page = 0; self.pictures = []; self.icon_texture = None; self.pic_slots = {}
         self.icon_src = icon if icon and os.path.exists(icon) else None
@@ -214,12 +224,91 @@ class App:
         """Decorator: fn(on) switches the layout to its variant (on=True) and back (e.g. a dark theme: set the colors).
         The build makes every page twice; app.c picks one with phone_variant(0 / 1). Both must have the same events."""
         self._variant = fn; return fn
+    @staticmethod
+    def _slot_symbol(prefix, name):
+        if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*', name):
+            raise ValueError('invalid %s slot name %r' % (prefix, name))
+        return prefix + '_' + name.upper().replace('-', '_')
+
+    def _named_value(self, kind, name, maximum=None):
+        symbol = self._slot_symbol('TXT' if kind == 'text' else 'INT', name)
+        values = self._named_values[kind]
+        if symbol in values:
+            raise ValueError('duplicate slot symbol ' + symbol)
+        path = _SLOT_PATH + self.slug + '.' + symbol
+        values[symbol] = (path, maximum)
+        return path
+
+    def text(self, name):
+        """Declare a text slot and return its binding path."""
+        return self._named_value('text', name)
+
+    def circle_int(self, name='circle_app'):
+        """Opt-in, single-screen apps with one page: declare an int (INT_CIRCLE_APP) that decides who gets Circle.
+        0 (the start): Circle leaves the app as usual. 1: the game's back is off and Circle reaches the app through
+        phone_pad_state (e.g. to go back a step in its own screens). The app sets it back to 0 wherever it has nothing
+        to go back to, so Circle always leaves from there. React Native: screen(app, circle=True)."""
+        assert self.single and self.circle_app is None, 'circle_int(): once, single-screen apps only'
+        self.circle_app = self.int(name, max=1)
+        return self.circle_app
+
+    def int(self, name, *, max=None):
+        """Declare an integer slot and return its binding path. max is documentation for the build summary."""
+        if max is not None and (type(max) is not int or not -(2**31) <= max < 2**31):
+            raise ValueError('int slot max must be a signed 32-bit integer')
+        return self._named_value('int', name, max)
+
+    def _value_paths(self, kind):
+        if kind == 'text':
+            return {i: ui._text_path(i) for i in range(ui.NTEXTS) if i != 3 or self.card}
+        return {i: ui._int_path(i) for i in range(ui.NINTS) if i != 3}
+
+    def _reserve(self, kind, slots):
+        reserved = self._reserved_values[kind]
+        valid = self._value_paths(kind)
+        for n in slots:
+            if type(n) is not int or n not in valid:
+                raise ValueError('invalid %s slot %r' % (kind, n))
+            if n in reserved:
+                raise ValueError('duplicate reservation for %s slot %d' % (kind, n))
+            reserved.add(n)
+
+    def reserve_text(self, *slots):
+        """Reserve numbered text slots used outside the layout (e.g. by C)."""
+        self._reserve('text', slots)
+
+    def reserve_int(self, *slots):
+        """Reserve numbered int slots used outside the layout (e.g. by C)."""
+        self._reserve('int', slots)
+
     def page(self, n):
-        """Decorator: fn() returns page n's content (1..ui.VPAGES-1, 1..ui.NPAGES-1 without single; ui.ABOUT replaces the
-        SDK's About page). Single-screen apps: more than 8 pages need FruitBasket 0.2 (a requirement is added)."""
-        assert 0 < n < (ui.VPAGES if self.single else ui.NPAGES), 'page %d' % n
-        def deco(fn): self._pages[n] = fn; return fn
+        """Decorate a numbered or named page builder. @app.screen is page 0."""
+        if isinstance(n, str):
+            symbol = self._slot_symbol('PAGE', n)
+            if symbol in ('PAGE_UP', 'PAGE_TAB') or n == ui.UP or symbol[5:].isdigit():
+                raise ValueError('reserved page name %r' % n)
+        else:
+            assert 0 < n < (ui.VPAGES if self.single else ui.NPAGES), 'page %d' % n
+
+        def deco(fn):
+            if isinstance(n, str):
+                if symbol in self._named_pages:
+                    raise ValueError('duplicate slot symbol ' + symbol)
+                self._named_pages[symbol] = (n, fn)
+            else:
+                if n in self._pages:
+                    raise ValueError('duplicate reservation for page %d' % n)
+                self._pages[n] = fn
+            return fn
+
         return deco
+
+    def page_index(self, page):
+        """Runtime index of a declared page, for comparisons against PAGE()."""
+        for i, (n, _) in enumerate(self.page_list()):
+            if n == page:
+                return i
+        raise ValueError('unknown page %r' % page)
 
     # ---- the SDK's About page and its header button ----
     def about_page(self):
@@ -237,12 +326,12 @@ class App:
     def about_button(self, label=None, color=None, size=40, focus_color=None):
         """Header element: a focusable "About" at the top left; Cross shows the About page. focus_color: a fill
         behind it while focused (else the game's focus ring, which is white: invisible on a white header)."""
-        return ui.panel('BTN_About_%d' % self.current_page, [self._focus_rect(focus_color),
+        return ui.panel('BTN_About_%s' % self.current_page, [self._focus_rect(focus_color),
                                       ui.label('TXT_About', label or self.about_label, 'WIDGET_SUBHEADER_TEXT', ui.CENTER(), color=color or self.header_text_color, size=size)],
                         ui.LP(180, 80, ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(8, 0, 0, 0)), ui.page_link(ui.ABOUT, self.current_page))
     def back_button(self, label='Back', color=None, size=40, focus_color=None):
         """Header element on the About page: back to page 0."""
-        return ui.panel('BTN_Back_%d' % self.current_page, [self._focus_rect(focus_color),
+        return ui.panel('BTN_Back_%s' % self.current_page, [self._focus_rect(focus_color),
                                      ui.label('TXT_Back', label, 'WIDGET_SUBHEADER_TEXT', ui.CENTER(), color=color or self.header_text_color, size=size)],
                         ui.LP(180, 80, ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(8, 0, 0, 0)), ui.page_link(0, self.current_page))
 
@@ -299,7 +388,7 @@ class App:
         """[(page number, builder)] in file order: page 0 first. The host indexes them densely (ui.PAGE_MAP)."""
         pages = dict(self._pages)
         if self.about and ui.ABOUT not in pages: pages[ui.ABOUT] = self.about_page
-        return [(0, self._screen)] + sorted(pages.items())
+        return [(0, self._screen)] + sorted(pages.items()) + list(self._named_pages.values())
     def app_screen(self, page=0, content_fn=None):
         self.current_page = page
         top, t = base_screen(); scr = t[0]
@@ -344,7 +433,13 @@ class App:
                 b[3].insert(i, ui.S('ScriptEventOp', ui.V('EventChannel', 'CELLPHONE'), ui.V('HashParameter', ui.goto(up))))
         if self.tab_hotkey and not self.single:   # L1 / R1 (the phone's tab keys; the message has no direction for us): the next tab,
             # tab_hotkey = how many tabs (pages 0..n-1); another page goes to page 0
-            n = self.tab_hotkey if self.tab_hotkey is not True else 3; nx = page + 1 if page + 1 < n else 0
+            n = self.tab_hotkey if self.tab_hotkey is not True else 3
+            if self._named_pages:
+                pl = self.page_list()
+                i = self.page_index(page) + 1
+                nx = pl[i][0] if i < min(n, len(pl)) else 0
+            else:
+                nx = page + 1 if page + 1 < n else 0
             kid(kid(scr, 'BehaviorSet'), 'Behaviors')[3].append(ui.ITEM('uiScreenHotkeyBehavior', ui.V('Name', 'tabs'),
                 flowop(ui.HOME_LINK if nx == 0 else '%s%d' % (ui.PAGE_LINK, ui.PAGE_MAP.get(nx, nx))),
                 ui.V('HintText', 'SM_CHANGE_TAB'), ui.V('Message', 'rage__fwuiInputMessageItemNavigatePage')))
@@ -361,6 +456,9 @@ class App:
                 kid(named(t, 'GRD_Content'), 'Children')[3].append(it)
         sp = named(t, 'SP_Options'); drop(sp, 'BindingSet')
         c = (content_fn or self._screen)(); csp = kid(c, 'SpecializedLayoutParams') if attr(c, 'type') == 'rage__fwuiStackPanel' else None
+        if getattr(self, 'fullscreen_page', None) == page:
+            margins = kid(named(t, 'SV_Options'), 'LayoutParams')[3]
+            margins[:] = [a for a in margins if a[1] != 'topMargin']
         if (csp and kid(c, 'LayoutParams') == ui.LP() and not kids(c, 'BehaviorSet')
                 and not any(a[0] == 'S' and a[1] == 'orientation' for a in csp[3])):
             # a plain column: its items go straight into the list (the scroll viewer scrolls item by item, not the column)
@@ -382,13 +480,13 @@ class App:
         rows.append(ui.label('TXT_NeedsNote', 'Install it, then open this app again.', 'WIDGET_SUBHEADER_TEXT', ui.LP(ha='HALIGN_CENTER', m=(0, 48, 0, 0)), color='COLOR_TEXT_LIGHT_EMPHASIS_LOW', size=30))
         return ui.stack('STACK_Needs', rows, ui.LP(), padding=12)
     def _needs_screen(self):
-        saved = self.about, self.header_items, self.footer_items, self.bar_items, dict(self._pages), list(ui.EVENTS)
-        self.about = self.header_items = self.footer_items = self.bar_items = None; self._pages = {}
+        saved = self.about, self.header_items, self.footer_items, self.bar_items, self._pages, self._named_pages, list(ui.EVENTS)
+        self.about = self.header_items = self.footer_items = self.bar_items = None; self._pages = {}; self._named_pages = {}
         try:
             top, t = self.app_screen(0, self.needs_page)
             assert not game_nodes(t); b = serialize(top, t); assert parse(b) == (top, t)
         finally:
-            self.about, self.header_items, self.footer_items, self.bar_items, self._pages, ev = saved; ui.EVENTS[:] = ev
+            self.about, self.header_items, self.footer_items, self.bar_items, self._pages, self._named_pages, ev = saved; ui.EVENTS[:] = ev
         return b
     def _single_screen(self, pl):
         """single=True: the pages' grid elements in one screen. An element the same on every page is kept once; the
@@ -515,7 +613,11 @@ class App:
         # Circle: page 0 leaves the app (the screen's own back); page i posts its parent's PAGE_<n> (a sub-page: its
         # list; others: page 0)
         bb = kid(kid(scr, 'BehaviorSet'), 'Behaviors')[3]; b = beh(scr, 'back'); replace_op(b, flowop('exit_app'))
-        if BACK_ENABLED: scr_links().append(ui.bool_link('BehaviorSet.Behaviors.back.Enabled', ui.PAGE(), -1 if pl[0][0] in self.keep_circle else 0))
+        if BACK_ENABLED and self.circle_app:
+            # (circle_int: one page, so the page needs no compare: on while the app's int is 0)
+            assert len(pl) == 1 and pl[0][0] not in self.keep_circle, 'circle_int() needs one page without keep_circle'
+            scr_links().append(ui.bool_link('BehaviorSet.Behaviors.back.Enabled', self.circle_app, 0))
+        elif BACK_ENABLED: scr_links().append(ui.bool_link('BehaviorSet.Behaviors.back.Enabled', ui.PAGE(), -1 if pl[0][0] in self.keep_circle else 0))
         for i, (n, _) in enumerate(pl[1:] if BACK_ENABLED else [], 1):
             if n in self.keep_circle: continue   # (no back step on this page: Circle is the app's)
             b2 = copy.deepcopy(b); set_text(kid(b2, 'Name'), 'back%d' % i)
@@ -529,25 +631,131 @@ class App:
             n = self.tab_hotkey if self.tab_hotkey is not True else 3   # (as the probe that ran fine: the tab count)
             scr_links().append(kids(kid(ui.bind_const('BehaviorSet.Behaviors.tabctl.TabCount', n), 'LinkRequests'), 'Item')[0])
         return top, t
-    def _pages_bytes(self, pl, out, suffix):
+    def _page_trees(self, pl):
         if self.single:
-            top, t = self._single_screen(pl); _unique_focusables(t, 0); _spread_page(t); _binding_limit(t)
-            g = game_nodes(t); assert not g, 'the screen has %d node(s) from game files, e.g. %r' % (len(g), g[0][0][:2])
-            b = serialize(top, t); assert parse(b) == (top, t)
-            if os.environ.get('GTA6_UI_DIR'): assert not _audit().check(b, 'screen', report=True), 'runs of game bytes'
-            open(os.path.join(out, 'rbf', 'screen%s.rbf' % suffix), 'wb').write(b)
-            return [b]
-        bs = []
+            top, tree = self._single_screen(pl)
+            _unique_focusables(tree, 0)
+            _spread_page(tree)
+            return [(0, top, tree)]
+        trees = []
         for n, fn in pl:
-            top, t = self.app_screen(n, fn); _unique_focusables(t, n); _binding_limit(t, 'page %d' % n, warn=True)
-            g = game_nodes(t)   # cleanroom: an app screen is our own builders' output only (phonekit.game.G)
-            assert not g, 'page %d has %d node(s) from game files (%s), e.g. %r' % (n, len(g), sorted(set(s for _, s in g)), g[0][0][:2])
+            top, tree = self.app_screen(n, fn)
+            _unique_focusables(tree, n)
+            trees.append((n, top, tree))
+        return trees
+
+    def _allocate_values(self, trees):
+        paths = [p for _, _, tree in trees for setup in find(tree, lambda n: n[1] == 'BindingSetup')
+                 for p in kids(setup, 'Path')]
+        used = {text(p) for p in paths}
+        if ui.PAGE2() in used and not any(reason.endswith('page bindings') for reason in ui.EXT):
+            ui.EXT.add('page copy')
+        symbols, resolved, slots = {}, {}, {}
+        for kind, names in self._named_values.items():
+            model_paths = self._value_paths(kind)
+            taken = self._reserved_values[kind] | {i for i, path in model_paths.items() if path in used}
+            free = [i for i in model_paths if i not in taken]
+            if len(names) > len(free):
+                raise ValueError('%s: no free %s slots for %s' % (self.slug, kind, ', '.join(list(names)[len(free):])))
+            slots.update({model_paths[i]: '%s %d' % (kind, i) for i in sorted(taken)})
+            for (symbol, (path, maximum)), i in zip(names.items(), free):
+                symbols[symbol] = i
+                resolved[path] = model_paths[i]
+                slots[model_paths[i]] = '%s=%d%s' % (symbol, i, '' if maximum is None else ' (max %d)' % maximum)
+                taken.add(i)
+            extended = 6 if kind == 'text' else 4
+            ui.EXT.update('%s %d' % (kind, i) for i in taken if i >= extended)
+        unknown = {path for path in used if path and path.startswith(_SLOT_PATH)} - resolved.keys()
+        if unknown:
+            raise ValueError('undeclared slot path: ' + ', '.join(sorted(unknown)))
+        for p in paths:
+            path = text(p)
+            if path in resolved:
+                set_text(p, resolved[path])
+        self._resolved_paths = resolved
+        return symbols, slots
+
+    def _compile_screens(self):
+        assert self._screen, 'no @app.screen'
+        pl = self.page_list()
+        limit = ui.VPAGES if self.single else ui.NPAGES
+        if len(pl) > limit:
+            raise ValueError('at most %d pages' % limit)
+        ui.EXT.clear()
+        if len(pl) > ui.NPAGES: ui.EXT.add('%d pages' % len(pl))
+        ui.PAGE_MAP.clear(); ui.PAGE_MAP.update({n: i for i, (n, _) in enumerate(pl)})
+        self.root_tag = ''
+        del ui.EVENTS[:]; del ui.LINKS[:]
+        normal = copy.deepcopy(self._page_trees(pl))
+        variant = []
+        if self._variant:
+            ev, links, pics = list(ui.EVENTS), list(ui.LINKS), list(self.pictures)
+            del ui.EVENTS[:]; del ui.LINKS[:]
+            self._variant(True)
+            try: variant = copy.deepcopy(self._page_trees(pl))
+            finally: self._variant(False)
+            assert ui.EVENTS == ev, 'the variant must have the same events (in the same order)'
+            assert self.pictures == pics, 'the variant must use the same pictures'
+            ui.LINKS[:] = links
+        symbols, slots = self._allocate_values(normal + variant)
+        symbols.update({symbol: ui.PAGE_MAP[n] for symbol, (n, _) in self._named_pages.items()})
+        assert len(ui.EVENTS) <= MAX_EVENTS, 'at most %d events per app' % MAX_EVENTS
+        if len(ui.EVENTS) > 32: ui.EXT.add('%d events' % len(ui.EVENTS))
+        return normal, variant, symbols, slots
+
+    def _pages_bytes(self, trees, out, suffix):
+        bs = []
+        for n, top, t in trees:
+            what = 'the screen' if self.single else 'page %s' % n
+            g = game_nodes(t)
+            assert not g, '%s has %d node(s) from game files' % (what, len(g))
             b = serialize(top, t); assert parse(b) == (top, t); bs.append(b)
-            if os.environ.get('GTA6_UI_DIR'):   # with the game files at hand: no run of game bytes (tools/audit.py)
-                bad = _audit().check(b, 'page %d' % n, report=True)
-                assert not bad, 'page %d: %d run(s) of game bytes' % (n, len(bad))
-            open(os.path.join(out, 'rbf', 'screen%s%s.rbf' % (suffix, '' if n == 0 else '_p%d' % n)), 'wb').write(b)
+            if os.environ.get('GTA6_UI_DIR'):
+                assert not _audit().check(b, what, report=True), 'runs of game bytes'
+            if isinstance(n, str):
+                page_suffix = '_p_' + n
+            else:
+                page_suffix = '_p%d' % n if n else ''
+            with open(os.path.join(out, 'rbf', 'screen%s%s.rbf' % (suffix, page_suffix)), 'wb') as f:
+                f.write(b)
         return bs
+
+    def _slot_summary(self, normal, variant, symbols, slots):
+        if symbols:
+            print('named slots:', ', '.join('%s=%d' % item for item in symbols.items()))
+        if self.single:
+            slots = {**slots, ui.PAGE(): 'page', ui.PAGE2(): 'page copy', ui.FPAGE(): 'page focus'}
+        legacy = not any(self._named_values.values()) and not self._named_pages
+        for trees, suffix in ((normal, ''), (variant, ' (variant)')):
+            for n, _, tree in trees:
+                what = ('screen' if self.single else 'page %s' % n) + suffix
+                counts = _binding_limit(tree, what, warn=not self.single and legacy)
+                print('%s bindings: %s' % (what, ', '.join('%s: %d' % (label, counts[path])
+                      for path, label in slots.items()) or '-'))
+
+    def preview_values(self, values):
+        """Translate named PREVIEW_STATES keys to the model paths used in the screen."""
+        if not any(self._named_values.values()): return dict(values)
+        if not hasattr(self, '_resolved_paths'): self._compile_screens()
+        return {self._resolved_paths.get(k, k): v for k, v in values.items()}
+
+    def preview_screen(self):
+        """Generate the live preview using the same allocation as build()."""
+        normal, variant, symbols, slots = self._compile_screens()
+        self._slot_summary(normal, variant, symbols, slots)
+        self._host_requirement()
+        _, top, tree = normal[0]
+        return top, tree
+
+    def _host_requirement(self):
+        rows = any(ui.ROWS.values())
+        if not ui.EXT and not rows:
+            print('host: any supported FruitBasket version')
+            return None
+        version = ROWS_VERSION if rows else EXT_VERSION
+        print('needs FruitBasket %s: %s' % (version, ', '.join(sorted(ui.EXT) + (['a list'] if rows else []))))
+        return version
+
     def _app_json(self, path):
         json.dump({'name': self.name, 'slug': self.slug, 'version': self.version, 'fruitbasket': FB_VERSION, 'sdk': FB_SDK_VERSION,
                    'description': self.description, **({'depiction': self.depiction} if self.depiction else {}), 'changes': self.changes, **({'author': self.author} if self.author else {}),
@@ -556,34 +764,21 @@ class App:
     # ---- build ----
     def build(self, out):
         """Write out/screen.h (the app's screen: our own bytes), out/app_gen.h and out/rbf/screen.rbf."""
-        assert self._screen, 'no @app.screen'
+        normal, variant, symbols, slots = self._compile_screens()
+        self._slot_summary(normal, variant, symbols, slots)
+        # Each layout gets its own root name so the game resolves its bindings again.
+        b0 = b''.join(serialize(top, tree) for _, top, tree in normal)
+        self.root_tag = '_%08x' % (zlib.crc32(b0) & 0xffffffff)
+        for _, _, tree in normal + variant:
+            root_name = kid(tree[0], 'Name')
+            set_text(root_name, text(root_name) + self.root_tag)
         os.makedirs(os.path.join(out, 'rbf'), exist_ok=True)
-        del ui.EVENTS[:]; del ui.LINKS[:]
-        pl = self.page_list(); mp = ui.VPAGES if self.single else ui.NPAGES; assert len(pl) <= mp, 'at most %d pages' % mp
-        if len(pl) > ui.NPAGES: ui.EXT.add('%d pages' % len(pl))
-        ui.PAGE_MAP.clear(); ui.PAGE_MAP.update({n: i for i, (n, _) in enumerate(pl)})
-        # the game keeps what it resolved for a screen (by its file and root element name) for the whole session: another
-        # build under the same root name made it exit (0x8b, a fault in a binding's value copy). Each build's root
-        # name ends in a hash of its default layout (its variants: the same name; its Needs screen: another)
-        self.root_tag = ''; b0 = b''.join(self._pages_bytes(pl, out, ''))
-        self.root_tag = '_%08x' % (zlib.crc32(b0) & 0xffffffff); del ui.EVENTS[:]; del ui.LINKS[:]
-        bs = self._pages_bytes(pl, out, '')
-        bv = []
-        if self._variant:      # the variant: the same pages again, built with fn(True)
-            ev = list(ui.EVENTS); pics = list(self.pictures); del ui.EVENTS[:]
-            self._variant(True)
-            try: bv = self._pages_bytes(pl, out, '_v1')
-            finally: self._variant(False)
-            assert ui.EVENTS == ev, 'the variant must have the same events (in the same order)'
-            assert self.pictures == pics, 'the variant must use the same pictures'
+        bs = self._pages_bytes(normal, out, '')
+        bv = self._pages_bytes(variant, out, '_v1')
         b = b''.join(bs); vb = b''.join(bv) or b'\0'
-        assert len(ui.EVENTS) <= MAX_EVENTS, 'at most %d events per app' % MAX_EVENTS
-        if len(ui.EVENTS) > 32: ui.EXT.add('%d events' % len(ui.EVENTS))
+        v = self._host_requirement()
         self.req_host = -1
-        rows = any(ui.ROWS.values())   # a list (ui.list_view): the host's row models (PH_CAP_ROWS), unless required=False
-        if ui.EXT or rows:   # what an older FruitBasket can't show: the app shows its Needs screen there (client.c: the host's caps)
-            v = ROWS_VERSION if rows else EXT_VERSION
-            print('needs FruitBasket %s: %s' % (v, ', '.join(sorted(ui.EXT) + (['a list'] if rows else []))))
+        if v:
             self.req_host = len(self.requires); self.requires.append(('FruitBasket %s' % v, 'github.com/hadobedo/FruitBasket'))
             assert len(self.requires) <= 8
         open(os.path.join(out, 'screen.h'), 'w').write('// generated by phonekit (layout.py)\n#include <stdint.h>\n'
@@ -602,11 +797,11 @@ class App:
         ib = os.path.join(out, 'icon.bc7')   # the icon for stores (FruitBasket's lists): 128 x 128 BC7, rounded
         if self.icon_src: open(ib, 'wb').write(picture.bc7(picture.load_rgba(self.icon_src, 128, 128, 0.22)))
         elif os.path.exists(ib): os.remove(ib)
-        self._app_h(os.path.join(out, 'app_gen.h')); self._pictures_h(os.path.join(out, 'pictures.h'))
+        self._app_h(os.path.join(out, 'app_gen.h'), symbols); self._pictures_h(os.path.join(out, 'pictures.h'))
         print('%-18s %6d bytes (%d pages: %s)' % ('app screen', len(b), len(bs), ' '.join(str(len(x)) for x in bs)))
         print('events:', ', '.join('%s %08x' % (e, joaat(e.lower())) for e in ui.EVENTS) or '-')
         if self.req_host >= 0: self.requires.pop()   # (built again: added again)
-    def _app_h(self, path):
+    def _app_h(self, path, symbols):
         q = lambda s: '"%s"' % s.replace('\\', '\\\\').replace('"', '\\"')
         ev = ui.EVENTS
         L = ['// generated by phonekit from layout.py - do not edit', '#pragma once', '#include <stdint.h>',
@@ -615,6 +810,7 @@ class App:
              'enum { %s };' % ', '.join(['EV_%s' % e for e in ev] + ['APP_NEVENTS']),
              '__attribute__((unused)) static const uint32_t APP_EVENT_HASH[APP_NEVENTS + 1] = {%s};' % ', '.join(['0x%08xu' % joaat(e.lower()) for e in ev] + ['0']),
              '__attribute__((unused)) static const char *const APP_EVENTS[APP_NEVENTS + 1] = {%s};' % ', '.join([q(e) for e in ev] + ['0'])]
+        L.extend('#define %s %d' % item for item in symbols.items())
         L.append('#define APP_NLINKS %d' % len(ui.LINKS))
         L.append('#define APP_SINGLE %d' % bool(self.single))
         L.append('__attribute__((unused)) static const char *const APP_REQS[%d][2] = {%s};   // (the Needs screen: name, where)' % (max(len(self.requires), 1),
@@ -626,6 +822,7 @@ class App:
         if self.game: L.append('#define APP_GAME %s   // App(game=...): the build phone_game_write() is for' % q(self.game))
         L.append('#define APP_REQ_GAME %d   // requirement index of that game build, -1: none' % self.req_game)
         L.append('#define APP_TAGGED 1   // its screens\' root names carry the build (host: a new build shows at once)')
+        L.append('#define APP_CLOSE_ON_EXIT %d   // App(close_on_exit=True): leaving the app stops it (client.c PHONE_CLOSE_ON_EXIT)' % self.close_on_exit)
         L.append('#define APP_TABS %d' % (0 if not self.tab_hotkey else 3 if self.tab_hotkey is True else self.tab_hotkey))
         L.append('__attribute__((unused)) static const struct { int ev; const char *url; } APP_LINKS[%d] = {%s};' % (max(len(ui.LINKS), 1),
                  ', '.join('{EV_LINK%d, %s}' % (i, q(u)) for i, u in enumerate(ui.LINKS)) or '{-1, 0}'))

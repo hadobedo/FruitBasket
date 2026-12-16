@@ -10,13 +10,20 @@ app = App(name='List Demo', slug='listdemo', glyph='APP_ICON_CONTACTS_SMALL', ve
           description='A test list for FruitBasket lists')
 ICONS = ['audio_play', 'APP_ICON_PHONE_SMALL', 'APP_ICON_MAP_SMALL', 'APP_ICON_CAMERA_SMALL']   # icon 1..4 in app.c
 
+PREVIEW_STATES = {
+    'empty': {'rows': 0, 'texts': {TEXT(0): 'Lists: on', TEXT(1): '0 rows'}},
+    'filled': {'rows': 12, 'texts': {TEXT(0): 'Lists: on', TEXT(1): '12 rows'}},
+    'loading': {'rows': 0, 'texts': {TEXT(0): 'Loading rows…'}},
+    'error': {'rows': 0, 'texts': {TEXT(0): 'Lists: off on this FruitBasket'}},
+}
+
 @app.screen
 def screen():
     return stack('STACK_Demo', [
         label('TXT_DemoState', ' ', 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_CENTER', m=(0, 8, 0, 0)), size=34, binding=bind_text(TEXT(0))),
         label('TXT_DemoLast', ' ', 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_CENTER'), size=30, color='COLOR_TEXT_LIGHT_EMPHASIS_LOW', binding=bind_text(TEXT(1))),
-        stack('STACK_DemoButtons', [button('LISTDEMO_FEWER', 'Fewer', 220, 96, size=36), button('LISTDEMO_MORE', 'More', 220, 96, size=36),
-                                    button('LISTDEMO_TOP', 'To row 1', 260, 96, size=36)],
+        stack('STACK_DemoButtons', [button('LISTDEMO_FEWER', 'Fewer', 160, 96, size=36), button('LISTDEMO_MORE', 'More', 160, 96, size=36),
+                                    button('LISTDEMO_TOP', 'To row 1', 200, 96, size=36), button('LISTDEMO_NEXT', 'Next page', 220, 96, size=36)],
               LP(ha='HALIGN_CENTER'), horizontal=True, behaviors=[row_nav()]),
         list_view('LIST_Demo', rows=24, icons=ICONS, value='number', empty='No rows - press More'),
     ])

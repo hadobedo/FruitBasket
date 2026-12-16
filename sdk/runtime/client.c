@@ -28,6 +28,9 @@
 #endif
 #include "screen.h"
 #include "pictures.h"
+#ifdef FB_OWNED_PORTRAIT
+#include "phone_owned.h"
+#endif
 
 #define DIR FB_APPS "/" APP_SLUG
 #ifndef APP_SINGLE
@@ -47,6 +50,13 @@
 #endif
 #ifndef PHONE_LIVE_OPTIONS
 #define PHONE_LIVE_OPTIONS 0
+#endif
+#ifndef PHONE_CLOSE_ON_EXIT   // App(close_on_exit=True), or CFLAGS += -DPHONE_CLOSE_ON_EXIT=1: leaving the app stops it
+#ifdef APP_CLOSE_ON_EXIT      // (0.3.0 hosts: PH_REG2_CLOSE_ON_EXIT; older hosts keep it running, as every app)
+#define PHONE_CLOSE_ON_EXIT APP_CLOSE_ON_EXIT
+#else
+#define PHONE_CLOSE_ON_EXIT 0
+#endif
 #endif
 #define LIVE_TICK_S 0.004
 #define LIVE_PING_S 0.1
@@ -326,11 +336,17 @@ static void reset_live_state(void);
 static uint32_t g_unmet; static int g_needs, g_variant, g_vshown; static double g_tneeds;
 static const uint8_t *g_scr = APP_SCREEN; static uint32_t g_scrsize = sizeof APP_SCREEN; static const uint32_t *g_psz = APP_PAGE_SIZE;
 void phone_variant(int v) { if (APP_HAS_VARIANT) g_variant = !!v; }
+#ifdef FB_OWNED_PORTRAIT
+static void owned_lost(int why), owned_unregistered(void);   // (owned portrait snapshots: below, before rx)
+#endif
 static void reregister(const char *why) {
     L("%s", why);
     g_token = g_token * 1103515245u + 12345u;    // a new registration (the host drops the old one)
     g_reg = g_live = g_focused = g_screen_ok = 0;
     reset_live_state();
+#ifdef FB_OWNED_PORTRAIT
+    owned_unregistered();
+#endif
 }
 void phone_require(int i, int met) {
     if (i < 0 || i >= APP_NREQ) return;
@@ -391,7 +407,11 @@ int phone_pad_state(uint16_t *held, uint16_t *pressed) {
 
 static void shown_set(int s) {   // from PH_EV_SHOWN / PH_EV_HIDDEN, or an ack that says otherwise (the event was lost)
     if (s == g_shown) return;
-    g_shown = s; L("%s", s ? "on screen" : "off screen"); app_event(s ? PHONE_EV_SHOWN : PHONE_EV_HIDDEN); g_evs++;
+    g_shown = s; L("%s", s ? "on screen" : "off screen");
+#ifdef FB_OWNED_PORTRAIT
+    if (!s) owned_lost(PHONE_OWNED_WHY_HIDDEN);   // (before the app hears it: not ready any more)
+#endif
+    app_event(s ? PHONE_EV_SHOWN : PHONE_EV_HIDDEN); g_evs++;
 }
 
 // ---- the host link ----
@@ -462,6 +482,7 @@ static void send_reg(void) {
     m.pad[0] = APP_GLYPH;
     m.glyph = APP_ICON_GLYPH;   // the old borrowed icon where available, otherwise the glyph
 #endif
+    if (PHONE_CLOSE_ON_EXIT) m.flags2 |= PH_REG2_CLOSE_ON_EXIT;
     m.build = g_needs ? 0 : build_id();
     tx(&m, sizeof m);
 }
@@ -475,6 +496,23 @@ static void send_screen(void) {
 }
 // phone_picture(): a picture's current pixels (NULL: the built-in ones) and their generation (0 = as registered)
 static uint8_t *g_pdata[APP_NPICS ? APP_NPICS : 1], g_pgen[APP_NPICS ? APP_NPICS : 1], g_presend[APP_NPICS ? APP_NPICS : 1];
+// phone_picture_shown(): the generation of each picture the host says is in its texture (PH_PICS_SHOWN; bit i of
+// g_pshown), the pictures the app waits for (g_pwatch: their new pixels go out at once, not at the next resend), and
+// when the current generation first went out (g_psent: an older host says nothing, so time stands in for it)
+static uint8_t g_sgen[PH_MAXPICS]; static uint32_t g_pshown, g_pwatch, g_psentmask; static double g_psent[APP_NPICS ? APP_NPICS : 1];
+#define PICS_GUESS_S 0.7   // an older host paints a new picture within its 0.5 s pass
+static uint32_t pics_shown_mask(void) {
+    uint32_t m = 0;
+    for (int i = 0; i < APP_NPICS; i++) if ((g_pshown >> i & 1) && g_sgen[i] == g_pgen[i]) m |= 1u << i;
+    return m;
+}
+int phone_picture_shown(int i) {
+    if (i < 0 || i >= APP_NPICS) return 0;
+    g_pwatch |= 1u << i;
+    if (!g_reg) return 0;
+    if (g_caps & PH_CAP_PICS_SHOWN) return pics_shown_mask() >> i & 1;
+    return (g_psentmask >> i & 1) && phone_now() - g_psent[i] >= PICS_GUESS_S;
+}
 static void clear_live_picture(void) {
     free(g_pdata[0]); g_pdata[0] = NULL; g_presend[0] = 0; g_live_retry = 0;
 }
@@ -485,7 +523,7 @@ static void leave_live_page(void) {
     g_pad.active = 0; g_pad.held = g_pad.pressed = 0;   // keep the sequence to ignore late samples
 }
 static void reset_live_state(void) {
-    g_picture_acks = 0;
+    g_picture_acks = 0; g_pshown = 0;   // (a new registration or game: the host says again what it shows)
     g_pad = (struct fb_pad_input){0};
     leave_live_page();
     if (PHONE_LIVE_PAGE >= 0) g_pgen[0] = 0;
@@ -503,6 +541,7 @@ void phone_sync_frames(uint32_t mask) {
 static void send_pic(int i, uint8_t gen, uint8_t flags) {
     static struct ph_pic m; const uint8_t *d = g_pdata[i] ? g_pdata[i] : APP_PICS[i].data;
     if (!i && PHONE_LIVE_PAGE >= 0 && !gen) d = APP_PICS[0].data;   // never register a frame as the still
+    if (!(g_psentmask >> i & 1)) { g_psentmask |= 1u << i; g_psent[i] = phone_now(); }
     for (uint32_t off = 0; off < APP_PICS[i].size; off += PH_CHUNK) {
         uint32_t n = APP_PICS[i].size - off < PH_CHUNK ? APP_PICS[i].size - off : PH_CHUNK;
         hdr(&m.h, PH_PIC, offsetof(struct ph_pic, data) + n); m.idx = (uint8_t)i; m.gen = gen; m.flags = flags; m.off = off; m.n = n; memcpy(m.data, d + off, n);
@@ -515,7 +554,7 @@ static void send_pic(int i, uint8_t gen, uint8_t flags) {
 }
 static void send_pics(uint32_t have) {     // the pictures the host doesn't have yet (a new registration: generation 0)
     for (int i = 0; i < APP_NPICS; i++) if (APP_PICS[i].data && !(have >> i & 1) && !g_commit.gen[i]) {
-        if (i || PHONE_LIVE_PAGE < 0) g_pgen[i] = g_presend[i] = 0;
+        if (i || PHONE_LIVE_PAGE < 0) { g_pgen[i] = g_presend[i] = 0; g_psentmask &= ~(1u << i); }
         send_pic(i, 0, 0);
     }
 }
@@ -525,6 +564,7 @@ int phone_picture(int i, const void *bc7, uint32_t size) {
     if (page && (!bc7 || !phone_live_picture_visible())) { clear_live_picture(); return 0; }
     if (bc7 ? (g_pdata[i] && !memcmp(g_pdata[i], bc7, size)) : !g_pdata[i]) return 0;   // already showing it
     if (bc7) { if (!g_pdata[i] && !(g_pdata[i] = malloc(size))) return -1; memcpy(g_pdata[i], bc7, size); } else { free(g_pdata[i]); g_pdata[i] = NULL; }
+    g_psentmask &= ~(1u << i);   // (not shown until this generation is: phone_picture_shown)
     if (page) { g_presend[i] = 2; return 0; }   // only the frame sent below consumes a generation
     g_pgen[i] = g_pgen[i] == 255 ? 1 : g_pgen[i] + 1; g_presend[i] = 3;   // sent now and twice more (UDP: the host keeps what it has)
     return 0;
@@ -537,7 +577,7 @@ int phone_frame(int i, const void *bc7, uint32_t size) {   // one frame of movin
     if (temp && (!sync || !(g_caps & PH_CAP_COMMIT_64K))) return -1;
     if (!g_pdata[i] && !(g_pdata[i] = malloc(size))) return -1;
     memcpy(g_pdata[i], bc7, size);   // what a new registration sends, and phone_picture() compares against
-    g_pgen[i] = g_pgen[i] == 255 ? 1 : g_pgen[i] + 1; g_presend[i] = 0;
+    g_pgen[i] = g_pgen[i] == 255 ? 1 : g_pgen[i] + 1; g_presend[i] = 0; g_psentmask &= ~(1u << i);
     if (sync) { g_commit.gen[i] = g_pgen[i]; g_frames = 1; }
     send_pic(i, g_pgen[i], PH_PIC_LIVE | (sync ? PH_PIC_SYNC : 0) | (temp ? PH_PIC_TEMP : 0));
     return 0;
@@ -551,8 +591,22 @@ static void pics_tick(double t) {
         g_presend[0]--; g_live_retry = t + LIVE_RETRY_S;
         send_pic(0, g_pgen[0], PH_PIC_LIVE);
     }
-    static double tl; if (t - tl < 0.4) return; tl = t;
-    for (int i = PHONE_LIVE_PAGE >= 0; i < APP_NPICS; i++) if (g_presend[i]) { g_presend[i]--; send_pic(i, g_pgen[i], 0); }
+    static double tl;
+    int retry = t - tl >= 0.4;
+    if (retry) tl = t;
+    for (int i = PHONE_LIVE_PAGE >= 0; i < APP_NPICS; i++) if (g_presend[i]) {
+        // Send changed portrait tiles alongside slot zero. Keep the regular
+        // retry cadence and restore the built-in pictures as stills.
+        int live = 0;
+#if PHONE_LIVE_TILES
+        live = g_pdata[i] && (g_picture_acks & (1u << i)) &&
+               (g_caps & PH_CAP_LIVE) && phone_live_picture_visible();
+#endif
+        // (new pixels of a picture the app waits for go out at once too: phone_picture_shown)
+        if (!retry && !(g_presend[i] == 3 && (live || (g_pwatch >> i & 1)))) continue;
+        g_presend[i]--;
+        send_pic(i, g_pgen[i], live ? PH_PIC_LIVE : 0);
+    }
 }
 static void send_values(int all) {
     if (g_sync) {
@@ -588,13 +642,106 @@ static void send_rows(int all) {        // (all: every row set, again now and th
 }
 int sceUserServiceInitialize(void *); int sceSystemServiceLaunchWebBrowser(const char *uri, void *);
 #include "text_input.h"
+#include "jobs.h"
 int phone_open_url(const char *url) {
     static int init; if (!init) { init = 1; sceUserServiceInitialize(0); }
     int r = sceSystemServiceLaunchWebBrowser(url, 0); L("browser %s: %#x", url, r); return r;
 }
 static void links(int ev) { for (int i = 0; i < APP_NLINKS; i++) if (APP_LINKS[i].ev == ev && APP_LINKS[i].url) phone_open_url(APP_LINKS[i].url); }
+#ifdef FB_OWNED_PORTRAIT
+// ---- owned portrait snapshots (phone_owned.h; owned_surface_client.h speaks the protocol) ----
+// Fed from here: the registration and caps after every ack, PH_OWN_STATUS from rx, a tick every pass of main's loop.
+// Its datagrams go out with MSG_DONTWAIT (a full socket: the rest next pass), and never without PH_CAP_OWNED.
+#include "owned_surface_client.h"
+_Static_assert(PHONE_OWNED_BYTES == OWS_BYTES && PHONE_OWNED_TILES == OWS_TILES && PHONE_OWNED_ALL == OWS_ALL, "phone_owned.h / owned_surface.h");
+_Static_assert(PHONE_OWNED_E_OLDHOST == OWS_E_OLDHOST && PHONE_OWNED_E_NOAPP == OWS_E_NOAPP && PHONE_OWNED_E_ARG == OWS_E_ARG, "phone_owned.h / owned_surface_client.h");
+_Static_assert(PHONE_OWNED_IDLE == OWS_IDLE && PHONE_OWNED_SENDING == OWS_SENDING && PHONE_OWNED_WAITING == OWS_WAITING &&
+               PHONE_OWNED_READY == OWS_READY && PHONE_OWNED_FAILED == OWS_FAILED && PHONE_OWNED_CANCELLING == OWS_CANCELLING, "phone_owned.h / owned_surface_client.h");
+_Static_assert(PHONE_OWNED_C_NOSTAGE == OWS_C_NOSTAGE && PHONE_OWNED_C_BAD == OWS_C_BAD && PHONE_OWNED_C_HASH == OWS_C_HASH &&
+               PHONE_OWNED_C_REFUSED == OWS_C_REFUSED && PHONE_OWNED_C_LOST == OWS_C_LOST && PHONE_OWNED_C_NOHOST == OWS_C_NOHOST, "phone_owned.h / owned_surface.h");
+static int owned_tx(void *ctx, const void *m, size_t n) {
+    (void)ctx;
+    if (g_sock < 0 || !g_reg || !(g_caps & PH_CAP_OWNED)) return -1;   // (an older host never gets one)
+    return sendto(g_sock, m, n, MSG_DONTWAIT, (const struct sockaddr *)&g_host, sizeof g_host) == (ssize_t)n ? 0 : -1;
+}
+static struct ows_client g_own;   // (main: ows_client_init; left zero here so its 512 KiB stay out of the payload)
+static uint32_t g_own_id; static int g_own_why, g_own_stopped;
+static void owned_note(int was) {   // after any change: log it, and say why a snapshot failed
+    int now = g_own.state;
+    if (now == was) return;
+    if (now == OWS_FAILED) { g_own_why = PHONE_OWNED_WHY_HOST; L("owned snapshot %u failed (code %d)", g_own_id, (int)g_own.code); }
+    else if (now == OWS_READY) L("owned snapshot %u ready (gen %u)", g_own_id, g_own.gen);
+    else if (now == OWS_IDLE && was == OWS_CANCELLING) L("owned snapshot %u cancelled", g_own_id);
+}
+static void owned_lost(int why) {   // the screen left the phone, another game, the app stops: cancel it
+    if (g_own.state == OWS_IDLE || g_own.state == OWS_CANCELLING) return;
+    g_own_why = why; L("owned snapshot %u: cancelling (%s)", g_own_id, why == PHONE_OWNED_WHY_GAME ? "another game" :
+                                                            why == PHONE_OWNED_WHY_STOP ? "stopping" : why == PHONE_OWNED_WHY_APP ? "the app" : "off screen");
+    ows_client_close(&g_own, phone_now());   // (ready drops now; with no registration or cap: nothing to tell)
+}
+static void owned_unregistered(void) {   // a new token, or the host went silent: the host drops the old run's stage
+    int was = g_own.state;
+    if (was == OWS_CANCELLING) g_own.state = OWS_IDLE;
+    ows_client_identity(&g_own, APP_SLUG, g_own.token, g_own.caps, 0, phone_now());   // (the old token: the next ack's is new)
+    owned_note(was);
+}
+static void owned_ack(uint32_t caps) {   // every ack, once g_reg / g_caps / shown are set from it
+    if (phone_shown() != 1) owned_lost(PHONE_OWNED_WHY_HIDDEN);   // (also: a host that can't say it's shown)
+    int was = g_own.state; uint32_t gen = g_own.gen;
+    if (was == OWS_CANCELLING && !(caps & PH_CAP_OWNED)) g_own.state = OWS_IDLE;   // (no cap: no stage, no answer)
+    ows_client_identity(&g_own, APP_SLUG, g_token, caps, 1, phone_now());   // (a new token, still on screen: sent again)
+    if (g_own.gen != gen) { g_own_why = PHONE_OWNED_WHY_NONE; L("owned snapshot %u: sending again (new registration)", g_own_id); }
+    owned_note(was);
+}
+static void owned_rx(const void *m, size_t n) {
+    int was = g_own.state;
+    ows_client_receive(&g_own, m, n, phone_now());
+    owned_note(was);
+}
+static void owned_tick(double t) {
+    int was = g_own.state;
+    ows_client_tick(&g_own, t);
+    owned_note(was);
+}
+static double owned_due(double due) {   // main's wait: short while chunks are going, the poll period while waiting
+    int s = g_own.state;
+    double d = s == OWS_SENDING && g_own.acked && ows_client_pending_any(&g_own) ? 0.002 :
+               s == OWS_SENDING || s == OWS_WAITING || s == OWS_CANCELLING ? OWS_POLL_S : due;
+    return d < due ? d : due;
+}
+static void owned_stop(void) { g_own_stopped = 1; owned_lost(PHONE_OWNED_WHY_STOP); }   // (one CANCEL, then BYE)
+
+int phone_owned_supported(void) { return g_reg && g_capsknown && (g_caps & PH_CAP_OWNED) && g_own.token == g_token; }
+int phone_owned_submit(const void *tiles, size_t size) {
+    if (!tiles || size != OWS_BYTES) return PHONE_OWNED_E_ARG;
+    if (g_own_stopped) return PHONE_OWNED_E_STOPPED;
+    if (!g_reg || g_own.token != g_token) return PHONE_OWNED_E_NOAPP;
+    if (!phone_owned_supported()) return PHONE_OWNED_E_OLDHOST;
+    if (phone_shown() != 1) return PHONE_OWNED_E_HIDDEN;
+    int s = g_own.state;
+    if ((s == OWS_SENDING || s == OWS_WAITING || s == OWS_READY) && !memcmp(g_own.tiles, tiles, OWS_BYTES)) return (int)g_own_id;
+    int64_t r = ows_client_begin(&g_own, tiles, phone_now());
+    if (r < 0) return (int)r;
+    g_own_id = g_own_id >= INT_MAX ? 1 : g_own_id + 1; g_own_why = PHONE_OWNED_WHY_NONE;
+    L("owned snapshot %u: sending (gen %u)", g_own_id, g_own.gen);
+    return (int)g_own_id;
+}
+int phone_owned_ready(uint32_t snapshot) {
+    return snapshot && snapshot == g_own_id && phone_owned_supported() && phone_shown() == 1 && ows_client_ready(&g_own);
+}
+void phone_owned_cancel(void) { owned_lost(PHONE_OWNED_WHY_APP); }
+void phone_owned_status(struct phone_owned_status *o) {
+    memset(o, 0, sizeof *o);
+    o->snapshot = g_own_id; o->state = g_own.state; o->why = g_own_why; o->code = g_own.code;
+    o->route = !phone_owned_supported() ? PHONE_OWNED_ROUTE_OFF : phone_shown() == 1 ? PHONE_OWNED_ROUTE_ON : PHONE_OWNED_ROUTE_HIDDEN;
+    o->ready = phone_owned_ready(g_own_id) ? OWS_ALL : ows_client_ready_mask(&g_own);
+    if (g_own.state == OWS_SENDING || g_own.state == OWS_WAITING || g_own.state == OWS_READY)
+        for (int i = 0; i < OWS_CHUNKS / 32; i++) o->chunks += __builtin_popcount(g_own.have[i]);
+    if (g_own.state == OWS_WAITING || g_own.state == OWS_READY) o->chunks = OWS_CHUNKS;
+}
+#endif
 static void rx(void) {
-    union { struct ph_hdr h; struct ph_ack a; struct ph_event e; struct ph_pad p; uint8_t b[512]; } m;
+    union { struct ph_hdr h; struct ph_ack a; struct ph_event e; struct ph_pad p; struct ph_pics_shown s; uint8_t b[512]; } m;
     for (;;) {
         ssize_t n = recv(g_sock, &m, sizeof m, MSG_DONTWAIT);
         if (n < (ssize_t)sizeof(struct ph_hdr)) return;
@@ -604,7 +751,11 @@ static void rx(void) {
             if (n < (ssize_t)sizeof m.a) caps &= PH_CAP_EXT;   // pre-shown hosts (including #9) used other bits
             if (n >= (ssize_t)PH_ACK_V5) {   // the game's process (FruitBasket 0.2.0's hosts): a new one -> PHONE_EV_GAME
                 int was = g_game; g_game = m.a.game;
-                if (g_gameknown && g_game != was) { reset_live_state(); L("the game changed: process %d -> %d", was, g_game); app_event(PHONE_EV_GAME); g_evs++; }
+                if (g_gameknown && g_game != was) {
+#ifdef FB_OWNED_PORTRAIT
+                    owned_lost(PHONE_OWNED_WHY_GAME);
+#endif
+                    reset_live_state(); L("the game changed: process %d -> %d", was, g_game); app_event(PHONE_EV_GAME); g_evs++; }
                 g_gameknown = 1;
             }
             if (!g_capsknown || caps != g_caps) { L("host caps %x", caps); g_caps = caps; g_capsknown = 1; }
@@ -618,6 +769,9 @@ static void rx(void) {
             g_live = m.a.live; g_focused = m.a.focused;
             g_picture_acks = m.a.pics;
             if (caps & PH_CAP_SHOWN) shown_set(m.a.shown);
+#ifdef FB_OWNED_PORTRAIT
+            owned_ack(caps);
+#endif
             if (!phone_live_picture_visible()) leave_live_page();
             if (!m.a.have_screen) send_screen();
             else if (!g_screen_ok) { g_screen_ok = 1; L("screen delivered"); }
@@ -639,6 +793,14 @@ static void rx(void) {
             else if (PHONE_EV_IS_LEFT(m.e.ev) && (m.e.ev & 0x7f) < APP_NEVENTS) { L("event %s (left)", APP_EVENTS[m.e.ev & 0x7f]); app_event(m.e.ev); g_evs++; }
             else if (m.e.ev == PH_EV_SHOWN || m.e.ev == PH_EV_HIDDEN) shown_set(m.e.ev == PH_EV_SHOWN);
             else if (m.e.ev >= 0xE0) { app_event(m.e.ev); g_evs++; }   // the host's: PHONE_EV_PAGE(n), PHONE_EV_CARD_*
+#ifdef FB_OWNED_PORTRAIT
+        } else if (m.h.type == PH_OWN_STATUS) {
+            owned_rx(&m, (size_t)n);
+#endif
+        } else if (m.h.type == PH_PICS_SHOWN && n >= (ssize_t)sizeof m.s) {   // (PH_CAP_PICS_SHOWN hosts)
+            uint32_t was = pics_shown_mask();
+            g_pshown = m.s.shown; memcpy(g_sgen, m.s.gen, sizeof g_sgen);
+            if (pics_shown_mask() & ~was & g_pwatch) g_evs++;   // a picture the app waits for is on screen: its tick now
         } else if (m.h.type == PH_RESET) {
             if (g_reg) L("host asked to register again");
             g_reg = g_live = g_focused = g_screen_ok = 0; reset_live_state(); shown_set(0);
@@ -650,7 +812,7 @@ int main(void) {
     kwrap_enable();   // before any thread: every kernel_* call behind one lock from here on (kwrap.c)
     mkdir(FB_ROOT, 0777); mkdir(FB_APPS, 0777); mkdir(DIR, 0777);
     log_open(); unlink(DIR "/stop");
-    struct timeval tv; gettimeofday(&tv, NULL); g_token = (uint32_t)(tv.tv_sec * 1000003u ^ tv.tv_usec ^ (getpid() << 16));
+    struct timeval tv; gettimeofday(&tv, NULL); g_token = (uint32_t)(tv.tv_sec * 1000003u ^ tv.tv_usec ^ ((uint32_t)getpid() << 16));
     L("---- %s %s start (FruitBasket %s, SDK %s, screen %u bytes, %d events)", APP_NAME, APP_VERSION, FB_VERSION, FB_SDK_VERSION, (unsigned)sizeof APP_SCREEN, APP_NEVENTS);
     char tok[32]; snprintf(tok, sizeof tok, "%08x", g_token);
     { FILE *o = fopen(DIR "/owner", "w"); if (o) { fputs(tok, o); fclose(o); } }   // the newest run of this app wins
@@ -659,6 +821,9 @@ int main(void) {
     struct sockaddr_in me; memset(&me, 0, sizeof me); me.sin_family = AF_INET; me.sin_addr.s_addr = htonl(0x7f000001);
     if (g_sock < 0 || bind(g_sock, (struct sockaddr *)&me, sizeof me)) { L("no socket"); return 1; }
     memset(&g_host, 0, sizeof g_host); g_host.sin_family = AF_INET; g_host.sin_port = htons(PH_PORT); g_host.sin_addr.s_addr = htonl(0x7f000001);
+#ifdef FB_OWNED_PORTRAIT
+    ows_client_init(&g_own, owned_tx, NULL);
+#endif
     if (APP_REQ_HOST >= 0) { g_unmet = 1u << APP_REQ_HOST; g_needs = 1; }   // until an ACK says the host has PH_CAP_EXT: never
     screen_tick(phone_now());                                                // our screen on a host without PhoneExt / PAGE2
     app_init();
@@ -669,9 +834,15 @@ int main(void) {
         { double due = ttick + PHONE_TICK_S;
           if (phone_live_picture_visible() && tlive + LIVE_TICK_S < due) due = tlive + LIVE_TICK_S;
           due -= phone_now(); if (due < 0) due = 0; if (due > 0.1) due = 0.1;
+#ifdef FB_OWNED_PORTRAIT
+          due = owned_due(due);
+#endif
           fd_set rs; FD_ZERO(&rs); FD_SET(g_sock, &rs); struct timeval w = {0, (int)(due * 1e6)}; select(g_sock + 1, &rs, NULL, NULL, &w); }
         double t = phone_now();
-        rx(); if (ti_tick()) g_evs++;
+        rx(); if (ti_tick()) g_evs++; if (jobs_deliver(PHONE_JOB_PER_PASS)) g_evs++;
+#ifdef FB_OWNED_PORTRAIT
+        owned_tick(t);
+#endif
         if (g_reg && t - tping > (phone_live_picture_supported() ? LIVE_PING_S : 1)) {
             tping = t; struct ph_hdr p; hdr(&p, PH_PING, sizeof p); tx(&p, sizeof p);
         }
@@ -680,20 +851,32 @@ int main(void) {
             if (!g_evs && (!fast || t - tlive < LIVE_TICK_S)) continue;
             g_evs = 0; tlive = t; app_tick(t);
             if (g_reg) { send_values(0); send_rows(0); }
-            if (fast) pics_tick(t);
+            if (fast || g_pwatch) pics_tick(t);   // (pictures the app waits for: with their texts)
             continue;
         }
         ttick = tlive = t; g_evs = 0;
-        if (phone_trigger("stop")) break;
+        if (phone_trigger("stop")) { L("stop requested (FruitBasket's Stop, uninstall, or closed on exit)"); break; }
         if (t - towner > 1) { towner = t; FILE *o = fopen(DIR "/owner", "r"); char b[32] = {0}; if (o) { fread(b, 1, sizeof b - 1, o); fclose(o); }
-            if (b[0] && strcmp(b, tok)) { L("---- superseded by a newer run (%s), exiting", b); log_close(); return 0; } }
-        if (g_reg && t - g_acked > PH_TIMEOUT) { L("host silent: registering again"); g_reg = g_live = g_focused = g_screen_ok = 0; reset_live_state(); shown_set(0); }
+            if (b[0] && strcmp(b, tok)) { L("---- superseded by a newer run (%s), exiting", b);
+#ifdef FB_OWNED_PORTRAIT
+                owned_stop();
+#endif
+                lifecycle_stop("superseded"); log_close(); return 0; } }
+        if (g_reg && t - g_acked > PH_TIMEOUT) { L("host silent: registering again"); g_reg = g_live = g_focused = g_screen_ok = 0; reset_live_state();
+#ifdef FB_OWNED_PORTRAIT
+            owned_unregistered();
+#endif
+            shown_set(0); }
         if (!g_reg) { if (t - treg > 1) { treg = t; send_reg(); } }
         app_tick(t);   // then its values go out in the same tick, not the next one
         if (g_reg) { if (t - tvals > 5) { tvals = t; send_values(1); send_rows(1); } else { send_values(0); send_rows(0); } }   // all again now and then (UDP)
         if (prefs_flush(t, 0)) L("could not save settings, retrying in 5 seconds");
         game_tick(t); needs_tick(t); screen_tick(t); pics_tick(t);
     }
+#ifdef FB_OWNED_PORTRAIT
+    owned_stop();
+#endif
+    lifecycle_stop("stop");   // jobs cancelled and delivered, then app_stop (jobs.h); its settings are saved below
     if (phone_pref_save()) L("could not save settings on stop");
     struct ph_hdr b; hdr(&b, PH_BYE, sizeof b); tx(&b, sizeof b);
     L("---- %s stop", APP_NAME); log_close();

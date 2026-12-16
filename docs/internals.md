@@ -22,7 +22,7 @@ a control block (CTL) in free memory. Apps talk to the host over UDP.
                   the folders of apps that are gone when they hold only logs and run files)
                   switches (kept, not consumed): pages (page 1's icon count), no_pages, no_options,
                   no_fast_setup (the first phone open's setup as before 0.2.9), logsync (crash hunting),
-                  no_toasts (game toasts off), no_area_names (a known area's name card off: Settings > Tweaks)
+                  no_toasts (game toasts off), no_area_names (a known area's name card off: Home > Tweaks > District Title Cards)
   apps/<slug>/    app.elf, app.json, <slug>.log, install.log, owner (newest run wins), triggers: stop
                   disabled: phoned doesn't start it
 ```
@@ -214,7 +214,7 @@ dictionary and its texture share the name) while it's ready in the gallery (`ot_
 nothing; `+0x50` stays 0. There's also `Toast_FeedCat_Skinny` (`0xfdeccf42`, `toast_skinny_template`), untried. Not
 known yet: what a help text's duration 0 means, and the HUD font's glyphs past ASCII.
 
-## Area names on every entry (0.2.10, on unless `phoned/no_area_names` exists)
+## District Title Cards (0.3.0, on unless `phoned/no_area_names` exists)
 
 The game shows an area's title card (its name and logo, feed channel 0, `area_name_feed`) only the first time the
 player enters it. The district logic `0x5f266b0` runs per frame on the player's component (pool descriptor at

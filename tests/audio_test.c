@@ -17,13 +17,13 @@ static uint32_t g_caps, g_app_id = 42, g_token = 7;
 static struct sockaddr_in g_host;
 #include "audio_client.inc"
 #include "audio_settings.h"
-static double audio_until = 10;
+#include "audio_host.h"
 static struct app {
     int used, ready, shown;
     unsigned id, token;
     struct sockaddr_in addr;
     char slug[24];
-} A[PH_MAXAPPS];
+} A[AUDIO_MAXAPPS];
 #include "audio_host.inc"
 
 static int16_t tv[2 * AUDIO_BLOCK], pad[AUDIO_BLOCK];
@@ -47,19 +47,24 @@ static int listener(struct sockaddr_in *addr) {
 static void packet(int fd, struct sockaddr_in to, const void *data, size_t size) {
     assert(sendto(fd, data, size, 0, (struct sockaddr *)&to, sizeof to) == (ssize_t)size);
 }
+// The host hears this audiod's READY (hosts that track the version), sends its state, and audiod takes it.
+static void tick(double t, int fd) {
+    audio_host_ready(audio_ready_version(&ready, sizeof ready), t);
+    audio_tick(t); receive_audio(fd, audio_ms());
+}
 static void check_settings(int host, int fd) {
     g_sock = host;
     A[0] = (struct app){1, 1, 0, 12, 45, {.sin_port = 123}, "music"};
     A[1] = (struct app){1, 1, 1, 13, 46, {.sin_port = 456}, "other"};
     unlink(AUDIO_SETTINGS);
-    audio_tick(1); receive_audio(fd, audio_ms());
-    assert(state.h.version == AUDIO_VERSION && state.tv_volume == 100 && state.pad_volume == 30 && state.phone);
+    tick(1, fd);
+    assert((state.h.version == AUDIO_VERSION || state.h.version == AUDIO_VERSION_V5) && state.tv_volume == 100 && state.pad_volume == 30 && state.phone);
     assert(!state.tv_ms && state.pad_ms == 220);
     // The app's own flags decide: its screen, the phone being out, or any time.
     assert(!eligible(state.apps, PHONE_AUDIO_APP_SHOWN) && eligible(state.apps + 1, PHONE_AUDIO_APP_SHOWN));
     assert(eligible(state.apps, PHONE_AUDIO_PHONE_SHOWN) && eligible(state.apps, PHONE_AUDIO_BACKGROUND));
     A[1].shown = 0;
-    audio_tick(1.5); receive_audio(fd, audio_ms());
+    tick(1.5, fd);
     assert(!state.phone && !eligible(state.apps, PHONE_AUDIO_PHONE_SHOWN) && !eligible(state.apps + 1, PHONE_AUDIO_APP_SHOWN));
     assert(eligible(state.apps, PHONE_AUDIO_BACKGROUND) && eligible(state.apps + 1, PHONE_AUDIO_BACKGROUND));
     A[1].shown = 1;
@@ -67,7 +72,7 @@ static void check_settings(int host, int fd) {
     prefs.tv_volume = 35; prefs.pad_volume = 65; prefs.pad_ms = 50;
     FILE *f = fopen(AUDIO_SETTINGS, "wb");
     assert(f && fwrite(&prefs, sizeof prefs, 1, f) && !fclose(f));
-    audio_tick(2); receive_audio(fd, audio_ms());
+    tick(2, fd);
     assert(state.tv_volume == 35 && state.pad_volume == 65 && !state.tv_ms && state.pad_ms == 50);
     prefs.version = 2;  // another build's file: the defaults
     f = fopen(AUDIO_SETTINGS, "wb");
@@ -77,7 +82,7 @@ static void check_settings(int host, int fd) {
     prefs.version = 3; prefs.tv_volume = prefs.pad_volume = 0;
     f = fopen(AUDIO_SETTINGS, "wb");
     assert(f && fwrite(&prefs, sizeof prefs, 1, f) && !fclose(f));
-    audio_tick(5); receive_audio(fd, audio_ms());
+    tick(5, fd);
     assert(!state.tv_volume && !state.pad_volume && !streams[0].active && !streams[0].queued);
     unlink(AUDIO_SETTINGS);
 }
@@ -93,7 +98,8 @@ int main(void) {
     uint32_t now = audio_ms();
     struct audio_state cfg = { .h = { AUDIO_VERSION, AUDIO_STATE, 0, now }, .tv_volume = 100, .pad_volume = 30, .phone = 1,
         .apps = {{42, 7, app.sin_port, 1, 100}, {43, 8, 123, 0, 100}} };
-    packet(host, dest, &cfg, sizeof cfg);
+    uint8_t wire[AUDIO_STATE_MAX];
+    packet(host, dest, wire, audio_host_encode(wire, &cfg, AUDIO_VERSION_V5));   // (audiod is on v5 now: v4 would wait)
     g_caps = PH_CAP_AUDIO;
     assert(phone_audio_open(0) == -1 && phone_audio_open(13) == -1);
     int h = phone_audio_open(PHONE_AUDIO_TV | PHONE_AUDIO_PAD);

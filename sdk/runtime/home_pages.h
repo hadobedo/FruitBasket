@@ -18,7 +18,7 @@
 #define HP_FOCUS_P2 64       // panel's to its icon idx (page 1: value idx, 0..63; page 2: 64 + idx)
 static inline int hp_focus_value(int page, int idx) {
     if (idx < 0) idx = 0;
-    if (page == 2) return HP_FOCUS_P2 + (idx < HP_SLOTS ? idx : HP_SLOTS - 1);
+    if (page >= 2) return HP_FOCUS_P2 + (idx < HP_SLOTS ? idx : HP_SLOTS - 1);   // (page 3 reuses page 2's tiles)
     return HP_FOCUS_P1 + (idx < HP_FOCUS_P2 ? idx : HP_FOCUS_P2 - 1);
 }
 
@@ -50,6 +50,22 @@ static inline int hp_page_value(int on2, int page) { return on2 ? (page == 2 ? 2
 
 // L1 / R1 with two pages: either one goes to the other page.
 static inline int hp_flip(int page) { return page == 2 ? 1 : 2; }
+
+// Three pages (the 16-app switch: capacity.h): page 3 is page 2's eight tiles again, showing the next eight apps.
+// count: the pages with something on them (1..3). L1 / R1 and the D-pad off an end step d (-1 / +1) round them.
+static inline int hp_count(int n2, int n3) { return n2 > 0 ? (n3 > 0 ? 3 : 2) : 1; }
+static inline int hp_step(int page, int d, int count) {
+    if (count < 2) return 1;
+    if (page < 1 || page > count) page = 1;
+    if (count == 2) return hp_flip(page);   // (two pages: as before, either key goes to the other one)
+    return (page - 1 + (d < 0 ? count - 1 : 1)) % count + 1;
+}
+// The page value of the three-page home screen: 0 no pages, else the page shown (1..3, so the dots light as before).
+static inline int hp_page_value3(int count, int page) { return count < 2 ? 0 : page >= 1 && page <= count ? page : 1; }
+// The focus value of the three-page home screen: + HP_FOCUS_3 while there is a page 3 (its third dot shows: the page
+// value alone lights the dots, it can't also say how many there are). Its maps take both.
+#define HP_FOCUS_3 128
+static inline int hp_focus3(int focus, int count) { return count >= 3 ? focus + HP_FOCUS_3 : focus; }
 
 // The values phoned writes (g.asm pgsvc): value 2i is object i's +8, 2i + 1 its +0x18.
 static inline void hp_values(uint32_t v[HP_NVAL], int page, int focus, const int icon[HP_SLOTS]) {
