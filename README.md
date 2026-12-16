@@ -22,7 +22,7 @@ Using LeonidaLoader? If GTA VI won't start again after you close it, that comes 
 
 ## Apps
 
-- **ps5-mvfg (fork)**: [my fork](https://github.com/hadobedo/ps5-mvfg) of Sword_PDF's [ps5-mvfg](https://github.com/mastersword64/ps5-mvfg)
+- **ps5-mvfg (fork)**: [my fork](https://github.com/hadobedo/ps5-mvfg) of Sword_PDF's [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg)
   frame generation, with a phone menu. Works alongside ViceTuner, VI-Patch and GTA6-FM. I will switch it to Sword's
   version once my changes are merged.
 - **[FruityMusic](https://github.com/hadobedo/FruityMusic)**: play Jellyfin, Plex or local music on the in-game radio.
