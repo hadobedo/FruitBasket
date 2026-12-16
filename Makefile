@@ -44,7 +44,7 @@ MVFG_MAIN =
 repo-hello:
 	@test -n "$(REPO)" || { echo "set REPO=<repo dir>"; exit 1; }
 	$(MAKE) -C apps/hello HYBRID=1 check release
-	python3 sdk/tools/repo.py "$(REPO)" --mirrors repo/hello.json
+	python3 sdk/tools/repo.py "$(REPO)" --mirrors apps/hello/store.json   # (outside repo/: make check treats slugs there as taken)
 
 repo: $(APPS)
 	@test -n "$(REPO)" || { echo "set REPO=<repo dir>"; exit 1; }
