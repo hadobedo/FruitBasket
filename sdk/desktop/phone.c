@@ -160,8 +160,9 @@ void phone_list_focus(int list, int row) {
 int phone_live_picture_supported(void) {
     return PHONE_LIVE_PAGE >= 0 && (caps & PH_CAP_LIVE_PAGE);
 }
-int phone_live_picture_visible(void) {
-    return phone_live_picture_supported() && live && phone_shown() == 1 && (caps & PH_CAP_LIVE_VISIBLE);
+int phone_live_picture_visible(void) {   // (as the host: only while the live page is the one up)
+    return phone_live_picture_supported() && live && phone_shown() == 1 && (caps & PH_CAP_LIVE_VISIBLE) &&
+           screen.page == PHONE_LIVE_PAGE;
 }
 static int put_picture(int i, const void *bc7, uint32_t size) {
     void *copy = NULL;

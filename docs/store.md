@@ -1,8 +1,6 @@
 # Putting your app in the store
 
-The short version: make a GitHub release with your installer, then add one line to
-[`mirrors.json` in FruitBasket-repo](https://github.com/hadobedo/FruitBasket-repo/blob/main/mirrors.json). Everything
-the store shows comes from things you already have: your app, your README and your release notes.
+Publish your installer on GitHub, then add it to [`mirrors.json`](https://github.com/hadobedo/FruitBasket-repo/blob/main/mirrors.json). The [default store](https://github.com/hadobedo/FruitBasket-repo#add-your-package-here) needs public source under an OSI-approved license.
 
 ## 1. Release
 

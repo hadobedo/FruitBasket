@@ -29,7 +29,7 @@ Using LeonidaLoader? If GTA VI won't start again after you close it, that comes 
 - **[PedSwitcher](https://github.com/hadobedo/PedSwitcher)**: copy another ped's look onto Jason or Lucia.
 - **[Gully Bird](https://github.com/hadobedo/GullyBird)**: flap a gull through the towers with Cross.
 - **[T3 Code](https://github.com/hadobedo/T3Code-FruitBasket)** lets you chat, review pull requests and check usage from the phone.
-- **Hello World**: [SDK](#make-your-own-apps) example.
+- **[Hello World](apps/hello/README.md)** shares a counter between C and React Native.
 
 <p align="center">
   <img src="docs/readme/apps/mvfg.jpg" alt="ps5-mvfg (fork): the Frame Gen page" width="24%">
@@ -47,6 +47,7 @@ Start with the [FruitBasket SDK](sdk/README.md).
 
 - [Build your first app in C](docs/apps.md). Try [Starter](apps/starter) on your PC with `make test APP=starter`. You only need Make, Python 3 with NumPy and Pillow, and a C compiler.
 - [Build a React Native app](sdk/react-native/README.md) with [RN Notes](examples/rnnotes). You’ll need a separate toolchain.
+- [Use both in one app](apps/hello/README.md). Hello World shares a tap counter between C and React Native. Build it with `HYBRID=1` on this branch.
 
 For the full build, install the [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk) and NASM too.
 Run `make release` for FruitBasket and the bundled installers. See [the store](docs/store.md) to host your own repo.

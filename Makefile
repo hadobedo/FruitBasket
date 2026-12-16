@@ -2,7 +2,8 @@
 # make send-host PS5=<console ip>    send phoned to the console's ELF loader (port 9021)
 # make send APP=<app> PS5=<ip>       send one app (apps/<app>)
 # make release                       release/: FruitBasket.elf (phoned, with the FruitBasket app) + install-<app>.elf for the other apps
-# make repo REPO=<dir>               add every app to a FruitBasket repo (a folder to publish)
+# make repo REPO=<dir>               update the store except Hello World (see repo-hello)
+# make repo-hello REPO=<dir>         add the two-tab Hello World build to the store
 # make test                          run the tests on this PC (tests/*_test.py; needs clang, numpy, Pillow)
 # make layout|preview|test APP=<app>  build layout, render a preview, or run an app's desktop fixture
 # make check [APP=<app>] [REPO=<dir>] before a release: each served app's (or one app's) slug, version, icon and
@@ -38,10 +39,17 @@ release: all
 # repo/mvfg_main.json at that release (MVFG_MAIN = --mirrors repo/mvfg_main.json)
 NOT_SERVED := mvfg_main beeptest nativetest listdemo toasttest imetest starter   # not in the repo or the release
 MVFG_MAIN =
+# The default hello build is C only. Keep it out of the store and its version checks.
+.PHONY: repo-hello
+repo-hello:
+	@test -n "$(REPO)" || { echo "set REPO=<repo dir>"; exit 1; }
+	$(MAKE) -C apps/hello HYBRID=1 check release
+	python3 sdk/tools/repo.py "$(REPO)" --mirrors repo/hello.json
+
 repo: $(APPS)
 	@test -n "$(REPO)" || { echo "set REPO=<repo dir>"; exit 1; }
 	$(MAKE) -C sdk   # phoned: the package "phoned" (repo/phoned.json)
-	python3 sdk/tools/repo.py $(REPO) --mirrors repo/phoned.json $(if $(wildcard $(REPO)/mirrors.json),--mirrors $(REPO)/mirrors.json) $(MVFG_MAIN) $(if $(wildcard repo/local.json),--mirrors repo/local.json) $(addprefix apps/,$(filter-out $(NOT_SERVED),$(APPS)))
+	python3 sdk/tools/repo.py $(REPO) --mirrors repo/phoned.json $(if $(wildcard $(REPO)/mirrors.json),--mirrors $(REPO)/mirrors.json) $(MVFG_MAIN) $(if $(wildcard repo/local.json),--mirrors repo/local.json) $(addprefix apps/,$(filter-out hello $(NOT_SERVED),$(APPS)))
 
 ifeq ($(strip $(APP)),)
 test:
@@ -49,7 +57,7 @@ test:
 	@for t in tests/*_test.py; do echo "== $$t"; PYTHONPATH=sdk/layout python3 $$t > /dev/null || { echo "FAILED: $$t"; exit 1; }; done; echo "all tests passed"
 
 check:
-	@python3 sdk/tools/check_app.py --make "$(MAKE)" $(if $(REPO),--repo $(REPO)) $(addprefix apps/,$(filter-out $(NOT_SERVED),$(APPS)))
+	@python3 sdk/tools/check_app.py --make "$(MAKE)" $(if $(REPO),--repo $(REPO)) $(addprefix apps/,$(filter-out $(if $(REPO),hello) $(NOT_SERVED),$(APPS)))
 endif
 
 layout preview $(if $(strip $(APP)),test check): app-desktop

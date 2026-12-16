@@ -1,7 +1,14 @@
 APP_TEST ?= rn-test
 RN := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+# Opt-in: RN_PAGE=<page index> (set before including this file) puts React Native on that page of a C app
+# (phonekit.portrait.page(app, n) in layout.py). The app's own app.c keeps the entry points and hands them on (embed.h).
+ifneq ($(RN_PAGE),)
+APP_SRCS += $(RN)/client.c
+APP_CFLAGS := -DRN_EMBED -DPHONE_LIVE_PAGE=$(RN_PAGE) -DPHONE_LIVE_PAD=1 -DPHONE_LIVE_TILES=1 -I$(RN)
+else
 APP_MAIN := $(RN)/client.c
 APP_CFLAGS := -DPHONE_LIVE_PAGE=0 -DPHONE_LIVE_PAD=1 -DPHONE_LIVE_TILES=1 -I$(RN)
+endif
 # Experimental, off by default: RN_SETTLE=1 (own build folder) shows a static 512 x 1024 snapshot in the owned squares
 # once the screen is quiet (settle.h). RN_SETTLE_PROVIDER=path/to/provider.h supplies the owned_provider; without one it
 # builds but never takes a snapshot. Needs screen(app, owned=True).

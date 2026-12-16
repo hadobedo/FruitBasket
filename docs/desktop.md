@@ -1,6 +1,6 @@
 # Build, preview and test apps on your PC
 
-From the FruitBasket checkout, run these with an app's folder name.
+Run these C examples from the repo root. For JSX preview frames, see [RN Notes](../examples/rnnotes). To compare the same screen in C and JSX, use [Hello World](../apps/hello/README.md).
 
 ```sh
 make layout APP=listdemo

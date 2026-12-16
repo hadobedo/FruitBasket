@@ -145,3 +145,30 @@ def screen(app, *, high_resolution=False, owned=False, circle=False):
         if owned:
             return portrait_owned(app, blank, names, ready)
         return portrait_hd(app, blank) if high_resolution else portrait(app, blank)
+
+
+def _blank():
+    from pathlib import Path
+    import sys
+    from PIL import Image
+    blank = Path(sys.argv[1] if len(sys.argv) > 1 else 'build') / 'blank.png'
+    blank.parent.mkdir(exist_ok=True, parents=True)
+    if not blank.exists():
+        Image.new('RGB', (256, 256), '#10182a').save(blank)
+    return blank
+
+
+def page(app, n, *, high_resolution=False):
+    """React Native on page n of a C app (its Makefile sets RN_PAGE to the page's index and includes
+    sdk/react-native/app.mk; app.c hands its entry points on, sdk/react-native/embed.h). Call it before building the
+    other pages: it takes picture slot 0 (the live picture) now. The app needs App(header=False) and no credits or
+    footer, so nothing on the page can take the game's selector: the controller goes to the JS there."""
+    blank = _blank()
+    app.picture(str(blank.resolve()), 256, slot='canvas')   # (portrait()'s first picture: the same slot)
+    assert app.pic_slots['canvas'] == 0, 'portrait.page: call it before the app adds any picture'
+    assert not app.header and not app.footer_items and not app.credits, 'portrait.page needs App(header=False), no footer or credits'
+
+    @app.page(n)
+    def viewport():
+        return portrait_hd(app, blank) if high_resolution else portrait(app, blank)
+    return viewport

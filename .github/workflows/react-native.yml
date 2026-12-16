@@ -2,9 +2,9 @@ name: React Native SDK
 on:
   push:
     branches: [main]
-    paths: ['sdk/**', 'examples/rnnotes/**', '.github/workflows/react-native.yml']
+    paths: ['sdk/**', 'examples/rnnotes/**', 'apps/hello/**', '.github/workflows/react-native.yml']
   pull_request:
-    paths: ['sdk/**', 'examples/rnnotes/**', '.github/workflows/react-native.yml']
+    paths: ['sdk/**', 'examples/rnnotes/**', 'apps/hello/**', '.github/workflows/react-native.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,6 +17,7 @@ jobs:
           sparse-checkout: |
             sdk
             examples/rnnotes
+            apps/hello
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -35,4 +36,5 @@ jobs:
       - name: Test and package the example
         run: |
           make -C examples/rnnotes test check release
+          make -C apps/hello HYBRID=1 test check release
           python3 sdk/react-native/check-network.py

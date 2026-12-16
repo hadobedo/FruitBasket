@@ -9,8 +9,8 @@ directly. This plans one supported way to do it, in phases, each safe to ship on
 | | PedSwitcher | FruityMusic | phoned itself |
 |---|---|---|---|
 | Game memory | `rd` / `wr` over `kernel_proc_copyout` / `copyin` | same, plus one code cave | same |
-| Thread safety | none: two threads crashed it and froze the PS5 | [kwrap.c](/home/nick/Projects/FruityMusic/src/radio/kwrap.c): every `kernel_*` call behind one mutex (`-Wl,--wrap`) | single thread |
-| Native calls | writes `FB_NC_*` in the control block itself ([pedswap/main.c:87](/home/nick/dev/pedswitcher/pedswap/main.c:87)) | none | writes the same block (`dp_heap`, `gm_*` in [host.c:1627](/home/nick/Projects/FruitBasket/sdk/runtime/host.c:1627)) |
+| Thread safety | none: two threads crashed it and froze the PS5 | `src/radio/kwrap.c`: every `kernel_*` call behind one mutex (`-Wl,--wrap`) | single thread |
+| Native calls | writes `FB_NC_*` in the control block itself (`pedswap/main.c`) | none | writes the same block (`dp_heap`, `gm_*` in [host.c](../sdk/runtime/host.c)) |
 | Game addresses | 25 `#define`s across two files | 75 `#define`s in `game.c` / `passthru.c` / `cover.c` | its own table plus a check of the code at each hook site |
 | Game version check | its own `param.json` check (`core.c:100`) | none (a comment only) | `GAME_VERSION`, off for the session if it differs |
 | FruitBasket headers | copies in `pedswap/fb/` | copies in `src/radio/fb/` | the originals |
@@ -30,7 +30,7 @@ directly. This plans one supported way to do it, in phases, each safe to ship on
 
 ## The API
 
-New calls in [phone.h](/home/nick/Projects/FruitBasket/sdk/runtime/phone.h), with the same calls for plain payloads in
+New calls in [phone.h](../sdk/runtime/phone.h), with the same calls for plain payloads in
 `fbgame.h` (`fb_` instead of `phone_`) so PedSwitcher's `pedswap` and FruityMusic's player can use them too.
 
 ### Memory (phase 1: built, see [The game's memory](apps.md#the-games-memory))

@@ -54,11 +54,29 @@ function finishLayout(){
 }
 var tree, mountError;
 manager.completeRoot = (id, nodes) => { tree = nodes; };
+// React Native on a page of a C app (client.c RN_EMBED, embed.h): the app's C side publishes its state as JSON
+// (rn_embed_state, read here as the global nativeState before each frame) and gets the strings JS sends
+// (rn_embed_message, one per send, after the frame). Standalone apps never set nativeState: getState() stays undefined.
+var nativeOutbox = '', hostSnapshot, hostText, hostListeners = new Set();
+const FruitBasket = {
+  getState: () => hostSnapshot,
+  subscribe(fn) { hostListeners.add(fn); return () => hostListeners.delete(fn); },
+  send(message) { nativeOutbox += String(message).replace(/[\r\n]/g, ' ') + '\n'; },
+};
+function readHostState() {
+  const text = globalThis.nativeState;
+  if (typeof text !== 'string' || text === hostText) return false;
+  hostText = text;
+  hostSnapshot = JSON.parse(text);
+  hostListeners.forEach(fn => fn());
+  return true;
+}
 var Fabric = require('fabric');
 const windowSize={width:256,height:globalThis.surfaceHeight||256,scale:1,fontScale:1};
 const absoluteFill={position:'absolute',top:0,bottom:0,left:0,right:0};
 modules['react-native'] = {
   Keyboard:{dismiss(){activeInput=null;}},
+  NativeModules:{FruitBasket},
   processColor:value=>typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value)
     ? (0xff000000|parseInt(value.slice(1),16)) : value,
   Dimensions:{get:()=>windowSize},useWindowDimensions:()=>windowSize,
@@ -84,6 +102,7 @@ var circleBack = false;
 // a "Loading" frame then the slow read it announces. Clear it once that frame ran, or idle frames never stop.
 var frameSoon = false;
 function mount(App) {
+  readHostState();
   Fabric.render(React.createElement(App), 1, null, true, {onUncaughtError: e => { mountError=e; }});
   drain();
   if(mountError)throw mountError;
@@ -91,6 +110,10 @@ function mount(App) {
 function frame(key) {
   if(typeof pumpNetwork==="function")pumpNetwork();
   runTimers();
+  if (readHostState()) {
+    drain();
+    if(mountError)throw mountError;
+  }
   if (key) {
     // Cross runs the selected Pressable; so does Right, unless padCross alone hands Right to the app.
     const crossOnly = padCross===true && padButtons!==true;

@@ -1,6 +1,6 @@
 # Background work and the app's lifecycle
 
-For app developers. Needs SDK 0.3 (rebuild the app). It works on every FruitBasket, because it all runs inside the app.
+Use `phone_job` for slow work so button presses still register. [Starter](../apps/starter/app.c) counts primes in a job and updates the screen when it finishes. Rebuild your app with SDK 0.3.0 or newer.
 
 ## Lifecycle
 

@@ -2,7 +2,7 @@
 
 The [test app](index.jsx) imports [HomeScreen](https://github.com/pingdotgg/t3code/blob/6805981a7bab4fed548013aa1d05d34622e972d6/apps/mobile/src/features/home/HomeScreen.tsx), [ThreadFeed](https://github.com/pingdotgg/t3code/blob/6805981a7bab4fed548013aa1d05d34622e972d6/apps/mobile/src/features/threads/ThreadFeed.tsx) and [ThreadComposer](https://github.com/pingdotgg/t3code/blob/6805981a7bab4fed548013aa1d05d34622e972d6/apps/mobile/src/features/threads/ThreadComposer.tsx) through three small entry points. Keep the upstream checkout unchanged.
 
-Follow the [SDK setup](../../../../../sdk/react-native/README.md#build-the-mobile-example), then run these commands from docs/architecture/rn-probes/canvas.
+Follow the [SDK setup](../../../../../sdk/react-native/README.md#build-a-standalone-app), then run these commands from docs/architecture/rn-probes/canvas.
 
 ```sh
 make READER=1 DIRECT=1 SCREEN=mobile check-screen test-sequence

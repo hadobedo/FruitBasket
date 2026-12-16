@@ -1,6 +1,6 @@
 # Pages, tabs and selection
 
-How a multi-page app works, and how to make it feel right with a D-pad.
+Use [Starter](../apps/starter/layout.py) for two C pages. For a C tab and a React Native tab in one app, follow [Hello World](../apps/hello/README.md). Both tabs use one running slot.
 
 ## One screen, many pages
 

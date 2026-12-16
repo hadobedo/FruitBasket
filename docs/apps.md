@@ -1,18 +1,12 @@
-# Writing an app
+# Writing an app in C
 
-Writing JSX? Start with the [React Native SDK](../sdk/react-native/README.md#build-a-standalone-app) and [RN Notes](../examples/rnnotes). The steps below cover C apps.
+Run `make test APP=starter` from the repo root to try [Starter](../apps/starter) on your PC. You’ll need Make, a C compiler and Python 3 with Pillow and NumPy.
 
-An app starts with three files and can include a desktop test:
-
-- `Makefile`: two lines
-- `layout.py`: the screens, in Python, run at build time
-- `app.c`: the logic, in C, running on the console
-- `test.c` (optional): [test the app on your PC](desktop.md)
+For JSX, see [RN Notes](../examples/rnnotes). To mix C and React Native, see [Hello World](../apps/hello/README.md).
 
 ## Your first app
 
-Use a checkout of this branch. From the repo root, install Make, a C compiler and Python 3 with Pillow and NumPy.
-Copy only [Starter](../apps/starter)'s source files so you start with a fresh build.
+Copy Starter’s source files in Bash. The Makefile names the app, `layout.py` defines its screens, `app.c` handles input and `test.c` checks it on your PC.
 
 ```sh
 mkdir apps/myapp
@@ -30,7 +24,7 @@ make check APP=myapp
 ```
 
 Open `apps/myapp/build/preview/app.html` for a static preview. The test runs the C code and checks both counts.
-See [desktop tools](desktop.md) for sample data and keyboard tests. For a smaller example see [Hello World](../apps/hello).
+See [desktop tools](desktop.md) for sample data and keyboard tests.
 
 For a console build, install the [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk) and set
 `PS5_PAYLOAD_SDK` to its directory. With FruitBasket running, replace the address below with your PS5's.
@@ -45,8 +39,8 @@ The send command runs the app once. For an install that survives a reboot, use
 The root build discovers every Makefile in `apps/`. Keep private copies out of release builds.
 
 An installed app lives in `/data/fruitbasket/apps/<slug>/`: `app.elf`, `app.json` (name, slug, version, requires),
-optional `icon.bc7`, its log and its own files. `phoned` starts every installed app when it starts and restarts an app that dies (up to
-3 times). An app that stops itself (`stop` trigger) stays stopped. A file named `disabled` in the folder skips it.
+optional `icon.bc7`, its log and its own files. Eight apps can run at once, including FruitBasket. The rest wait for a slot.
+The host retries failed launches up to three times. Use **Installed → Start** to restart a stopped app. A file named `disabled` skips startup.
 
 ### SDK version
 
@@ -74,6 +68,10 @@ Run `make test APP=starter` from the repo root. The
 desktop settings stub, and checks the count at both limits.
 
 ## layout.py
+
+[Elements](#elements) · [Live values](#live-values) · [Lists](#lists) · [Text input](#text-input) · [Pages](#pages) · [Pictures](#pictures) · [Controller](#live-pages-and-controller-input)
+
+[App callbacks](#appc) · [Close on exit](#closing-when-the-player-leaves) · [Settings](#settings) · [Notifications](#notifications) · [Audio](#app-audio) · [Debugging](#debugging) · [Limits](#limits)
 
 ```python
 from phonekit import App

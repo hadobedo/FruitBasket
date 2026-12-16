@@ -3,6 +3,13 @@
 #include "portrait.h"
 #include "input.h"
 #include <string.h>
+#ifdef RN_EMBED
+// React Native on one page of a C app (embed.h): the app's own app.c has the entry points and calls these.
+#include "embed.h"
+#define app_init rn_embed_init
+#define app_tick rn_embed_tick
+#define app_event rn_embed_event
+#endif
 
 // One SDK worker owns the VM. Only the main loop touches the phone.
 extern int rn_render(const char *, const char *, unsigned char *, char *, int);
@@ -119,12 +126,58 @@ static void snapped(void *result, int status, void *gen) {
 }
 #endif
 
+#ifdef RN_EMBED
+// runtime.cpp (weak: a client test's stand-in renderer needn't define them)
+extern void rn_host_state(const char *json) __attribute__((weak));
+extern const char *rn_outbox(void) __attribute__((weak));
+static char state_next[RN_EMBED_STATE_MAX], state_job[RN_EMBED_STATE_MAX];
+static int state_dirty = 1, state_long;
+void rn_embed_state(const char *json) {
+  if (!json || strlen(json) >= sizeof state_next) {
+    if (!state_long)
+      phone_log("React Native: state too long for RN_EMBED_STATE_MAX, ignored");
+    state_long = 1;
+    return;
+  }
+  if (!strcmp(json, state_next))
+    return;
+  strcpy(state_next, json);
+  state_dirty = 1;
+}
+// After a render: what the JS sent, one rn_embed_message per line (main loop).
+static void embed_deliver(void) {
+  static char sent[4096];
+  const char *out = rn_outbox ? rn_outbox() : NULL;
+  if (!out || !*out)
+    return;
+  if (strlen(out) >= sizeof sent)
+    phone_log("React Native: messages past %d bytes in one frame dropped", (int)sizeof sent - 1);
+  snprintf(sent, sizeof sent, "%s", out);
+  for (char *line = sent, *end; *line; line = end) {
+    end = strchr(line, '\n');
+    if (!end)
+      end = line + strlen(line);   // (the last line cut short: still delivered)
+    else
+      *end++ = 0;
+    rn_embed_message(line);
+  }
+  next = 0;   // the app's answer (its new state) shows on the next tick
+}
+#endif
 static void *render(void *key) {
+#ifdef RN_EMBED
+  if (rn_host_state)
+    rn_host_state(state_job);
+#endif
   keyboard = rn_render(key, text, pixels, message, sizeof message);
   return NULL;
 }
 static void present(void *result, int status, void *arg) {
   busy = 0;
+#ifdef RN_EMBED
+  if (status == PHONE_JOB_DONE && keyboard >= 0)
+    embed_deliver();
+#endif
   // The app asked for its next frame now (frameSoon): skip the idle wait once.
   if (status == PHONE_JOB_DONE && rn_frame_soon && rn_frame_soon())
     next = 0;
@@ -225,10 +278,19 @@ void app_tick(double now) {
   if (!pending && settle_busy(&settle))
     return;
 #endif
+#ifdef RN_EMBED
+  if (!pending && now < next && !state_dirty)
+    return;
+  memcpy(state_job, state_next, sizeof state_job);   // (no render runs now: busy is clear)
+#else
   if (!pending && now < next)
     return;
+#endif
   if (phone_job(render, (void *)(pending ? pending : ""), present) > 0) {
     busy = 1;
+#ifdef RN_EMBED
+    state_dirty = 0;
+#endif
 #ifdef INT_CIRCLE_APP
     busy_since = now;
 #endif

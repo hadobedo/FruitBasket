@@ -83,6 +83,30 @@ extern "C" int rn_circle_back(void) { return circleBack; }
 // leaves it false).
 static int frameSoon;
 extern "C" int rn_frame_soon(void) { return frameSoon; }
+// Embedded in a C app (client.c RN_EMBED): the state its C side published, set as the global nativeState before each
+// frame, and what JS sent back (NativeModules.FruitBasket.send, the global nativeOutbox: one message per line), kept
+// for client.c until the next render. Standalone apps never call rn_host_state, so nothing here runs for them.
+static std::string hostState, outbox;
+static bool hosted;
+extern "C" void rn_host_state(const char *json) {
+  hosted = true;
+  hostState = json ? json : "";
+}
+extern "C" const char *rn_outbox(void) { return outbox.c_str(); }
+static void hostIn(jsi::Runtime &rt) {
+  outbox.clear();
+  if (hosted)
+    rt.global().setProperty(rt, "nativeState", jsi::String::createFromUtf8(rt, hostState));
+}
+static void hostOut(jsi::Runtime &rt) {
+  if (!hosted)
+    return;
+  auto sent = rt.global().getProperty(rt, "nativeOutbox");
+  if (!sent.isString())
+    return;
+  outbox += sent.asString(rt).utf8(rt);
+  rt.global().setProperty(rt, "nativeOutbox", jsi::String::createFromAscii(rt, ""));
+}
 
 static void install(jsi::Runtime &rt) {
   auto bind = [&](const char *name, unsigned count, jsi::HostFunctionType fn) {
@@ -184,6 +208,7 @@ struct App {
 #ifdef RN_ADAPTER
     adapter.install(*vm);
 #endif
+    hostIn(*vm);   // (the first mount already sees the app's state)
     vm->evaluateJavaScript(std::make_shared<jsi::StringBuffer>(
                                std::string((const char *)app_hbc, app_hbc_len)),
                            "app.hbc");
@@ -208,6 +233,7 @@ struct App {
     if (!key)
       return 2;
     global.setProperty(rt, "inputText", jsi::String::createFromUtf8(rt, text));
+    hostIn(rt);
     auto frame = global.getPropertyAsFunction(rt, "frame");
 #ifdef RN_ADAPTER
     auto action = adapter.action(rt, key, offset);
@@ -219,10 +245,12 @@ struct App {
       root = layoutFrame(rt, list.asObject(rt).asArray(rt));
       offset = adapter.position(rt);
     }
+    hostOut(rt);
 #else
     auto list = frame.call(rt, jsi::String::createFromAscii(rt, key));
     rt.drainMicrotasks();
     list = frame.call(rt, jsi::String::createFromAscii(rt, ""));
+    hostOut(rt);   // (before the unchanged-frame return: a press can send without changing the view)
     if (!*key && jsi::Value::strictEquals(rt, previous, list))
       return 2;
     previous = jsi::Value(rt, list);
