@@ -28,6 +28,7 @@ Using LeonidaLoader? If GTA VI won't start again after you close it, that comes 
 - **[FruityMusic](https://github.com/hadobedo/FruityMusic)**: play Jellyfin, Plex or local music on the in-game radio.
 - **[PedSwitcher](https://github.com/hadobedo/PedSwitcher)**: copy another ped's look onto Jason or Lucia.
 - **[Gully Bird](https://github.com/hadobedo/GullyBird)**: flap a gull through the towers with Cross.
+- **[T3 Code](https://github.com/hadobedo/T3Code-FruitBasket)** lets you chat, review pull requests and check usage from the phone.
 - **Hello World**: [SDK](#make-your-own-apps) example.
 
 <p align="center">
