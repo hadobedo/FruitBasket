@@ -61,7 +61,11 @@ int main(void) {
     int s = r ? -1 : start();
     snprintf(msg, sizeof msg, r ? "%s %s: install failed" : s ? "%s %s installed (not started: no ELF loader on 9021)" : "%s %s installed", APP_NAME, APP_VERSION);
 #endif
-    if (lg) { fprintf(lg, "%s (FruitBasket %s, %u bytes)\n", msg, FB_VERSION, (unsigned)APP_ELF_SIZE); fclose(lg); }
+    // the console's FruitBasket: the version phoned wrote at its start (its first word); FB_VERSION is only the SDK
+    // this app was built with
+    char have[24] = "not found"; FILE *vf = fopen(FB_ROOT "/phoned/version", "r");
+    if (vf) { if (fscanf(vf, "%23s", have) != 1) strcpy(have, "unknown"); fclose(vf); }
+    if (lg) { fprintf(lg, "%s (FruitBasket %s on the console, built with SDK %s, %u bytes)\n", msg, have, FB_VERSION, (unsigned)APP_ELF_SIZE); fclose(lg); }
     fb_notify_send(msg);
     return r;
 }
