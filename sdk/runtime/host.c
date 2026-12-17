@@ -42,6 +42,7 @@
 #include <fcntl.h>
 #include <dirent.h>
 #include <ps5/kernel.h>
+#include <ps5/mdbg.h>
 #include "copy_bounds.h"
 #include "proto.h"
 #include "audio_settings.h"
@@ -262,9 +263,13 @@ static int data_piece(uint64_t a, void *b, size_t n, void *context) {
 }
 static int dw(uint64_t a, const void *b, size_t n) { int w = 1; return fb_copy_bounded(a, (void *)b, n, data_piece, &w); }
 static int dr(uint64_t a, void *b, size_t n) { int w = 0; return fb_copy_bounded(a, b, n, data_piece, &w); }
-// a picture's pixels in one go (~8 ms for 64 KB; 4 KB pieces took ~40), pieces only if that fails
-static int dw_pixels(uint64_t a, const void *b, size_t n) { return kernel_proc_copyin(g_pid, (void *)b, (intptr_t)a, n) ? dw(a, b, n) : 0; }
-static int dr_pixels(uint64_t a, void *b, size_t n) { return kernel_proc_copyout(g_pid, (intptr_t)a, b, n) ? dr(a, b, n) : 0; }
+// a picture's pixels in one go (~8 ms for 64 KB; 4 KB pieces took ~40), pieces only if that fails.
+// The one go is mdbg's alone, never kernel_proc_copyin / copyout: when mdbg fails those fall back to the SDK's pipe with
+// whole game pages (16 KB and up), and a pipe write of 8 KB or more waits for a reader that never comes. phoned hung there
+// for good (wait channel pipdwt) while it made a home icon, and the icons after it were never drawn. That fallback also
+// runs past the buffer's end on its last page. A piece (copy_bounds.h: 4 KB at most, within one page) does neither.
+static int dw_pixels(uint64_t a, const void *b, size_t n) { return mdbg_copyin(g_pid, b, (intptr_t)a, n) ? dw(a, b, n) : 0; }
+static int dr_pixels(uint64_t a, void *b, size_t n) { return mdbg_copyout(g_pid, (intptr_t)a, b, n) ? dr(a, b, n) : 0; }
 static uint32_t rdw(uint64_t a) { uint32_t v = 0; dr(a, &v, 4); return v; }
 static uint64_t rq(uint64_t a) { uint64_t v = 0; dr(a, &v, 8); return v; }
 static int w32(uint64_t a, uint32_t v) { return dw(a, &v, 4); }

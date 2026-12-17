@@ -101,6 +101,7 @@ struct ot_snapshot {
 };
 struct ot_slot { struct ot_record r; uint8_t dds[OT_DDS]; };
 struct ot_id { uint64_t arena, at; uint32_t session, pid; };
+#define OT_TRIES 10   // times an icon's pixels are written before it keeps its glyph
 struct ot_area {
     struct ot_id id;
     uint32_t tile, reserved[9];
@@ -121,7 +122,7 @@ static struct {
     uint32_t serial;
     struct ot_record r[CAP_ICONS];
     uint8_t ready[CAP_ICONS], closing[CAP_ICONS], failed[CAP_ICONS];
-    uint8_t inherited[CAP_ICONS], lost[CAP_ICONS];
+    uint8_t inherited[CAP_ICONS], lost[CAP_ICONS], tries[CAP_ICONS];   // tries: stagings in a row that didn't read back
 } ot;
 
 // As in the single-picture test, gate process copies on both sides. Never fall
@@ -137,15 +138,16 @@ static int ot_piece(uint64_t a, void *b, size_t n, void *context) {
 static int ot_xfer(uint64_t a, void *b, size_t n, int w) { return fb_copy_bounded(a, b, n, ot_piece, &w); }
 static int ot_dr(uint64_t a, void *b, size_t n) { return ot_xfer(a, b, n, 0); }
 static int ot_dw(uint64_t a, const void *b, size_t n) { return ot_xfer(a, (void *)b, n, 1); }
-// a picture's pixels in one go (as 0.2.4's dw_pixels / dr_pixels), gated before and after; pieces if that fails
+// a picture's pixels in one go (as host.c's dw_pixels / dr_pixels: mdbg alone, the SDK's own fallback can hang phoned),
+// gated before and after; pieces if that fails
 static int ot_dw_pixels(uint64_t a, const void *b, size_t n) {
     if (!ot_game_ok()) return -1;
-    if (kernel_proc_copyin(g_pid, (void *)b, (intptr_t)a, n)) return ot_dw(a, b, n);
+    if (mdbg_copyin(g_pid, b, (intptr_t)a, n)) return ot_dw(a, b, n);
     return ot_game_ok() ? 0 : -1;
 }
 static int ot_dr_pixels(uint64_t a, void *b, size_t n) {
     if (!ot_game_ok()) return -1;
-    if (kernel_proc_copyout(g_pid, (intptr_t)a, b, n)) return ot_dr(a, b, n);
+    if (mdbg_copyout(g_pid, (intptr_t)a, b, n)) return ot_dr(a, b, n);
     return ot_game_ok() ? 0 : -1;
 }
 static uint64_t ot_rq(uint64_t a) { uint64_t v = 0; ot_dr(a, &v, 8); return v; }
@@ -370,7 +372,14 @@ static void ot_start(int k, struct pic *p, const struct ot_record *snap) {
     ot_dds(dds, p->data);
     uint64_t at = ot_slot(k);
     if (ot_dw_pixels(at+sizeof r, dds, sizeof dds) || ot_dr_pixels(at+sizeof r, check, sizeof check) ||
-        memcmp(check, dds, sizeof dds) || ot_dw(at, &r, sizeof r)) return ot_block("staging failed");
+        memcmp(check, dds, sizeof dds)) {   // nothing is posted and the receipt is still empty: try again, then only this icon is given up
+        if (!ot_game_ok()) return;
+        if (++ot.tries[k] < OT_TRIES) return;
+        OT_LOG("%s: staging failed %d times, keeping its glyph", r.slug, OT_TRIES);
+        ot.tries[k] = 0; ot.failed[k] = 1; return;
+    }
+    ot.tries[k] = 0;
+    if (ot_dw(at, &r, sizeof r)) return ot_block("staging failed");
     ot.r[k] = r;
     int via = ot_post(at, r.serial, OT_SUBMIT);
     if (via) OT_LOG("%s: submit %s NCREQ=%d", r.slug, r.name, via);

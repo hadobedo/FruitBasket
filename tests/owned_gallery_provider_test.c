@@ -79,6 +79,8 @@ intptr_t kernel_get_proc(pid_t pid) { return fx_alive && pid == g_pid ? PROC_A :
 int kernel_proc_copyout(pid_t pid, intptr_t addr, void *buf, size_t len) { (void)pid; proc_reads++; return dr((uint64_t)addr, buf, len); }
 static int fail_proc_write;   // phoned's process writes fail from the Nth on (the fixture's own writes never do)
 int kernel_proc_copyin(pid_t pid, const void *buf, intptr_t addr, size_t len) { (void)pid; if (fail_proc_write && ++proc_writes >= fail_proc_write) return -1; if (!fail_proc_write) proc_writes++; return dw((uint64_t)addr, buf, len); }
+int mdbg_copyout(pid_t pid, intptr_t addr, void *buf, size_t len) { return kernel_proc_copyout(pid, addr, buf, len); }
+int mdbg_copyin(pid_t pid, const void *buf, intptr_t addr, size_t len) { return kernel_proc_copyin(pid, buf, addr, len); }
 static int dr(uint64_t a, void *out, size_t n) {
     game_io++;
     switch (a) {

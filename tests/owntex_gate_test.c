@@ -56,17 +56,25 @@ int32_t kernel_copyin(const void *udaddr, intptr_t kaddr, size_t len) {
     return 0;
 }
 int kernel_proc_copyin(pid_t pid, const void *buf, intptr_t addr, size_t len) {
-    (void)pid; (void)buf; (void)addr; (void)len; calls_proc++;
+    (void)pid; (void)buf; (void)addr; assert(len <= 4096); calls_proc++;   // (more can hang the real one for good: host.c dw_pixels)
     if (exit_in_copy) live_proc = 0;
     if (proc_exit_after && ++proc_pieces == proc_exit_after) live_proc = 0;   // the game ends after this piece
     return proc_copy_fails;
 }
 int kernel_proc_copyout(pid_t pid, intptr_t addr, void *buf, size_t len) {
-    (void)pid; (void)addr; (void)buf; (void)len; calls_proc++;
+    (void)pid; (void)addr; (void)buf; assert(len <= 4096); calls_proc++;
     if (exit_in_copy) live_proc = 0;
     if (proc_exit_after && ++proc_pieces == proc_exit_after) live_proc = 0;
     return proc_copy_fails;
 }
+// The one-go pixel copies (counted with the process copies)
+static int mdbg_fails;
+int mdbg_copyin(pid_t pid, const void *buf, intptr_t addr, size_t len) {
+    (void)pid; (void)buf; (void)addr; (void)len; calls_proc++;
+    if (exit_in_copy) live_proc = 0;
+    return mdbg_fails || proc_copy_fails;
+}
+int mdbg_copyout(pid_t pid, intptr_t addr, void *buf, size_t len) { return mdbg_copyin(pid, buf, addr, len); }
 
 #include "gate_block.h"    // host.c, 0.2.5: g_pid .. dr_pixels
 #include "owntex_block.h"  // owntex.c: ot_proc .. ot_w64
@@ -90,6 +98,17 @@ int main(void) {
     proc_copy_fails = 0;
     reset(); assert(prw(game_va, big, 0x1000, 0) == 0 && calls_phys == 1);
     puts("0.2.5 flag-off memory path: no lookup, one process copy, walk fallback as 0.2.5");
+
+    // an icon's 64 KB in one go; when that fails, in pieces of a page at most (the stubs above refuse more)
+    static uint8_t icon[65664] __attribute__((aligned(4096)));
+    reset(); assert(!dw_pixels(game_va, icon, sizeof icon) && !dr_pixels(game_va, icon, sizeof icon) && calls_proc == 2);
+    mdbg_fails = 1;
+    reset(); assert(!dw_pixels(game_va, icon, sizeof icon) && calls_proc == 1 + 17);
+    reset(); assert(!dr_pixels(game_va, icon, sizeof icon) && calls_proc == 1 + 17);
+    ot_proc = PROC_A;
+    reset(); assert(!ot_dw_pixels(game_va, icon, sizeof icon) && calls_proc == 1 + 17);
+    reset(); assert(!ot_dr_pixels(game_va, icon, sizeof icon) && calls_proc == 1 + 17);
+    mdbg_fails = 0;
 
     // Part 2: owntex's wrappers. With no owntex game (ot_proc 0) nothing reaches the game, not even the lookup.
     ot_proc = 0; reset();

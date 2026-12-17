@@ -37,9 +37,9 @@ enum { H_PP = 4 };
 static int fx_alive = 1, game_io, proc_reads, proc_writes;
 static uint64_t fail_read;
 static uint8_t ctl[0x1080] __attribute__((aligned(16))), arena[TOTAL + APPAREA] __attribute__((aligned(64)));
-static uint8_t mgr[2][0x7e90], dict[8][64], texture[8][64], node[8][0x28];
-static uint64_t g_abump, slots, members[8], dictionaries[8];
-static uint32_t g_session = 33, g_hmask = 1u << H_PP, member_key[8], bucket;
+static uint8_t mgr[2][0x7e90], dict[CAP_ICONS][64], texture[CAP_ICONS][64], node[CAP_ICONS][0x28];
+static uint64_t g_abump, slots, members[CAP_ICONS], dictionaries[CAP_ICONS];
+static uint32_t g_session = 33, g_hmask = 1u << H_PP, member_key[CAP_ICONS], bucket;
 static int g_pid = 42, g_phoneseen, g_build_known = 1, g_gdirty, g_icons, g_icon_tile, g_icon_edit;
 static struct { uint64_t fn; } g_warm;
 static double now;
@@ -64,15 +64,20 @@ static int fb_put(const char *path, const void *p, size_t n) {
 // Symbols used by the ELF64 test build of owntex.asm.
 uint8_t native_lock;
 uint64_t manager, companion, heads, nodes;
-uint32_t buckets = 1, capacity = 8;
-static struct { uint64_t key; uint32_t value, next; } row[8];
+uint32_t buckets = 1, capacity = CAP_ICONS;
+static struct { uint64_t key; uint32_t value, next; } row[CAP_ICONS];
 #define PROC_A 0x9000
 static int dr(uint64_t a, void *out, size_t n);
 static int dw(uint64_t a, const void *data, size_t n);
 // The kernel side of the game: owntex reaches it through kernel_get_proc (its identity) and the process copies only.
 intptr_t kernel_get_proc(pid_t pid) { return fx_alive && pid == g_pid ? PROC_A : 0; }
-int kernel_proc_copyout(pid_t pid, intptr_t addr, void *buf, size_t len) { (void)pid; proc_reads++; return dr((uint64_t)addr, buf, len); }
-int kernel_proc_copyin(pid_t pid, const void *buf, intptr_t addr, size_t len) { (void)pid; proc_writes++; return dw((uint64_t)addr, buf, len); }
+// More than a 4 KB piece is never asked of them: the SDK's fallback can hang on it for good (host.c dw_pixels).
+int kernel_proc_copyout(pid_t pid, intptr_t addr, void *buf, size_t len) { (void)pid; assert(len <= 4096); proc_reads++; return dr((uint64_t)addr, buf, len); }
+int kernel_proc_copyin(pid_t pid, const void *buf, intptr_t addr, size_t len) { (void)pid; assert(len <= 4096); proc_writes++; return dw((uint64_t)addr, buf, len); }
+// The one-go pixel copies. mdbg_fails: that many of them fail (the pieces take over); pixels_lost: writes that report success and don't land
+static int mdbg_calls, mdbg_fails, pixels_lost;
+int mdbg_copyout(pid_t pid, intptr_t addr, void *buf, size_t len) { (void)pid; mdbg_calls++; if (mdbg_fails) { mdbg_fails--; return -1; } return dr((uint64_t)addr, buf, len); }
+int mdbg_copyin(pid_t pid, const void *buf, intptr_t addr, size_t len) { (void)pid; mdbg_calls++; if (mdbg_fails) { mdbg_fails--; return -1; } if (pixels_lost) { pixels_lost--; return 0; } return dw((uint64_t)addr, buf, len); }
 // The game's memory as the fixture models it (the host's own accesses are these too, ungated)
 static int dr(uint64_t a, void *out, size_t n) {
     game_io++;
@@ -121,7 +126,7 @@ void gallery(struct ctx *c) {
 }
 uint64_t hash2(int type, const char *s) {
     assert(type == 2);
-    for (int k = 0; k < PH_MAXAPPS; k++) if (!strcmp(s, ICONS[k].name)) return ICONS[k].key;
+    for (int k = 0; k < CAP_ICONS; k++) if (!strcmp(s, ICONS[k].name)) return ICONS[k].key;
     abort();
 }
 void init(void *p, const char *s, int n) { assert(!s && !n); memset(p, 0, 16); }
@@ -144,7 +149,7 @@ int submit(void *m, int *index, const uint8_t *req) {
 }
 static void tables(void) {
     bucket = UINT32_MAX; uint64_t prev = manager + 0x7dc0;
-    for (int i = 0; i < 8; i++) if (row[i].key) {
+    for (int i = 0; i < CAP_ICONS; i++) if (row[i].key) {
         row[i].next = bucket; bucket = i; row[i].value = i;
         w64(prev, ADDR(node[i])); prev = ADDR(node[i])+0x20;
         w32(ADDR(node[i]), (4u<<22) + i);
@@ -156,7 +161,7 @@ static void publish(int i) {
     e->state = 9; e->worker = 0; e->format = 0x62; e->kind = 2; e->mips = 1;
     e->width = e->height = 256; e->handle = (4u<<22) + i; e->texture = members[i] = ADDR(texture[i]);
     row[i].key = e->key;
-    for (int k = 0; k < 8; k++) if (e->key == ICONS[k].key) member_key[i] = ICONS[k].member;
+    for (int k = 0; k < CAP_ICONS; k++) if (e->key == ICONS[k].key) member_key[i] = ICONS[k].member;
     uint64_t d = dictionaries[i] = ADDR(dict[i]);
     w64(d + 0x20, ADDR(member_key+i)); w32(d + 0x28, 1); w64(d + 0x30, ADDR(members+i));
     tables();
@@ -190,7 +195,7 @@ static void advance(unsigned usec) {
     now += usec / 1e6;
     if (posted() >= 0) pump();
     if (freeze) return;
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < CAP_ICONS; i++) {
         if (list[i].retire) { reset(i); row[i].key = 0; tables(); }
         else if (list[i].state == 2) publish(i);
     }
@@ -311,6 +316,18 @@ int main(void) {
     // Stopping while a widget holds the dictionary keeps a recoverable receipt.
     setup(1); run(10); freeze=1; ot_stop(); assert(retires==1 && ot_count() && !access(OT_FILE,F_OK));
     freeze=0; handover(0); run(10); assert(!ot_count() && retires==1);
+    // The one-go pixel copy failing (it does now and then on a console): the pieces take over, every icon is still made.
+    setup(1); for (int k = 1; k < CAP_ICONS; k++) add(k);
+    mdbg_calls = 0; mdbg_fails = 1000; run(60); assert(mdbg_calls && calls==CAP_ICONS && ot_count()==CAP_ICONS && !ot.blocked);
+    for (int k = 0; k < CAP_ICONS; k++) assert(ot.ready[k]);
+    mdbg_fails = 0;
+    // Pixels that don't read back are written again; an icon that never does keeps its glyph and the others are made.
+    setup(1); for (int k = 1; k < 4; k++) add(k);
+    memset(arena, 0, sizeof arena); pixels_lost = 3; run(40); assert(calls==4 && ot_count()==4 && !ot.blocked && ot.ready[0] && !ot.tries[0] && !pixels_lost);
+    setup(1); for (int k = 1; k < 4; k++) add(k);
+    memset(arena, 0, sizeof arena); pixels_lost = OT_TRIES; run(60); assert(calls==3 && ot_count()==3 && !ot.blocked && ot.failed[0] && !ot.ready[0]);
+    for (int k = 1; k < 4; k++) assert(ot.ready[k]);
+    assert(!pixels_lost);
     // A failed write must not publish any input.
     setup(1); fail_write=write_count+1; run(8); assert(!calls && ot.blocked);
     setup(1); run(10); fx_alive=0; int io=game_io; now+=1; ot_tick(now); ot_game_gone();
