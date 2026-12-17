@@ -396,7 +396,7 @@ def _pages(t, grid, scr, lr, three=False):
     lr.append(bool_link('BehaviorSet.Behaviors.customtab.Enabled', page, 1, op='GREATER_EQUAL'))
 
 # One literal pair per registry slot. These names fit the game's 15-byte inline string including NUL.
-ICON_NAMES = ['fruitbasket_%02d' % (i + 1) for i in range(16)]   # (one per app slot, capacity.h CAP_ICONS)
+ICON_NAMES = ['fruitbasket_%02d' % (i + 1) for i in range(18)]   # (one per app slot, capacity.h CAP_ICONS)
 ICON_BASE = ID_MAX + 1
 
 def tile(owned=False):

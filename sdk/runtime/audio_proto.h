@@ -12,7 +12,12 @@
 #define AUDIO_READY_V5 "audiod v5"
 #define AUDIO_VERSION 4     // state v4: fixed eight slots (PH_MAXAPPS), what every mixer reads
 #define AUDIO_VERSION_V5 5  // state v5: a count, then that many slots, up to AUDIO_MAXAPPS
-#define AUDIO_MAXAPPS 16
+#define AUDIO_MAXAPPS 18
+#define AUDIO_V5_APPS 16    // what a v5 mixer reads unless its READY says it carries 18 (AUDIO_READY_18): 0.3.3 and older
+// The READY slug of a mixer that carries 18: "audiod v5", a NUL, then "18". Hosts read the slug up to its NUL, so every
+// host still sees AUDIO_READY_V5; this host also looks past it.
+#define AUDIO_READY_18 "audiod v5\0" "18"
+#define AUDIO_READY_18_AT (sizeof AUDIO_READY_V5)
 #define AUDIO_V4_APPS 8
 #define AUDIO_PCM_VERSION 1
 #define AUDIO_MAX 512
@@ -77,6 +82,10 @@ static inline unsigned audio_state_decode(struct audio_state *out, const void *s
         return AUDIO_VERSION_V5;
     }
     return 0;
+}
+// The slots a v5 READY's mixer carries: 18 with AUDIO_READY_18's mark after the NUL, else 16.
+static inline unsigned audio_ready_slots(const struct ph_hdr *h) {
+    return !memcmp(h->slug + AUDIO_READY_18_AT, "18", 3) ? AUDIO_MAXAPPS : AUDIO_V5_APPS;
 }
 // The newest state version a READY of n bytes offers (4 or 5), 0 if it isn't one. A token-5 READY is taken as v5 too.
 static inline unsigned audio_ready_version(const struct ph_hdr *h, size_t n) {

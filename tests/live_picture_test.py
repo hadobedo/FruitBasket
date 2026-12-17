@@ -278,7 +278,12 @@ int main(void) {
         reply(&g_stage[k], NULL, PH_ACK, "test", 1);
         assert(!!(ack.caps & PH_CAP_AUDIO) == (k < AUDIO_V4_APPS));
     }
-    audio_host_ready(AUDIO_VERSION_V5, now);
+    audio_host_ready(AUDIO_VERSION_V5, now);   /* a 16-slot mixer: slots 0..15 */
+    for (int k = 0; k < NAPPS; k++) {
+        reply(&g_stage[k], NULL, PH_ACK, "test", 1);
+        assert(!!(ack.caps & PH_CAP_AUDIO) == (k < AUDIO_V5_APPS));
+    }
+    audio_host_ready_slots(AUDIO_VERSION_V5, AUDIO_MAXAPPS, now);   /* one that carries 18 */
     reply(&g_stage[NAPPS - 1], NULL, PH_ACK, "test", 1);
     assert(ack.caps & PH_CAP_AUDIO);
     puts("live picture: foreground, complete frames, pacing and restoration passed");

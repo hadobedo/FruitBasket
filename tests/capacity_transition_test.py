@@ -17,7 +17,7 @@ HARNESS = r'''
 
 enum { STORE = 16, EXTRA = 17 };
 static struct audio_state slots;
-static struct cap_in inputs = {.wide = 1, .pages_on = 1};
+static struct cap_in inputs = {.wide = 1, .pages_on = 1, .game = 14, .cap = HP_CAP};   /* (14 game apps, as the console) */
 
 static int used(void) {
     int n = 0;
@@ -51,14 +51,17 @@ static int register_app(unsigned id, unsigned token, const struct cap_limit *lim
 static void ready(int v5, double now) {
     struct ph_hdr msg = {.type = AUDIO_READY, .ver = PH_VER, .len = sizeof msg,
                          .token = AUDIO_VERSION};
-    if (v5) strcpy(msg.slug, AUDIO_READY_V5);
+    if (v5 == 2) memcpy(msg.slug, AUDIO_READY_18, sizeof AUDIO_READY_18);   /* a mixer that carries 18 */
+    else if (v5) strcpy(msg.slug, AUDIO_READY_V5);                            /* 0.3.3 and older: 16 */
     unsigned version = audio_ready_version(&msg, sizeof msg);
     assert(version == (v5 ? 5u : 4u));
-    audio_host_ready(version, now);
+    assert(!v5 || audio_ready_slots(&msg) == (v5 == 2 ? 18u : 16u));
+    audio_host_ready_slots(version, v5 ? audio_ready_slots(&msg) : AUDIO_V4_APPS, now);
 }
 
 static struct cap_limit check_limit(double now, unsigned version, int max, int why) {
     inputs.audio = audio_host_version(now);
+    inputs.audio_slots = (int)audio_host_slots(now);
     assert(inputs.audio == version);
     struct cap_limit limit = cap_limit(&inputs);
     assert(limit.limit == max && limit.why == why && cap_slot_max(&limit) == max);
@@ -119,12 +122,12 @@ int main(void) {
     ready(1, 1.0);
     check_limit(1.0, 5, 8, CAP_WHY_HOME);
     inputs.layout = 2;
-    struct cap_limit limit = check_limit(1.0, 5, 16, CAP_WHY_NONE);   /* two pages carry 16 */
+    struct cap_limit limit = check_limit(1.0, 5, 16, CAP_WHY_AUDIO);   /* two pages carry 18; a 16-slot mixer keeps it to 16 */
     for (unsigned id = 1; id <= 7; id++) assert(register_app(id, id, &limit) == (int)id - 1);
     check_pages(full, 7, 0);
 
     inputs.layout = 3;
-    limit = check_limit(1.0, 5, 16, CAP_WHY_NONE);
+    limit = check_limit(1.0, 5, 16, CAP_WHY_AUDIO);
     assert(register_app(8, 8, &limit) == 7);
     check_pages(full, 8, 0);
     assert(register_app(9, 9, &limit) == 8);
@@ -138,7 +141,7 @@ int main(void) {
     check_audio(5, 16);
 
     ready(0, 1.5);
-    check_limit(1.5, 5, 16, CAP_WHY_NONE);
+    check_limit(1.5, 5, 16, CAP_WHY_AUDIO);
     limit = check_limit(1.75, 4, 8, CAP_WHY_AUDIO);
     assert(used() == 16 && register_app(EXTRA, EXTRA, &limit) == -CAP_WHY_FULL);
     assert(register_app(10, 110, &limit) == 9 && slots.apps[9].token == 110);
@@ -157,7 +160,7 @@ int main(void) {
     check_audio(4, 8);
 
     ready(1, 2.0);
-    limit = check_limit(2.0, 5, 16, CAP_WHY_NONE);
+    limit = check_limit(2.0, 5, 16, CAP_WHY_AUDIO);
     assert(register_app(1, 101, &limit) == 2);
     const int recovered[] = {EXTRA, 2, 1, 4, 6, 8, 10, 15, STORE};
     check_pages(recovered, 8, 1);
@@ -171,6 +174,25 @@ int main(void) {
     assert(slots.apps[9].id == 10 && slots.apps[9].token == 110);
     assert(slots.apps[15].id == STORE && slots.apps[15].token == STORE);
     check_audio(5, 16);
+
+    /* A mixer that carries 18 (this host's audiod): 18 apps, two more in slots 16 and 17, on two pages
+       (2 on page 1 after 14 game apps, 16 on page 2). */
+    ready(2, 3.0);
+    inputs.layout = 2;
+    limit = check_limit(3.0, 5, 18, CAP_WHY_NONE);
+    assert(register_app(30, 130, &limit) == 16 && register_app(31, 131, &limit) == 17);
+    assert(used() == 18 && register_app(32, 132, &limit) == -CAP_WHY_FULL);
+    check_audio(5, 18);
+    { struct cap_place p = cap_place(18, 14, HP_CAP, 2); assert(p.keep == 2 && p.n2 == 16 && !p.unplaced); }
+    /* The old mixer is back (its READYs only): 16, and its state never carries slots 16 and 17 (it would drop it). */
+    ready(1, 3.5);
+    check_limit(3.5, 5, 18, CAP_WHY_NONE);   /* (the 18 READY still counts for AUDIO_HOST_HEARD) */
+    limit = check_limit(3.9, 5, 16, CAP_WHY_AUDIO);
+    {
+        uint8_t wire[AUDIO_STATE_MAX]; struct audio_state got;
+        size_t n = audio_host_encode_slots(wire, &slots, AUDIO_VERSION_V5, audio_host_slots(3.9));
+        assert(n == audio_state_size(16) && wire[15] == 16 && audio_state_decode(&got, wire, n) == 5 && !got.apps[16].id);
+    }
     puts("capacity transitions ok");
     return 0;
 }

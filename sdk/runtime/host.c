@@ -1627,7 +1627,8 @@ static int apps_used(void) { int n = 0; for (int k = 0; k < NAPPS; k++) n += A[k
 static int cap_pages(void) { return g_pglayout == 3 ? 3 : g_pglayout ? 2 : 0; }
 static struct cap_limit cap_now(double t) {
     wide_tick(t);
-    struct cap_in in = { g_wide, g_pgrun, g_pgst == 9, cap_pages(), audio_host_version(t) };
+    int game = g_pggame ? g_pggame : g_fastoff ? 0 : g_glgame;   // (as pages_take)
+    struct cap_in in = { g_wide, g_pgrun, g_pgst == 9, cap_pages(), audio_host_version(t), (int)audio_host_slots(t), game, g_pgcap };
     return cap_limit(&in);
 }
 static void cap_note(const char *slug, const char *state, int why, double t) {   // refused / waiting (kept CAP_NOTE_S)
@@ -1849,10 +1850,9 @@ static void reply(struct app *a,const struct sockaddr_in *to, int type, const ch
     struct ph_ack m; memset(&m, 0, sizeof m);
     m.h.type = type; m.h.ver = PH_VER; m.h.len = sizeof m; m.h.token = token; strncpy(m.h.slug, slug, sizeof m.h.slug - 1);
     m.caps = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE | PH_CAP_COMMIT | PH_CAP_COMMIT_64K | PH_CAP_NATIVE | PH_CAP_HOOKW | PH_CAP_PICS_SHOWN; m.game = g_pid > 0 ? g_pid : 0;
-    {   // app audio: the mixer is there and carries this app's slot (a v4 mixer: slots 0..7 only)
-        unsigned av = audio_host_version(phone_now());
-        if (av == AUDIO_VERSION_V5) m.caps |= PH_CAP_AUDIO;
-        if (av == AUDIO_VERSION) for (int k = 0; k < AUDIO_V4_APPS; k++)
+    {   // app audio: the mixer is there and carries this app's slot (a v4 mixer: slots 0..7 only; a 16-slot v5: 0..15)
+        unsigned slots = audio_host_slots(phone_now());
+        for (int k = 0; k < (int)slots && k < NAPPS; k++)
             if (a == &A[k] || a == &g_stage[k]) { m.caps |= PH_CAP_AUDIO; break; }
     }
     if (rows_cap()) m.caps |= PH_CAP_ROWS;
@@ -3041,9 +3041,9 @@ static void net_poll(double t) {
         if (n < (ssize_t)sizeof(struct ph_hdr) || m.h.ver != PH_VER) return;
         unsigned av = audio_ready_version(&m.h, (size_t)n);   // (audiod's READY: v4, or v5 too - audio_host.h)
         if (av && from.sin_port == htons(AUDIO_PORT) && from.sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
-            unsigned was = audio_host_version(t);
-            audio_host_ready(av, t);
-            if (audio_host_version(t) != was) { g_capdirty = 1; L("app audio: state v%u%s", audio_host_version(t), audio_host_version(t) == AUDIO_VERSION ? " (eight slots)" : ""); }
+            unsigned was = audio_host_version(t), was_slots = audio_host_slots(t);
+            audio_host_ready_slots(av, av == AUDIO_VERSION_V5 ? audio_ready_slots(&m.h) : AUDIO_V4_APPS, t);
+            if (audio_host_version(t) != was || audio_host_slots(t) != was_slots) { g_capdirty = 1; L("app audio: state v%u (%u slots)", audio_host_version(t), audio_host_slots(t)); }
             continue;
         }
         m.h.slug[sizeof m.h.slug - 1] = 0;
@@ -4203,7 +4203,7 @@ static void audiod_ensure(void) {
 }
 
 // Until phone dismissal is verified, only count a visible app as proof the phone is up.
-static void audio_tick(double t) {   // the state audiod mixes by: v5 (a count, up to 16 slots) or v4 (slots 0..7) as it reads
+static void audio_tick(double t) {   // the state audiod mixes by: v5 (a count, up to 18 slots, or 16 for an older mixer) or v4 (slots 0..7) as it reads
     static struct audio_state last; static unsigned lastv;
     static double sent;
     unsigned ver = audio_host_version(t);
@@ -4212,7 +4212,7 @@ static void audio_tick(double t) {   // the state audiod mixes by: v5 (a count, 
     static double reload;
     if (t >= reload || !prefs.version) { prefs = audio_load(); reload = t + 0.25; }
     struct audio_state s = audio_policy(&prefs);
-    int max = ver == AUDIO_VERSION_V5 ? AUDIO_MAXAPPS : AUDIO_V4_APPS;   // (v4: slots past 7 are left out: no audio there)
+    int max = (int)audio_host_slots(t);   // (v4: slots past 7 are left out, a 16-slot v5 mixer: past 15: no audio there)
     for (int k = 0; k < (int)(sizeof A / sizeof *A) && k < max; k++) {   // (slot k: app k, so a stream follows its app)
         struct app *a = &A[k];
         if (!a->used || !a->ready) continue;
@@ -4222,7 +4222,7 @@ static void audio_tick(double t) {   // the state audiod mixes by: v5 (a count, 
     if (t - sent < 0.1 && ver == lastv && !memcmp(&s, &last, sizeof s)) return;
     last = s; lastv = ver; sent = t;
     s.h = (struct audio_header){ (uint8_t)ver, AUDIO_STATE, 0, audio_ms() };
-    uint8_t wire[AUDIO_STATE_MAX]; size_t n = audio_host_encode(wire, &s, ver);
+    uint8_t wire[AUDIO_STATE_MAX]; size_t n = audio_host_encode_slots(wire, &s, ver, (unsigned)max);
     if (!n) return;
     struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = htons(AUDIO_PORT), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
     sendto(g_sock, wire, n, MSG_DONTWAIT, (struct sockaddr *)&to, sizeof to);

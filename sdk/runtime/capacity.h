@@ -10,14 +10,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CAP_TABLE   16   // the host's app table (A[], its staged registrations, rows): the most it can ever run
+#define CAP_TABLE   18   // the host's app table (A[], its staged registrations, rows): the most it can ever run.
+                         // 18 = page 1's two spots after the game's 14 apps + page 2's 16 tiles (0.3.3 and older: 16)
+#define CAP_AUDIO16 16   // slots a v5 mixer that doesn't say it carries 18 reads (audio_proto.h): the limit with one
 #define CAP_LEGACY  8    // apps at once without the more-apps switch (the store included), as every host before 0.3.0
 #define CAP_GRID    8    // page 1's table of our entries (GTAB, CTL+0x340: 8 x 16 bytes; past it are the card's handles)
-#define CAP_ICONS   16   // painted icon slots (owntex.c ot_area, owntex.asm). One per app slot (0.3.1 and older: 8,
-                         // slots 8.. show their glyph). An icon area an 8-slot host reserved keeps 8 for that game (owntex.c ot_n)
+#define CAP_ICONS   18   // painted icon slots (owntex.c ot_area, owntex.asm). One per app slot (0.3.1 and older: 8,
+                         // slots 8.. show their glyph; 0.3.3 and older: 16). An icon area a smaller host reserved keeps
+                         // its slot count for that game (owntex.c ot_n)
 #define CAP_TILES   16   // page 2's tiles (home_pages.h HP_SLOTS): 4 rows of 4 (0.3.1 and older: 8)
 #define CAP_TILES3  8    // the three-page home screen's (HP_SLOTS3; page 3 reuses page 2's eight), or an 8-tile host's page 2
-#define CAP_SEEN    32   // screens the game showed this session (g_seen), per distinct app
+#define CAP_SEEN    36   // screens the game showed this session (g_seen), per distinct app: 2 x CAP_TABLE (0.3.3 and older: 32)
 #define CAP_GOBJ    32   // home grid entry objects made this session, per distinct app id (GO[])
 
 // Why the active limit is below CAP_TABLE (or why an app can't be admitted / shown). The words go to phoned/capacity
@@ -25,9 +28,9 @@
 enum cap_why {
     CAP_WHY_NONE,      // nothing holds it back
     CAP_WHY_SETTING,   // the more-apps switch is off (phoned/more_apps missing)
-    CAP_WHY_AUDIO,     // the app audio mixer doesn't read state v5 (it keeps eight slots)
+    CAP_WHY_AUDIO,     // the app audio mixer doesn't read state v5 (it keeps eight slots), or reads only 16 of them
     CAP_WHY_PAGES,     // home screen pages are off, or couldn't be made this game
-    CAP_WHY_LAYOUT,    // the home screen has two pages (0.3.1 and older; two pages carry 16 now, see cap_limit. Kept: the words stay in place)
+    CAP_WHY_LAYOUT,    // the home screen has two pages (0.3.1 and older; two pages carry 18 now, see cap_limit. Kept: the words stay in place)
     CAP_WHY_HOME,      // no game home screen yet: more than 8 once the game has loaded it with three pages
     CAP_WHY_FULL,      // every slot the limit allows is in use
     CAP_WHY_HISTORY,   // the game showed CAP_SEEN other apps this session: a new one waits for the next game
@@ -42,7 +45,9 @@ static inline const char *cap_why_word(int why) {
 
 // What the limit depends on. layout: the pages this game's home screen was served with (0 none / not loaded yet,
 // 2, 3). audio: the state version the mixer reads now (audio_host_version: 0 none heard, 4, 5).
-struct cap_in { int wide, pages_on, pages_failed, layout; unsigned audio; };
+struct cap_in { int wide, pages_on, pages_failed, layout; unsigned audio; int audio_slots, game, cap; };   // audio_slots: what
+// the mixer carries (audio_host_slots: 8, 16 or 18). game: the game's own apps on page 1 (0: not known yet), cap: the icons
+// page 1 holds (HP_CAP): what's left of it is room for ours there
 struct cap_limit { int limit, why; };
 static inline struct cap_limit cap_limit(const struct cap_in *in) {
     struct cap_limit r = {CAP_LEGACY, CAP_WHY_NONE};
@@ -50,11 +55,18 @@ static inline struct cap_limit cap_limit(const struct cap_in *in) {
     else if (in->audio != 5) r.why = CAP_WHY_AUDIO;   // (v4, or no mixer yet: slots 8.. would get no audio)
     else if (!in->pages_on || in->pages_failed) r.why = CAP_WHY_PAGES;
     else if (in->layout == 0) r.why = CAP_WHY_HOME;
-    // 16 on the two-page home screen, the console-tested one. (The three-page trial ended in a kernel panic while the
+    // 18 on the two-page home screen, the console-tested one (16 seen on a console 2026-12-17). (The three-page trial ended in a kernel panic while the
     // game loaded: that screen is never served.)
     // Page 1 takes what fits in its 4 rows after the game's own apps, page 2 the rest: its 16 tiles hold every one, so
     // neither page gets a fifth row. (A home screen an 8-tile host served this game: past 8 they go on page 1.)
-    else r.limit = CAP_TABLE;
+    // A v5 mixer that carries only 16 slots (0.3.3 and older, until the new one takes over): 16, slots 16.. would get no audio
+    else if (in->audio_slots < CAP_TABLE) { r.limit = in->audio_slots < CAP_AUDIO16 ? CAP_LEGACY : CAP_AUDIO16; r.why = CAP_WHY_AUDIO; }
+    else {   // page 2's 16 tiles + what page 1 has left after the game's apps (14 of them: 2), never a fifth row. Until the
+             // count is known: 16 (page 2 alone)
+        int fit = CAP_TILES, room = in->game > 0 ? in->cap - in->game : 0;
+        fit += room < 0 ? 0 : room > CAP_GRID ? CAP_GRID : room;
+        if (fit >= CAP_TABLE) r.limit = CAP_TABLE; else { r.limit = fit; r.why = CAP_WHY_PLACE; }
+    }
     return r;
 }
 

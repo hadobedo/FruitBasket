@@ -271,10 +271,11 @@ static void ot_attach(void) {
         ot_dr(id.at, &check, sizeof check) || memcmp(&check, &id, sizeof id)) return ot_block("invalid inventory");
     uint32_t wide[2] = {0, 0};
     if (ot_dr(id.at + offsetof(struct ot_area, wide), wide, sizeof wide)) return ot_block("unreadable inventory header");
-    int nslots = wide[0] == OT_WIDE && wide[1] == CAP_ICONS ? CAP_ICONS : OT_NARROW;
+    // (a wide area holds its own count: 16 from a 0.3.3 fork host, CAP_ICONS from this one. Its slots sit where ours do)
+    int nslots = wide[0] == OT_WIDE && wide[1] > OT_NARROW && wide[1] <= CAP_ICONS ? (int)wide[1] : OT_NARROW;
     if (id.at > id.arena + TOTAL + APPAREA - ot_area_size(nslots)) return ot_block("invalid inventory");
     ot.id = id; ot.nslots = nslots;
-    if (nslots != CAP_ICONS) OT_LOG("this game's icon area has %d slots (an 8-slot host reserved it): apps in later slots keep their glyphs", nslots);
+    if (nslots != CAP_ICONS) OT_LOG("this game's icon area has %d slots (a smaller host reserved it): apps in later slots keep their glyphs", nslots);
     g_icon_tile = g_icons && ot_rdw(id.at + offsetof(struct ot_area, tile)) == 1;
     for (int k = 0; k < nslots; k++) {
         struct ot_record *r = &ot.r[k];

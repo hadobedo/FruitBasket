@@ -27,7 +27,10 @@ harness = r'''
 #include "home_pages.h"
 
 static struct cap_limit lim(int wide, int on, int failed, int layout, unsigned audio) {
-    struct cap_in in = {wide, on, failed, layout, audio}; return cap_limit(&in);
+    struct cap_in in = {wide, on, failed, layout, audio, audio == 5 ? CAP_TABLE : audio == 4 ? CAP_LEGACY : 0, 14, HP_CAP}; return cap_limit(&in);   // (14 game apps)
+}
+static struct cap_limit lim_game(int game, int cap) {
+    struct cap_in in = {1, 1, 0, 2, 5, CAP_TABLE, game, cap}; return cap_limit(&in);
 }
 // a fake host table: admit apps one by one as host.c does (cap_admit, then a free slot below cap_slot_max)
 static int table[CAP_TABLE];
@@ -89,8 +92,12 @@ static void limits(void) {
     }
     { struct cap_place p = cap_place(10, 14, 16, 2); assert(p.keep == 2 && p.n2 == 8); }             // 14 game apps: 10 of ours fit without scrolling
     { struct cap_place p = cap_place(12, 14, 16, 2); assert(p.keep == 2 && p.n2 == 10); }            // 12: page 1 stays at 4 rows (it had a fifth)
-    for (int game = 1; game <= 16; game++) for (int n = 0; n <= CAP_TABLE; n++) for (int c = 0; c < 2; c++) {   // never a fifth row, card or not
-        struct cap_place p = cap_place(n, game, c ? HP_CAP : HP_CAP_NOCARD, 2); assert(game + p.keep <= 16 && p.n2 <= 16); }
+    for (int game = 1; game <= 16; game++) for (int c = 0; c < 2; c++) {   // never a fifth row, card or not, up to the limit
+        int cap = c ? HP_CAP : HP_CAP_NOCARD; struct cap_limit gl = lim_game(game, cap);
+        assert(gl.limit == (game <= 14 ? CAP_TABLE : 16 + cap - game) && gl.why == (game <= 14 ? CAP_WHY_NONE : CAP_WHY_PLACE));
+        for (int n = 0; n <= gl.limit; n++) { struct cap_place p = cap_place(n, game, cap, 2); assert(game + p.keep <= 16 && p.n2 <= 16); } }
+    { struct cap_limit gl = lim_game(0, HP_CAP); assert(gl.limit == 16 && gl.why == CAP_WHY_PLACE); }   // count not known yet: page 2 alone
+    { struct cap_place p = cap_place(18, 14, HP_CAP, 2); assert(p.keep == 2 && p.n2 == 16 && !p.unplaced); }   // the console: 14 + 2, then 16
     l = lim(1, 1, 0, 3, 5); assert(l.limit == CAP_TABLE && l.why == CAP_WHY_NONE);
     for (int w = 0; w < CAP_WHY_N; w++) assert(cap_why_word(w)[0] && !strchr(cap_why_word(w), ' '));
     assert(!strcmp(cap_why_word(99), "unknown") && !strcmp(cap_why_word(-1), "unknown"));
@@ -107,11 +114,15 @@ static void admission(void) {
     for (int i = 0; i < 7; i++) assert(admit(&l8, 0, 0) == i);
     assert(admit(&l8, 0, 0) == -1);
     assert(admit(&l8, 0, 1) == 7);
-    // 16: 0, 1, 8, 9, 16 and 17 apps; with 8 every slot is below 8 (icons, v4 audio)
+    // 18 (CAP_TABLE): 0, 1, 8, 9, 16, 17 and 18 apps; with 8 every slot is below 8 (icons, v4 audio)
+    assert(CAP_TABLE == 18 && l16.limit == 18 && l16.why == CAP_WHY_NONE);
     memset(table, 0, sizeof table);
     assert(admit(&l16, 0, 1) == 0);
-    for (int i = 1; i < 16; i++) assert(admit(&l16, 1, 0) == i);
-    assert(admit(&l16, 1, 0) == -1 && cap_admit(16, 1, 0, &l16) == CAP_WHY_FULL && cap_admit(16, 1, 1, &l16) == CAP_WHY_FULL);
+    for (int i = 1; i < CAP_TABLE; i++) assert(admit(&l16, 1, 0) == i);
+    assert(admit(&l16, 1, 0) == -1 && cap_admit(CAP_TABLE, 1, 0, &l16) == CAP_WHY_FULL && cap_admit(CAP_TABLE, 1, 1, &l16) == CAP_WHY_FULL);
+    // a v5 mixer that carries 16 slots (0.3.3 and older, until this host's takes over): 16, the audio's why
+    { struct cap_in in = {1, 1, 0, 2, 5, 16, 14, HP_CAP}; struct cap_limit l = cap_limit(&in);
+      assert(l.limit == 16 && l.why == CAP_WHY_AUDIO && cap_admit(16, 1, 0, &l) == CAP_WHY_FULL && !cap_admit(15, 1, 0, &l)); }
     // the limit drops (the mixer went back to v4): nobody is stopped, nobody new comes in until fewer than 8 run
     struct cap_limit la = lim(1, 1, 0, 3, 4);
     assert(cap_admit(16, 1, 0, &la) == CAP_WHY_FULL && cap_admit(8, 1, 0, &la) == CAP_WHY_FULL && !cap_admit(7, 1, 0, &la));
@@ -126,7 +137,7 @@ static void status(void) {
     struct cap_note n[3] = {{"gullrun", "refused", CAP_WHY_FULL}, {"listdemo", "waiting", CAP_WHY_FULL}, {"radio", "hidden", CAP_WHY_PLACE}};
     char b[CAP_STATUS_MAX]; int len = cap_status(b, sizeof b, &l, 8, 1, 5, n, 3);
     assert(len > 0 && (size_t)len == strlen(b));
-    assert(!strcmp(b, "FBCAP 1\nlimit 8 16 layout\nused 8\nwide 1\naudio 5\nrefused gullrun full\nwaiting listdemo full\nhidden radio place\n"));
+    assert(!strcmp(b, "FBCAP 1\nlimit 8 18 layout\nused 8\nwide 1\naudio 5\nrefused gullrun full\nwaiting listdemo full\nhidden radio place\n"));
     char st[8], why[16], wl[16]; int li;
     assert(cap_status_app(b, "listdemo", st, why, &li, wl) && !strcmp(st, "waiting") && !strcmp(why, "full") && li == 8 && !strcmp(wl, "layout"));
     assert(cap_status_app(b, "radio", st, why, NULL, NULL) && !strcmp(st, "hidden") && !strcmp(why, "place"));
@@ -173,7 +184,7 @@ proto = (root / 'sdk/runtime/proto.h').read_text()
 assert re.search(r'#define PH_MAXAPPS\s+8\b', proto), 'PH_MAXAPPS stays 8 (older apps, hosts and mixers)'
 cap = (root / 'sdk/runtime/capacity.h').read_text()
 def define(src, name): return int(re.search(r'#define %s\s+(\d+)' % name, src).group(1))
-assert define(cap, 'CAP_ICONS') == len(fw.ICON_NAMES) == 16, 'painted icon slots: one name per app slot'
+assert define(cap, 'CAP_ICONS') == len(fw.ICON_NAMES) == define(cap, 'CAP_TABLE') == 18, 'painted icon slots: one name per app slot'
 assert 'k >= ot_n()' in (root / 'sdk/runtime/owntex.c').read_text() and 'OT_NARROW' in (root / 'sdk/runtime/owntex.c').read_text(), 'an 8-slot area is never read past its eight slots'
 hp = (root / 'sdk/runtime/home_pages.h').read_text()
 assert define(cap, 'CAP_TILES') == define(hp, 'HP_SLOTS') == fw.PG_SLOTS == 16
@@ -193,7 +204,7 @@ assert 'uint64_t tab[CAP_GRID * 2]' in host and 'if (no > CAP_GRID) no = CAP_GRI
 # a grid entry is never made past GO's room (they are never freed: no loop of new ones)
 assert 'if (g_ngo >= CAP_GOBJ)' in host
 # audio: READY through audio_host.h, the state through its encoder, v4 slots only below 8
-assert 'audio_ready_version(&m.h' in host and 'audio_host_encode(wire, &s, ver)' in host and 'AUDIO_V4_APPS' in host
+assert 'audio_ready_version(&m.h' in host and 'audio_host_encode_slots(wire, &s, ver, (unsigned)max)' in host and 'audio_ready_slots(&m.h)' in host and 'AUDIO_V4_APPS' in host
 assert 'm.h.token == AUDIO_VERSION' not in host
 # painted icons: owntex's shared area keeps eight slots; anything indexed by an app slot is guarded
 own = (root / 'sdk/runtime/owntex.c').read_text()
