@@ -2498,16 +2498,29 @@ static void nc_collect(void) {   // the call is done (NCREQ 3, our fn): its resu
         nq_finish(g_nc.k, PH_NATIVE_OK, ""); }
     g_nc.phase = NC_IDLE;
 }
-// Apps' calls wait until the game is in play: its phone set up (live()) for NC_SETTLE_S. Calls during the game's boot
-// (the first console test: PLAYER_PED_ID through the always-on hook as the hooks went in) took the console down.
+// Apps' calls wait until the game is in play, for NC_SETTLE_S, by either of two signs. Calls during the game's boot
+// took the console down twice: PLAYER_PED_ID through the always-on hook as the hooks went in (the first console test),
+// and the home icons' gallery call on the always-on hook during the start's save-slot scan (owntex.c). The always-on
+// hook already runs then (phoned's own operator new through it was taken ~14 s into a fresh game, 2026-12-14), so its
+// running alone proves nothing.
+//  - its phone set up (live(): the phone's models registered). Only once the player has opened the phone.
+//  - in the world without the phone (play_tick, g_play_on): all of these at once, every second: the game process has run
+//    PLAY_AGE_S (FruityMusic's attach_after: its writes at 60 s have been fine since a write at ~15 s crashed on the
+//    loading screen, 2026-12-09), the always-on hook taken at PLAY_RATE calls/s or more (scripts checking positions:
+//    63-261/s in play on the console), the player's ped there (PLAYER_PED_PTR) and the radio loaded (all 141 stations).
+//    Any of them dropping (a save loading, the game paused with scripts stopped) starts the wait again.
+// There is no known "loading screen" or "player control" flag in this build yet (the natives' hashes aren't GTA V's):
+// with one, play_tick should use it.
 #ifndef NC_SETTLE_S
 #define NC_SETTLE_S 10
 #endif
 static int g_nclive_on; static double g_nclive;   // live() since g_nclive
+static int g_play_on; static double g_play;       // in the world (play_tick) since g_play
+static int nc_apps_ok(double t) { return (g_nclive_on && t - g_nclive >= NC_SETTLE_S) || (g_play_on && t - g_play >= NC_SETTLE_S); }
 static void nc_start(double t) {
     int k = -1;
     if (!live()) g_nclive_on = 0; else if (!g_nclive_on) { g_nclive_on = 1; g_nclive = t; }
-    int apps_ok = g_nclive_on && t - g_nclive >= NC_SETTLE_S;
+    int apps_ok = nc_apps_ok(t);
     for (int i = 0; i < NQ_N; i++) if (g_nq[i].st == NQ_WAIT && (g_nq[i].own || apps_ok) && (k < 0 || g_nq[i].own > g_nq[k].own || (g_nq[i].own == g_nq[k].own && g_nq[i].seq < g_nq[k].seq))) k = i;
     if (k < 0) return;
     struct nq *e = &g_nq[k];
@@ -2537,7 +2550,7 @@ static void nq_tick(double t) {
         memset(&g_nqst, 0, sizeof g_nqst); g_nqst.tl = t; } else if (!g_nqst.n) g_nqst.tl = t;
     for (int k = 0; k < NQ_N; k++) {
         struct nq *e = &g_nq[k];
-        if (e->st == NQ_WAIT && t > e->deadline) nq_finish(k, PH_NATIVE_TIMEOUT, !e->own && !(g_nclive_on && t - g_nclive >= NC_SETTLE_S) ? "not started: the game isn't in play yet (its phone not ready for 10 s)" : "not started in time (another call held the block)");
+        if (e->st == NQ_WAIT && t > e->deadline) nq_finish(k, PH_NATIVE_TIMEOUT, !e->own && !nc_apps_ok(t) ? "not started: the game isn't in play yet (not in the world, nor its phone ready, for 10 s)" : "not started in time (another call held the block)");
         else if (e->st == NQ_DONE && t - e->tdone > (e->own ? 60 : NQ_KEEP)) e->st = NQ_FREE;
     }
     if (g_pid <= 0 || !g_cr3 || !g_ncon) return;
@@ -3393,6 +3406,42 @@ static void nc_tick(double t) {
     if (rate > 0 && !said++) L("always-on hook live: %.0f calls/s", rate);
     char b[200]; int n = snprintf(b, sizeof b, "%.0f %u %u %u %u %u %u %u %u %u %u %u\n", rate, v[3], v[1], v[2], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11]);
     fb_put(PDIR "/nc", b, (size_t)n);
+}
+// ---- the game in the world without the phone (nc_start's second sign, g_play_on): sampled once a second ----
+#define PLAY_AGE_S 60     // the game process has run this long (s)
+#define PLAY_RATE 20      // the always-on hook: calls/s at least
+#define PLAY_PED 0xe0dbcb0ull     // PLAYER_PED_PTR (sdk/game): the player's ped, 0 until there is one
+#define PLAY_RADIO 0xe0ec6c0ull   // RADIO_OBJECT: the radio, u32 station count at +0x840 (141: all loaded)
+static double game_age(void) {   // seconds since the game process started, -1: unknown
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)g_pid }; static uint8_t b[8192]; size_t len = sizeof b;   // (as FruityMusic's game_age)
+    if (g_pid <= 0 || sysctl(mib, 4, b, &len, NULL, 0) || len < sizeof(struct kinfo_proc)) return -1;
+    const struct kinfo_proc *k = (const struct kinfo_proc *)b; if (!k->ki_start.tv_sec) return -1;
+    struct timeval now; gettimeofday(&now, NULL);
+    return (double)(now.tv_sec - k->ki_start.tv_sec) + (now.tv_usec - k->ki_start.tv_usec) / 1e6;
+}
+static void play_tick(double t) {
+    static pid_t pid; static double ts, tb, tlog; static uint32_t lb; static int ever;
+    if (g_pid != pid) { pid = g_pid; g_play_on = 0; tb = 0; tlog = 0; ever = 0; }
+    if (g_pid <= 0 || t - ts < 1) return;
+    ts = t;
+    int hook = g_nt && g_ncon && (g_hmask >> H_PP & 1); uint32_t beat = 0;
+    if (hook && dr(CTL + FB_NC_BEAT, &beat, 4)) hook = 0;
+    double rate = hook && tb > 0 ? (double)(uint32_t)(beat - lb) / (t - tb) : 0;
+    if (hook) { tb = t; lb = beat; } else tb = 0;
+    uint64_t ped = sym_matched("PLAYER_PED_PTR", PLAY_PED) ? rq(PLAY_PED) : 0;
+    uint64_t radio = sym_matched("RADIO_OBJECT", PLAY_RADIO) ? rq(PLAY_RADIO) : 0;
+    uint32_t n = radio ? rdw(radio + 0x840) : 0;
+    double age = game_age();
+    int ok = rate >= PLAY_RATE && ped && n >= 141 && n <= 256 && age >= PLAY_AGE_S;
+    if (ok && !g_play_on) {
+        g_play_on = 1; g_play = t; ever = 1;
+        L("in play: in the world (game %.0f s old, always-on hook %.0f calls/s, player ped %#lx, %u stations): apps' native calls in %d s", age, rate, (unsigned long)ped, n, NC_SETTLE_S);
+    } else if (!ok && g_play_on) {
+        g_play_on = 0;
+        L("in play: not any more (game %.0f s old, always-on hook %.0f calls/s, player ped %#lx, %u stations)", age, rate, (unsigned long)ped, n);
+    } else if (!ok && !ever && t - tlog >= (age < 180 ? 5 : 60)) {   // (the game's start: what each sign says, for the console)
+        tlog = t; L("in play: not yet (game %.0f s old, always-on hook %.0f calls/s, player ped %#lx, %u stations)", age, rate, (unsigned long)ped, n);
+    }
 }
 // ---- game toasts (PH_TOAST): the game's own top-right notification and its help text box, for apps ----
 // fs.asm builds one feed item the way the game's natives do and posts it (FEED_POST, the feed owns it from there); the
@@ -4298,7 +4347,7 @@ int main(void) {
                 L("---- superseded by a newer host (%s), exiting and leaving the hooks to it", b); log_close(); return 0; } }
         if (g_mlost && g_pid > 0) {   // the game freed our models (a session / loading change): models, grid objects and values again
             ot_recheck();
-            g_mlost = 0; g_mstate = g_mreg = g_gstate = 0; memset(g_ust, 0, sizeof g_ust);
+            g_mlost = 0; g_play_on = g_nclive_on = 0; g_mstate = g_mreg = g_gstate = 0; memset(g_ust, 0, sizeof g_ust);
             g_mretry = g_mcan = g_gretry = 0; memset(g_uretry, 0, sizeof g_uretry); memset(g_ucan, 0, sizeof g_ucan); g_gobj = g_goff = g_gity = g_gbty = 0;
             g_glgame = g_gheld = g_gshown = g_gwant = 0; g_gfobj = 0; g_gfoff = 0; memset(&g_ghold, 0, sizeof g_ghold); fo_forget(&g_ffast);
             { uint32_t q = rdw(AREQ); if (q == 1 || q == 5 || q == 8) w32(AREQ, 0); }   // a request still waiting would run on the freed class
@@ -4318,7 +4367,7 @@ int main(void) {
                 owned_drop_all("the game changed");
 #endif
                 li = 0xffffffffu; samples = 8;
-                g_options = g_options_tried = 0; g_pid = p; state = 0; g_mstate = g_mreg = g_gstate = 0; memset(g_ust, 0, sizeof g_ust);
+                g_options = g_options_tried = 0; g_pid = p; state = 0; g_play_on = g_nclive_on = 0; g_mstate = g_mreg = g_gstate = 0; memset(g_ust, 0, sizeof g_ust);
                 g_warm.fn = 0; g_warm.call = 0; g_warm.retry = 0; nq_game_gone(); rows_game_reset();
                 live_forget();
                 for (int k = 0; k < NAPPS; k++) {
@@ -4362,7 +4411,7 @@ int main(void) {
         if (state == 2) edit_poll();      // first: a load is waiting on it
         if (g_warm.fn && gm_prepare(g_warm.slot) < 0) g_warm.retry = t + 5;
         wk_poll(&wseen); PROF(4); model_tick(t); if (g_ncon && nq_busy()) { nq_poll_native(); nq_tick(phone_now()); }   // (a long pass: a call's answer and the next call don't wait for its end)
-        ui_tick(t); nc_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); gwant_tick(t); gfocus_tick(t); rows_tick(t); ft_tick(t); PROF(6); if (g_ncon && nq_busy()) { nq_poll_native(); nq_tick(phone_now()); } pics_tick(t); pics_shown_tick(); PROF(7);
+        ui_tick(t); nc_tick(t); play_tick(t); PROF(5); ot_tick(t); grid_learn(t); grid_tick(t); gwant_tick(t); gfocus_tick(t); rows_tick(t); ft_tick(t); PROF(6); if (g_ncon && nq_busy()) { nq_poll_native(); nq_tick(phone_now()); } pics_tick(t); pics_shown_tick(); PROF(7);
         pages_tick(t);   // home screen pages
         fo_seen(&g_ffast, rdw(AREQ), t);   // (the setup chain moving: 1 ms polls, first_open.h)
         { static double tf; if (t - tf > 1) { tf = t; int o = !access(FASTOFF, F_OK);

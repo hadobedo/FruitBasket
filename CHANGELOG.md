@@ -1,11 +1,44 @@
 # Changelog
 
+## 0.3.2
+
+- **Apps that hook into the game no longer need you to open the in-game phone first!** They now start on their own about a minute after you load into the world. [FruityMusic](https://github.com/hadobedo/FruityMusic) should join the radio wheel by itself
+
+### For developers
+
+- Your app can now add its own station to the radio wheel, with its own name and picture. See [fbstation.h](https://github.com/hadobedo/FruitBasket/blob/v0.3.2/sdk/runtime/fbstation.h)
+
+### Added in v0.3.1 (missed in its notes)
+
+- Mixed C and React Native apps: your C code shares its state with the JS side and gets messages back. [Hello World](https://github.com/hadobedo/FruitBasket/tree/v0.3.1/apps/hello) 0.2.0 shows how, with a Native tab and a React Native tab
+- New [React Native reference](https://github.com/hadobedo/FruitBasket/blob/v0.3.1/sdk/react-native/reference.md) for text input, lists, images, networking and the controller
+
+### Added in v0.3.0 (missed in its notes)
+
+- New [SDK start page](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/sdk/README.md) with steps for moving from 0.2.x, and [App calls at a glance](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/docs/calls.md) listing every call
+- One-page apps can use Circle to go back a step with [`circle_int()`](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/docs/apps.md) (React Native: `screen(app, circle=True)`)
+- [`app_stop()`](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/docs/jobs.md) runs once when your app is closing, and [`phone_status.h`](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/sdk/runtime/phone_status.h) turns status codes into names for your logs
+
+### Added in v0.2.9 (missed in its notes)
+
+- Payloads without a phone app get the same tools as apps (game memory, native calls, toasts, hook sites, notifications), straight from `sdk/runtime`. See [SDK version](https://github.com/hadobedo/FruitBasket/blob/v0.2.9/docs/apps.md#sdk-version)
+- **Writing the native-call block (`FB_NC_*`) yourself still works, but it's going away.** Use [Native calls](https://github.com/hadobedo/FruitBasket/blob/v0.2.9/docs/apps.md#native-calls) instead
+
+### Added in v0.2.8 (missed in its notes)
+
+- Fixed a payload's update sometimes never starting when its old copy wouldn't close
+
+### Added in v0.2.7 (missed in its notes)
+
+- `"author"` is optional in your `mirrors.json` line (your GitHub name is used), there's a new `depiction=` option, and [docs/apps.md](https://github.com/hadobedo/FruitBasket/blob/v0.2.7/docs/apps.md) lists the game's text codes for new lines, colors, bold and button glyphs
+
 ## 0.3.1
 
 - Fixed two things staying highlighted when switching home screen pages. Pressing Cross on an app could also pause your music, skip a song or open Reminders
 - Fixed the [FruityMusic](https://github.com/hadobedo/FruityMusic) widget showing another app’s picture when you moved between icons
 - Fixed home screen icons getting mixed up after updating an app and the wrong icons showing up when you reopened FruitBasket
-- You can now mix C and React Native pages in one app. [Hello World](https://github.com/hadobedo/FruitBasket/tree/v0.3.1/apps/hello) shows how
+- You can now mix C and React Native pages in one app: your C code shares its state with the JS side and gets messages back. [Hello World](https://github.com/hadobedo/FruitBasket/tree/v0.3.1/apps/hello) 0.2.0 shows how, with a Native tab and a React Native tab sharing one tap count
+- New [React Native reference](https://github.com/hadobedo/FruitBasket/blob/v0.3.1/sdk/react-native/reference.md) for text input, lists, images, networking and the controller
 
 ## 0.3.0
 
@@ -31,6 +64,9 @@
 - Use [`App(close_on_exit=True)`](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/docs/apps.md#closing-when-the-player-leaves) to free up a slot when someone backs out of your app
 - [`phone_picture_shown()`](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/sdk/runtime/phone.h) tells you when the game has drawn the latest picture
 - Run [`make check`](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/docs/desktop.md#check-an-app-before-a-release) to catch mistakes in your app's name, icon or version before sharing it
+- New [SDK start page](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/sdk/README.md) with steps for moving from 0.2.x, and [App calls at a glance](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/docs/calls.md) listing every call
+- One-page apps can use Circle to go back a step with [`circle_int()`](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/docs/apps.md) (React Native: `screen(app, circle=True)`)
+- [`app_stop()`](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/docs/jobs.md) runs once when your app is closing, and [`phone_status.h`](https://github.com/hadobedo/FruitBasket/blob/v0.3.0/sdk/runtime/phone_status.h) turns status codes into names for your logs
 
 ## 0.2.9
 
@@ -53,7 +89,9 @@
 - Apps can read and write the game's memory from any thread without freezing the console, and say which game version they're made for. See [The game's memory](docs/apps.md#the-games-memory)
 - Apps can call the game's natives without getting in each other's way, and look up game addresses that FruitBasket checks against your game version. See [Native calls](docs/apps.md#native-calls) and [Game addresses](docs/apps.md#game-addresses)
 - Let FruitBasket put the jump at your hook site in the game's code, so two mods can't trip over the same site. See [Hook sites](docs/apps.md#hook-sites)
-- Check which [SDK version](docs/apps.md#sdk-version) built an app in its log or `app.json`
+- Check which [SDK version](https://github.com/hadobedo/FruitBasket/blob/v0.2.9/docs/apps.md#sdk-version) built an app in its log or `app.json`
+- Payloads without a phone app get the same tools as apps (game memory, native calls, toasts, hook sites, notifications), straight from `sdk/runtime`. See [SDK version](https://github.com/hadobedo/FruitBasket/blob/v0.2.9/docs/apps.md#sdk-version)
+- **Writing the native-call block (`FB_NC_*`) yourself still works in this release, but it's going away.** Use [Native calls](https://github.com/hadobedo/FruitBasket/blob/v0.2.9/docs/apps.md#native-calls) instead
 
 ## 0.2.8
 
@@ -61,6 +99,7 @@
 - Gully Bird is the first app with sounds, update it to hear your flaps, points and crashes
 - Set the TV and controller volume and the controller delay in FruitBasket's new App audio page (Credits & Settings)
 - Works alongside FruityMusic, so your music keeps playing under app sounds
+- Fixed a payload's update sometimes never starting when its old copy wouldn't close
 - For developers: play sounds from your app with a few lines of code. See [App audio](docs/apps.md#app-audio)
 
 ## 0.2.7
@@ -69,6 +108,7 @@
 - App pages show a longer description and the app's release notes as What's New, with "more" to open long ones
 - Fixed FruitBasket updates sometimes waiting until you opened another app
 - For developers: the store page's text now comes from your README and release notes, no extra work. See [docs/store.md](docs/store.md)
+- For developers: `"author"` is optional in your `mirrors.json` line (your GitHub name is used), there's a new `depiction=` option, and [docs/apps.md](https://github.com/hadobedo/FruitBasket/blob/v0.2.7/docs/apps.md) lists the game's text codes for new lines, colors, bold and button glyphs
 
 ## 0.2.6
 
