@@ -1217,10 +1217,16 @@ static void rows_set_text(int o, int j, const char *s) {
     memcpy(g_rtv[o][j], b, sizeof b); g_rtset[o][j] = 1; g_rtsent[o][j] = 0;
 }
 static int rows_applied(int o, int j) { return g_rvset[o][j] && g_rvsent[o][j] == 2; }
+static int g_rforget;                      // the game freed the row objects: their handle cells are still to be cleared
+static int rows_forget(void) { static const uint64_t none[NRO]; if (g_rforget && !dw(RENT, none, sizeof none)) g_rforget = 0; return g_rforget; }
 static void rows_game_reset(void) {        // a new game, or the game freed the models: every object and value again
     memset(g_rst, 0, sizeof g_rst); g_rk = -1; g_rretry = g_rmisses = 0; g_rfail = 0; g_rblk = 0; g_rpend = 0;
-    memset(g_rvset, 0, sizeof g_rvset); memset(g_rtset, 0, sizeof g_rtset); g_rshown = 0; g_rfphase = 0;
+    memset(g_rvset, 0, sizeof g_rvset); memset(g_rtset, 0, sizeof g_rtset); g_rshown = 0; g_rfphase = 0; g_rforget = 0;
 }
+// The game reloaded the phone (a save load): the row objects went with the models. Their handle cells are cleared, or one
+// whose old handle the game has given to one of the new models (same class) gets adopted, and a row's text lands in that
+// model (FruitDabs' status line in its battery card) while the row itself stays blank.
+static void rows_lost(void) { rows_game_reset(); g_rforget = 1; rows_forget(); }
 static void rows_receive(struct app *a, int k, ssize_t n, const void *msg) {   // PH_ROW / PH_ROWS of app slot k (its run or the staged one)
     const struct ph_hdr *h = msg; struct approws *r = &g_ar[k];
     if (r->token != h->token) { memset(r, 0, sizeof *r); r->token = h->token; }
@@ -1265,7 +1271,7 @@ static int g_pgtpend;                      // page 2's icon names: a request of 
 static void rows_make(double t) {          // the row objects, one at a time, once an app has a list
     if (!g_rwant || !rows_cap() || !g_nt || !(g_hmask >> H_PP & 1) || g_gbusy || !live() || g_gstate == 1 || g_gstate == 2) return;
     for (int k = 2; k < NMODEL; k++) if (g_ust[k] != 4 && g_ust[k] != 9) return;   // the app models first (ui_tick)
-    if (rows_block() != 1) return;
+    if (rows_block() != 1 || rows_forget()) return;
     if (g_rk >= 0) {                       // waiting for object g_rk (AREQ 1, ASEL 2: as a grid item)
         uint32_t r = rdw(AREQ); int o = g_rk;
         if (r == 1) { waiting("list rows", g_rt, t); return; }
@@ -4374,7 +4380,7 @@ int main(void) {
             g_htype = 0; w64(ATYPE, 0);   // the load freed the class too: reading the old one faults the game (exit 0x8b);
                                           // the binding walker finds the new one the next time the phone is used
             g_gbusy = g_focus = 0; g_ngo = 0; g_gdirty = 1; g_tab3 = -2; g_armed = -1; g_inapp = g_held = g_phoneseen = 0; memset(g_iset, 0, sizeof g_iset); memset(g_tset, 0, sizeof g_tset);
-            sync_reset(); set_int(3, 0); card_update(); rows_game_reset();
+            sync_reset(); set_int(3, 0); card_update(); rows_lost();
             pages_lost(0);
         }
         if (t - tseen > (state == 2 ? 1.0 : 0.02)) {
