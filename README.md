@@ -69,6 +69,7 @@ README page too. Details, and payloads without a phone app, in [docs/store.md](d
 - saurik's [Cydia](https://github.com/autopear/Cydia), the inspiration
 - Sword_PDF for [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg)
 - [Bentley734](https://github.com/Bentley734) for fixes ([#1](https://github.com/hadobedo/FruitBasket/pull/1), [#2](https://github.com/hadobedo/FruitBasket/pull/2), [#4](https://github.com/hadobedo/FruitBasket/pull/4)), live pages with DualSense input ([#9](https://github.com/hadobedo/FruitBasket/pull/9)), and Digamma in the store plus the idea for keeping Circle in apps ([#11](https://github.com/hadobedo/FruitBasket/pull/11)), and the LeonidaLoader fix ([#10](https://github.com/hadobedo/FruitBasket/pull/10))
+- [rigid94](https://github.com/rigid94) for the save-load crash fix ([#14](https://github.com/hadobedo/FruitBasket/pull/14)) and the home icon hang fix ([#13](https://github.com/hadobedo/FruitBasket/pull/13))
 - [Simple Icons](https://simpleicons.org) (CC0), [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk)
 - The SDK uses [React Native](https://github.com/facebook/react-native), [Hermes](https://github.com/facebook/hermes), [Yoga](https://github.com/facebook/yoga) and [Mbed TLS](https://github.com/Mbed-TLS/mbedtls)
 - Made by [Nick's Works](https://x.com/Nicks_Works) (me!)

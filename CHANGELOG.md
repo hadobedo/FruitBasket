@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.3
+
+- **Fixed the game crashing when you load a save with [FruityMusic](https://github.com/hadobedo/FruityMusic)'s station on the radio wheel.** Update FruityMusic to 0.4.1 as well, then restart the game ([#14](https://github.com/hadobedo/FruitBasket/pull/14), thanks rigid94)
+- Fixed the phone's home screen icons sometimes stopping partway through, after which FruitBasket apps stopped responding until you restarted the game ([#13](https://github.com/hadobedo/FruitBasket/pull/13), thanks rigid94)
+
+### For developers
+
+- If your app adds a radio station, rebuild it on 0.3.3 to get the save-load crash fix. It's built into your app, not FruitBasket
+- Installers now write the FruitBasket version on the console to `install.log`, next to the SDK version they were built with
+
 ## 0.3.2
 
 - **Apps that hook into the game no longer need you to open the in-game phone first!** They now start on their own about a minute after you load into the world. [FruityMusic](https://github.com/hadobedo/FruityMusic) should join the radio wheel by itself
