@@ -157,6 +157,7 @@ static void dict_add(uint32_t key, uint64_t obj) {   // a plain insert, as the g
 #define CTEXS   0x10642000ull
 #define CREQS   0x10643000ull
 #define CBUCK   0x10660000ull   // (64 buckets of 0x400)
+#define GUARD   0x03202DD82B10ull   // what follows a block: the next one's header
 #define CPIX(i) (0x10100000ull + (uint64_t)(i) * 0x10000)
 #define VAULT_I 2
 #define VAULT_OFF 0x34445u
@@ -167,8 +168,28 @@ static uint64_t bucket_make(uint64_t key) {   // key's bucket with 3 game entrie
     CHECK(nbuckets < 64); at = CBUCK + nbuckets++ * 0x400ull;
     uint64_t k = key >> 23, lo = k ? k - 1 : 0, hi = k + 1 < (1ull << 41) ? k + 1 : k;
     uint64_t e[3] = { lo | (3ull << 49), hi | (3ull << 49), ((1ull << 41) - 1) | (3ull << 49) };   // (record 3: not a picture)
-    CHECK(!fake_wr(at, e, sizeof e)); W64(ICON_BUCKETS + b * 8ull, at); W16(ICON_COUNTS + b * 2ull, 3);
+    CHECK(!fake_wr(at, e, sizeof e)); W64(at + sizeof e, GUARD);   // (as the game's build leaves it: a block of exactly its count)
+    W64(ICON_BUCKETS + b * 8ull, at); W16(ICON_COUNTS + b * 2ull, 3);
     return at;
+}
+// the game's operator new and free as the catalog cave calls them: blocks with a size in front and a header behind
+static int nnew, nfree, new_fails;
+static uint64_t game_new(uint64_t n) {
+    CHECK(!(n & 7) && R32(CAT_LOCK_) >> 24 == 0);   // (never with the lock held)
+    if (new_fails) return 0;
+    flock_(); uint64_t b = F->heap + 16; F->heap += (n + 24 + 15) & ~15ull; nnew++; funlock();
+    memset(at(b, n), 0xEE, n); W64(b - 8, n); W64(b + n, GUARD); return b;
+}
+static void game_free(uint64_t b) {   // (the game stops when the block's neighbour lost its header)
+    CHECK(b && R32(CAT_LOCK_) >> 24 == 0); nfree++;
+    if (b >= CBUCK && b < CBUCK + 64 * 0x400) CHECK(R64(b + 24) == GUARD);
+    else CHECK(R64(b + R64(b - 8)) == GUARD);
+    W64(b, 0xDDDDDDDDDDDDDDDDull);   // (nothing may read it again)
+}
+static void code_stub(uint64_t page, uint64_t fn, void *to) {   // the game's function at fn: a jump to ours
+    uint8_t *m = mmap((void *)page, 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    CHECK(m == (uint8_t *)page); uint64_t t = (uint64_t)(uintptr_t)to;
+    m += fn - page; m[0] = 0x48; m[1] = 0xB8; memcpy(m + 2, &t, 8); m[10] = 0xFF; m[11] = 0xE0;   // mov rax, to; jmp rax
 }
 static void catalog_make(void) {
     nbuckets = 0;
@@ -293,6 +314,8 @@ int main(int argc, char **argv) {
     F = mmap(NULL, sizeof *F, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     CHECK(g1 == (uint8_t *)G1_LO && hp == (uint8_t *)H_LO && code == (uint8_t *)0x9400000ull && unl == (uint8_t *)0x1BAD000ull && F != MAP_FAILED);
     { static const uint8_t u[] = { 0xF0, 0x81, 0x27, 0xFF, 0xFF, 0xFF, 0xFE, 0xC3 }; memcpy(unl + 0xE80, u, sizeof u); }   // lock and dword [rdi], ~bit 24; ret
+
+    code_stub(0x46B000ull, 0x46B700ull, (void *)game_new); code_stub(0x7A4000ull, 0x7A4CA0ull, (void *)game_free);
 
     // hashes: FruityMusic's (console-checked names) and ours
     CHECK(joaat("fruitymusic") == 0x9BEB24AFu && joaat("fruitymusic.name") == 0xBECA3ADCu);
@@ -431,17 +454,29 @@ int main(int argc, char **argv) {
       CHECK(R64(pg + 8) == CFILE0 && R32(pg + 0x20) == ICAT_N && R32(pg + 0x24) == 0xEAF5B5ADu && !R64(pg + 0x28) && R8(pg + 0x30) == 1);
       CHECK(obj == g_icat + ICAT_RECS + p->slot * 8ull && ent == ((kp >> 23) | (200ull << 41) | ((uint64_t)p->slot << 49)));
       CHECK(R16(ICON_COUNTS + (kp & 0xFFF) * 2) == 4);
+      CHECK(R64(bk + 24) == GUARD && R64(bk) == 0xDDDDDDDDDDDDDDDDull);   // the heap past the old block untouched, the block freed
+      CHECK(nnew == nfree && R64(ICON_BUCKETS + (kp & 0xFFF) * 8) != bk);   // (as many freed as made: the busy try's too)
+      bk = R64(ICON_BUCKETS + (kp & 0xFFF) * 8);
       for (int i = 1; i < 4; i++) CHECK((R64(bk + i * 8) & ((1ull << 41) - 1)) > (R64(bk + (i - 1) * 8) & ((1ull << 41) - 1)));   // sorted
       CHECK(R64(bk + 8) == ent);   // (between the game's two)
       CHECK(icon_texture(kp) && R8(R64(icon_texture(kp) + 0x18)) == 0x11 && R8(CPIX(1)) == 0x55 && R64(row_of(p->hash) + 8) == kp);
       CHECK(!fb_station_state_get(p, &st) && st.has_icon);
-      // the cave by hand: in already; another record's key; no room; not built
+      // the cave by hand: in already; another record's key; no memory; not a bucket's count; not built; a full 128
       uint64_t cave = 0; CHECK(!icat_cave(&cave));
       uint64_t (*icat)(uint64_t, uint64_t) = (uint64_t (*)(uint64_t, uint64_t))cave;
       CHECK(icat(ent, kp) == 2 && (int64_t)icat(ent ^ (1ull << 49), kp) == -3);
-      uint64_t k2 = kp ^ 0x8000000000000ull; W16(ICON_COUNTS + (k2 & 0xFFF) * 2, 0);   // (a bucket with no room: count 128 or 0)
-      CHECK((int64_t)icat(1, k2) == -4);
-      W8(CAT_BUILT, 0); CHECK((int64_t)icat(ent, kp ^ 0x800000ull) == -1); W8(CAT_BUILT, 1);
+      uint64_t k2 = kp ^ 0x800000ull;
+      new_fails = 1; CHECK((int64_t)icat(1, k2) == -4); new_fails = 0;
+      W16(ICON_COUNTS + (kp & 0xFFF) * 2, 512); CHECK((int64_t)icat(1, k2) == -4); W16(ICON_COUNTS + (kp & 0xFFF) * 2, 4);
+      { uint64_t f = game_new(128 * 8), e = 0;
+        for (int i = 0; i < 128; i++) W64(f + i * 8, (uint64_t)i * 2);
+        W64(ICON_BUCKETS + 0x123 * 8, f); W16(ICON_COUNTS + 0x123 * 2, 128);
+        for (int i = 0; i < 3; i++) {   // at the start (0 is there: after it), in the middle, at the end
+          uint64_t k = (uint64_t)(i == 0 ? 1 : i == 1 ? 101 : 999) << 23 | 0x123; CHECK(icat(k >> 23, k) == 1); }
+        uint64_t g = R64(ICON_BUCKETS + 0x123 * 8); CHECK(g != f && R16(ICON_COUNTS + 0x123 * 2) == 131);
+        for (int i = 0; i < 131; i++) { uint64_t v = R64(g + i * 8); CHECK(!i || v > e); e = v; }
+        CHECK(R64(g + 8) == 1 && e == 999); }
+      W8(CAT_BUILT, 0); CHECK((int64_t)icat(ent, k2) == -1); W8(CAT_BUILT, 1);
       CHECK(R32(CAT_LOCK_) == 0);
       // a rebuild (a mount) drops our entry: put back by the check; the record kept its texture (nothing asked again)
       int nreq = F->nreq; W16(ICON_COUNTS + (kp & 0xFFF) * 2, 3); W64(bk + 8, R64(bk + 16)); W64(bk + 16, R64(bk + 24));
