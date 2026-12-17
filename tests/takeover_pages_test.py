@@ -68,7 +68,7 @@ harness = r'''
 #define CTL 0x8073e000ull
 static int heap(uint64_t p) { return p >= HEAP_LO && p < HEAP_HI; }
 ''' + fb + ctl + r'''
-static const char *const PG_NAMES[5] = {"PhoneHome", "PhoneTiles0", "PhoneTiles1", "PhoneTiles2", "PhoneTiles3"};
+static const char *const PG_NAMES[9] = {"PhoneHome", "PhoneTiles0", "PhoneTiles1", "PhoneTiles2", "PhoneTiles3", "PhoneTiles4", "PhoneTiles5", "PhoneTiles6", "PhoneTiles7"};
 #define NB 65536
 static struct { uint64_t a; uint8_t v, used; } M[NB];
 static unsigned slot_of(uint64_t a) { unsigned h = (unsigned)((a * 0x9e3779b97f4a7c15ull) >> 48) % NB;
@@ -179,6 +179,17 @@ int main(void) {
     takeover(1, 0, 1); w64(ATYPE, 0x80000001000ull);
     for (t = 400; t < 402; t += 0.01) { g_now = t; model_tick(t); }
     assert(!g_htype && g_mstate != 4 && !logged("model: adopted"));
+
+    // 5. a new game with 16 tiles: all nine page models are made before page 2 counts as ready, then 12 apps split 2 + 10
+    takeover(12, 0, 1); remove(PG_STATE); g_open = 500;
+    g_pgloaded = 1; g_pglayout = 4;   // (pages_served)
+    for (t = 500; t < 510; t += 0.01) { step(t); if (g_pgst == 6) for (int i = 0; i < PG_NOBJ; i++) assert(g_pgent[i]); }
+    assert(g_pgst == 6 && logged("PhoneTiles7 registered") && g_pgn2 == 10 && last_n == 2);
+    for (int i = 0; i < 10; i++) assert(g_pgslot[i] >= 0);
+    // ... and the next phoned in the same game adopts all nine
+    memset(g_pgent, 0, sizeof g_pgent); g_pglayout = g_pgloaded = g_pgcheck = g_pgst = 0; nlog = 0;
+    for (; t < 512; t += 0.01) step(t);
+    assert(g_pglayout == 4 && g_pgst == 6 && logged("pages: adopted the page models") && !logged("registered") && g_pgent[8] && g_pgn2 == 10);
     puts("takeover pages ok");
     return 0;
 }

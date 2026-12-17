@@ -54,22 +54,23 @@ static void reachable(void) {
     const int ns[] = {0, 1, 7, 8, 9, 15, 16, 17, 24, 25, 40};
     for (unsigned i = 0; i < sizeof ns / sizeof *ns; i++) for (int pages = 1; pages <= 3; pages++)
         for (int game = 0; game <= 34; game++) for (int cap = 0; cap <= HP_CAP_MAX; cap += 4) {
-            int n = ns[i]; struct cap_place p = cap_place(n, game, cap, pages);
+            int n = ns[i], tiles = pages >= 3 ? CAP_TILES3 : CAP_TILES; struct cap_place p = cap_place(n, game, cap, pages);
             assert(p.keep >= 0 && p.n2 >= 0 && p.n3 >= 0 && p.unplaced >= 0);
             assert(p.keep + p.n2 + p.n3 + p.unplaced == n);
-            assert(p.keep <= CAP_GRID && p.n2 <= CAP_TILES && p.n3 <= CAP_TILES);
+            assert(p.keep <= CAP_GRID && p.n2 <= tiles && p.n3 <= tiles);
             if (pages < 2) assert(!p.n2 && !p.n3);
             if (pages < 3) assert(!p.n3);
-            int most = CAP_GRID + (pages >= 2 ? CAP_TILES : 0) + (pages >= 3 ? CAP_TILES : 0);
+            int most = CAP_GRID + (pages >= 2 ? tiles : 0) + (pages >= 3 ? tiles : 0);
             assert(p.unplaced == (n > most ? n - most : 0) || p.keep < CAP_GRID);   // (only past what all pages hold)
             if (pages == 3 && n <= CAP_TABLE) assert(!p.unplaced);   // with three pages every one of 16 has a place
-            if (p.n3) assert(p.n2 == CAP_TILES);                      // page 3 only once page 2 is full
+            if (p.n3) assert(p.n2 == tiles);                      // page 3 only once page 2 is full
         }
     // no free room on page 1 (the game's own apps fill it): 16 still fit on pages 2 and 3
     struct cap_place p = cap_place(16, 20, 16, 3); assert(p.keep == 0 && p.n2 == 8 && p.n3 == 8 && !p.unplaced);
     p = cap_place(17, 20, 16, 3); assert(p.keep == 1 && p.n2 == 8 && p.n3 == 8 && !p.unplaced);   // (past its last row, as hp_keep did)
-    p = cap_place(16, 20, 16, 2); assert(p.keep == 8 && p.n2 == 8 && !p.unplaced);                 // two pages: page 1 takes 8 at most
-    p = cap_place(17, 20, 16, 2); assert(p.keep == 8 && p.n2 == 8 && p.unplaced == 1);
+    p = cap_place(16, 20, 16, 2); assert(p.keep == 0 && p.n2 == 16 && !p.unplaced);                // two pages: page 2 holds all 16
+    p = cap_place_tiles(16, 20, 16, 2, CAP_TILES3); assert(p.keep == 8 && p.n2 == 8 && !p.unplaced);   // an 8-tile host's home screen: page 1 takes 8 at most
+    p = cap_place_tiles(17, 20, 16, 2, CAP_TILES3); assert(p.keep == 8 && p.n2 == 8 && p.unplaced == 1);
     p = cap_place(9, 0, 0, 1); assert(p.keep == 8 && p.unplaced == 1);                             // pages off: GTAB holds 8
     p = cap_place(16, 0, 16, 3); assert(p.keep == 8 && p.n2 == 8 && !p.n3);                        // count not known: page 1 first
     p = cap_place(16, 14, 16, 3); assert(p.keep == 2 && p.n2 == 8 && p.n3 == 6);                   // room for two on page 1
@@ -81,7 +82,15 @@ static void limits(void) {
     l = lim(1, 0, 0, 3, 5); assert(l.limit == 8 && l.why == CAP_WHY_PAGES);                         // pages off
     l = lim(1, 1, 1, 3, 5); assert(l.limit == 8 && l.why == CAP_WHY_PAGES);                         // pages failed this game
     l = lim(1, 1, 0, 0, 5); assert(l.limit == 8 && l.why == CAP_WHY_HOME);                          // no home screen yet
-    l = lim(1, 1, 0, 2, 5); assert(l.limit == 8 && l.why == CAP_WHY_LAYOUT);                        // two pages this game
+    l = lim(1, 1, 0, 2, 5); assert(l.limit == CAP_TABLE && l.why == CAP_WHY_NONE);                  // two pages this game 
+    for (int game = 0; game <= 32; game++) for (int n = 0; n <= CAP_TABLE; n++) {                    // ... and each of up to 16 has a place on them
+        struct cap_place p = cap_place(n, game, 16, 2);
+        assert(!p.unplaced && !p.n3 && p.keep + p.n2 == n && p.keep <= CAP_GRID && p.n2 <= CAP_TILES);
+    }
+    { struct cap_place p = cap_place(10, 14, 16, 2); assert(p.keep == 2 && p.n2 == 8); }             // 14 game apps: 10 of ours fit without scrolling
+    { struct cap_place p = cap_place(12, 14, 16, 2); assert(p.keep == 2 && p.n2 == 10); }            // 12: page 1 stays at 4 rows (it had a fifth)
+    for (int game = 1; game <= 16; game++) for (int n = 0; n <= CAP_TABLE; n++) for (int c = 0; c < 2; c++) {   // never a fifth row, card or not
+        struct cap_place p = cap_place(n, game, c ? HP_CAP : HP_CAP_NOCARD, 2); assert(game + p.keep <= 16 && p.n2 <= 16); }
     l = lim(1, 1, 0, 3, 5); assert(l.limit == CAP_TABLE && l.why == CAP_WHY_NONE);
     for (int w = 0; w < CAP_WHY_N; w++) assert(cap_why_word(w)[0] && !strchr(cap_why_word(w), ' '));
     assert(!strcmp(cap_why_word(99), "unknown") && !strcmp(cap_why_word(-1), "unknown"));
@@ -113,7 +122,7 @@ static void admission(void) {
     assert(admit(&l, 1, 0) == 6 && admit(&l, 1, 0) == -1 && used() == 8);
 }
 static void status(void) {
-    struct cap_limit l = lim(1, 1, 0, 2, 5);
+    struct cap_limit l = {8, CAP_WHY_LAYOUT};   // (a word older hosts give: the store still reads it)
     struct cap_note n[3] = {{"gullrun", "refused", CAP_WHY_FULL}, {"listdemo", "waiting", CAP_WHY_FULL}, {"radio", "hidden", CAP_WHY_PLACE}};
     char b[CAP_STATUS_MAX]; int len = cap_status(b, sizeof b, &l, 8, 1, 5, n, 3);
     assert(len > 0 && (size_t)len == strlen(b));
@@ -140,11 +149,11 @@ static void pages3(void) {
     assert(hp_page_value3(1, 1) == 0 && hp_page_value3(2, 2) == 2 && hp_page_value3(3, 3) == 3 && hp_page_value3(2, 3) == 1);
     assert(hp_focus3(HP_FOCUS_NONE, 2) == HP_FOCUS_NONE && hp_focus3(HP_FOCUS_NONE, 3) == HP_FOCUS_NONE + HP_FOCUS_3);
     assert(hp_focus3(hp_focus_value(3, 2), 3) == HP_FOCUS_P2 + 2 + HP_FOCUS_3);
-    assert(hp_focus_value(3, 0) == HP_FOCUS_P2 && hp_focus_value(3, 9) == HP_FOCUS_P2 + HP_SLOTS - 1);   // page 3: page 2's tiles
+    assert(hp_focus_value(3, 0) == HP_FOCUS_P2 && hp_focus_value(3, 9) == HP_FOCUS_P2 + HP_SLOTS3 - 1 && hp_focus_value(2, 15) == HP_FOCUS_P2 + 15);   // page 3: page 2's tiles
     for (int f = 0; f < HP_FOCUS_3; f++) assert((hp_focus3(f, 3) & ~HP_FOCUS_3) == f);   // (host.c takes the flag off to compare)
 }
 int main(void) {
-    assert(CAP_GRID <= CAP_TABLE && CAP_ICONS == 8 && CAP_TILES == HP_SLOTS && CAP_LEGACY == 8 && CAP_SEEN >= 2 * CAP_TABLE);
+    assert(CAP_GRID <= CAP_TABLE && CAP_ICONS == CAP_TABLE && CAP_TILES == HP_SLOTS && CAP_TILES3 == HP_SLOTS3 && CAP_LEGACY == 8 && CAP_SEEN >= 2 * CAP_TABLE);
     const char *apps = "hello2\tHello\t1\nhello\tHello\t2\n";
     assert(cap_registered(apps, "hello") && cap_registered(apps, "hello2"));
     assert(!cap_registered(apps, "hell") && !cap_registered(apps, "Hello") && !cap_registered(NULL, "hello"));
@@ -164,9 +173,11 @@ proto = (root / 'sdk/runtime/proto.h').read_text()
 assert re.search(r'#define PH_MAXAPPS\s+8\b', proto), 'PH_MAXAPPS stays 8 (older apps, hosts and mixers)'
 cap = (root / 'sdk/runtime/capacity.h').read_text()
 def define(src, name): return int(re.search(r'#define %s\s+(\d+)' % name, src).group(1))
-assert define(cap, 'CAP_ICONS') == len(fw.ICON_NAMES) == 8, 'painted icon slots: the framework has eight names'
+assert define(cap, 'CAP_ICONS') == len(fw.ICON_NAMES) == 16, 'painted icon slots: one name per app slot'
+assert 'k >= ot_n()' in (root / 'sdk/runtime/owntex.c').read_text() and 'OT_NARROW' in (root / 'sdk/runtime/owntex.c').read_text(), 'an 8-slot area is never read past its eight slots'
 hp = (root / 'sdk/runtime/home_pages.h').read_text()
-assert define(cap, 'CAP_TILES') == define(hp, 'HP_SLOTS') == fw.PG_SLOTS
+assert define(cap, 'CAP_TILES') == define(hp, 'HP_SLOTS') == fw.PG_SLOTS == 16
+assert define(cap, 'CAP_TILES3') == define(hp, 'HP_SLOTS3') == fw.PG_SLOTS3 == 8
 assert define(hp, 'HP_FOCUS_3') == fw.PG_FOCUS_3 and fw.PG_FOCUS_3 > fw.PG_FOCUS_NONE
 audio = (root / 'sdk/runtime/audio_proto.h').read_text()
 assert define(audio, 'AUDIO_MAXAPPS') >= define(cap, 'CAP_TABLE') and define(audio, 'AUDIO_V4_APPS') == define(cap, 'CAP_LEGACY')
@@ -191,8 +202,11 @@ for fn in ('ot_picture', 'ot_icon_pending', 'ot_icon_coming'):
     body = own[own.index(fn + '(int k)'):]
     assert 'k >= CAP_ICONS' in body[:400], fn
 assert 'k < CAP_ICONS && A[k].id == ICON_BASE' in host, 'page 2 / 3 tiles never index ICONS past the painted slots'
-# A stale experimental setting must never enable three pages in a release build.
-assert 'apps16' not in host and 'g_wide = 0;' in host
+# A stale experimental setting must never enable three pages: the switch is another file now, and the home screen
+# is only ever asked for with two pages.
+assert 'apps16' not in host.replace('(phoned/apps16)', '') and 'PDIR "/more_apps"' in host
+want = host[host.index('static int pages_want(void) {'):]; want = want[:want.index('\n}')]
+assert 'return 2;' in want and 'return 3' not in want and 'apps' not in want, 'pages_want never asks for three pages'
 assert 'FB_APPS16' not in (root / 'apps/fruitbasket/layout.py').read_text()
 assert 'cap_admit(apps_used(), app_find(APP_FB) != NULL' in host
 assert '" hot apps nc code data live cap start\\n"' in host   # (start: dormant apps, tests/dormant_test.py)

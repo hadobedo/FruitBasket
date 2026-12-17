@@ -101,10 +101,16 @@ struct ot_snapshot {
 };
 struct ot_slot { struct ot_record r; uint8_t dds[OT_DDS]; };
 struct ot_id { uint64_t arena, at; uint32_t session, pid; };
+// wide / nslots: an area says how many slots it holds (OT_WIDE and CAP_ICONS). An 8-slot host (0.3.1 and
+// older) never writes these words: without OT_WIDE the area has OT_NARROW slots, and
+// nothing past them is ever read or written (it is other apps' memory). An 8-slot host that adopts a wide area uses its
+// first eight slots, which sit where it expects them.
+#define OT_WIDE 0x36315446u
+#define OT_NARROW 8
 #define OT_TRIES 10   // times an icon's pixels are written before it keeps its glyph
 struct ot_area {
     struct ot_id id;
-    uint32_t tile, reserved[9];
+    uint32_t tile, wide, nslots, reserved[7];
     struct ot_snapshot snap;
     struct ot_slot slot[CAP_ICONS];
 };
@@ -123,7 +129,11 @@ static struct {
     struct ot_record r[CAP_ICONS];
     uint8_t ready[CAP_ICONS], closing[CAP_ICONS], failed[CAP_ICONS];
     uint8_t inherited[CAP_ICONS], lost[CAP_ICONS], tries[CAP_ICONS];   // tries: stagings in a row that didn't read back
+    int nslots;   // the slots this session's area holds (set with id.at)
 } ot;
+// The painted slots usable now: all of them until an area exists, then what that area holds.
+static int ot_n(void) { return ot.id.at ? ot.nslots : CAP_ICONS; }
+static size_t ot_area_size(int nslots) { return offsetof(struct ot_area, slot) + (size_t)nslots * sizeof(struct ot_slot); }
 
 // As in the single-picture test, gate process copies on both sides. Never fall
 // back to the host's page-table walker for the arena or dictionary metadata.
@@ -257,11 +267,16 @@ static void ot_attach(void) {
         if (!ot_owner_ok() || unlink(OT_FILE)) ot_block("previous inventory still present");
         return;
     }
-    if (!txp(id.arena) || id.at < id.arena + TOTAL || id.at > id.arena + TOTAL + APPAREA - sizeof(struct ot_area) ||
+    if (!txp(id.arena) || id.at < id.arena + TOTAL || id.at > id.arena + TOTAL + APPAREA - ot_area_size(OT_NARROW) ||
         ot_dr(id.at, &check, sizeof check) || memcmp(&check, &id, sizeof id)) return ot_block("invalid inventory");
-    ot.id = id;
+    uint32_t wide[2] = {0, 0};
+    if (ot_dr(id.at + offsetof(struct ot_area, wide), wide, sizeof wide)) return ot_block("unreadable inventory header");
+    int nslots = wide[0] == OT_WIDE && wide[1] == CAP_ICONS ? CAP_ICONS : OT_NARROW;
+    if (id.at > id.arena + TOTAL + APPAREA - ot_area_size(nslots)) return ot_block("invalid inventory");
+    ot.id = id; ot.nslots = nslots;
+    if (nslots != CAP_ICONS) OT_LOG("this game's icon area has %d slots (an 8-slot host reserved it): apps in later slots keep their glyphs", nslots);
     g_icon_tile = g_icons && ot_rdw(id.at + offsetof(struct ot_area, tile)) == 1;
-    for (int k = 0; k < CAP_ICONS; k++) {
+    for (int k = 0; k < nslots; k++) {
         struct ot_record *r = &ot.r[k];
         if (ot_dr(ot_slot(k), r, sizeof *r)) return ot_block("unreadable receipt");
         if (!r->serial) continue;
@@ -281,7 +296,9 @@ static void ot_reserve(void) {
     g_abump += sizeof(struct ot_area);
     // Clear only the header and receipts. Each DDS is written and verified before use.
     struct ot_record empty = {0};
-    if (ot_dw(id.at, &id, sizeof id) || ot_w32(id.at + offsetof(struct ot_area, tile), g_icon_tile))
+    uint32_t wide[2] = {OT_WIDE, CAP_ICONS};
+    if (ot_dw(id.at, &id, sizeof id) || ot_w32(id.at + offsetof(struct ot_area, tile), g_icon_tile) ||
+        ot_dw(id.at + offsetof(struct ot_area, wide), wide, sizeof wide))
         return ot_block("arena header failed");
     for (int k = 0; k < CAP_ICONS; k++)
         if (ot_dw(id.at + offsetof(struct ot_area, slot) + k * sizeof(struct ot_slot), &empty, sizeof empty))
@@ -291,8 +308,8 @@ static void ot_reserve(void) {
     int ok = write(fd, &id, sizeof id) == sizeof id && !fsync(fd);
     close(fd);
     if (!ok) { unlink(OT_FILE); return ot_block("inventory write failed"); }
-    ot.id = id;
-    OT_LOG("session %x, reserved %zu bytes", g_session, sizeof(struct ot_area));
+    ot.id = id; ot.nslots = CAP_ICONS;
+    OT_LOG("session %x, reserved %zu bytes (%d slots)", g_session, sizeof(struct ot_area), CAP_ICONS);
 }
 
 // No script-owned resources: the same native lock and inline string as the
@@ -341,7 +358,7 @@ static void ot_dds(uint8_t *out, const uint8_t *pixels) {
     for (int i = 0; i < 4096; i++) memcpy(out + 128 + 16*i, pixels + 16*ICON_BLOCKS[i], 16);
 }
 static struct pic *ot_picture(int k) {
-    if (k < 0 || k >= CAP_ICONS) return NULL;   // (no painted slot: its glyph)
+    if (k < 0 || k >= CAP_ICONS || k >= ot_n()) return NULL;   // (no painted slot: its glyph)
     struct app *a = &A[k];
     if (!g_icons || ot.stopping || !a->used || !a->ready || !a->fallback || !a->npics) return NULL;
     struct pic *p = &a->pic[a->npics-1];
@@ -351,14 +368,14 @@ static struct pic *ot_picture(int k) {
 // ICON_BASE + k. Only while the icon path works this game (the tile layout is ours, the manager is there, nothing
 // blocked or failed); grid_tick waits FO_HOLD_MAX at most.
 static int ot_icon_pending(int k) {   // game toasts: app k has a home icon that isn't in yet (its screen or pictures still arriving, or the icon being made)
-    if (k < 0 || k >= CAP_ICONS) return 0;
+    if (k < 0 || k >= CAP_ICONS || k >= ot_n()) return 0;
     struct app *a = &A[k];
     if (!g_icons || !ot_proc || ot.blocked || ot.stopping || !ot.manager || !(g_icon_tile || g_icon_edit > 0)) return 0;
     if (!a->used || ot.failed[k] || ot.ready[k]) return 0;
     return !a->ready || (a->fallback && a->npics && a->pic[a->npics - 1].icon);
 }
 static int ot_icon_coming(int k) {
-    if (k < 0 || k >= CAP_ICONS) return 0;
+    if (k < 0 || k >= CAP_ICONS || k >= ot_n()) return 0;
     if (!g_icons || !ot_proc || ot.blocked || ot.stopping || !ot.manager || !(g_icon_tile || g_icon_edit > 0)) return 0;
     if (ot.ready[k] || ot.failed[k] || ot.closing[k]) return 0;
     return ot_picture(k) != NULL && A[k].id != ICON_BASE + (uint32_t)k;

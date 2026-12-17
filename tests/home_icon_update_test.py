@@ -90,11 +90,13 @@ int main(void) {
     put(&g_stage[1], "digamma", 0x1081, 0x1081);
     stage_swap(1); assert(A[1].id == 0x1081); drop(1);
 
-    // Slots past the painted ones never take an icon id
+    // Slots past the painted ones never take an icon id (none now: every slot is painted)
+#if CAP_ICONS < NAPPS
     strcpy(icon_slug, "late");
     put(&A[CAP_ICONS], "late", ICON_BASE + CAP_ICONS, 0x1000 + CAP_ICONS);
     put(&g_stage[CAP_ICONS], "late", 0x1000 + CAP_ICONS, 0x1000 + CAP_ICONS);
     stage_swap(CAP_ICONS); assert(A[CAP_ICONS].id == 0x1000 + CAP_ICONS); drop(CAP_ICONS);
+#endif
 
     // An app on screen stays active through the swap
     strcpy(icon_slug, "digamma"); g_active = 1;

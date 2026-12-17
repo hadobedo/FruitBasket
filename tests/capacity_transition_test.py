@@ -105,7 +105,7 @@ static void check_pages(const int *owners, int n2, int n3) {
         assert(values[0] == (unsigned)expected_page);
         assert(values[1] == (unsigned)(HP_FOCUS_P2 + n - 1 + (n3 ? HP_FOCUS_3 : 0)));
         for (int i = 0; i < HP_SLOTS; i++) {
-            int offset = (expected_page - 2) * HP_SLOTS + i;
+            int offset = (expected_page - 2) * HP_SLOTS3 + i;
             assert(values[2 + i] == (unsigned)(i < n ? owners[offset] : 0));
         }
         page = hp_step(page, hp_wrap(hp_pos(n - 1, n), 1, 0), count);
@@ -119,9 +119,8 @@ int main(void) {
     ready(1, 1.0);
     check_limit(1.0, 5, 8, CAP_WHY_HOME);
     inputs.layout = 2;
-    struct cap_limit limit = check_limit(1.0, 5, 8, CAP_WHY_LAYOUT);
+    struct cap_limit limit = check_limit(1.0, 5, 16, CAP_WHY_NONE);   /* two pages carry 16 */
     for (unsigned id = 1; id <= 7; id++) assert(register_app(id, id, &limit) == (int)id - 1);
-    assert(register_app(8, 8, &limit) == -CAP_WHY_FULL);
     check_pages(full, 7, 0);
 
     inputs.layout = 3;

@@ -268,8 +268,9 @@ def _card(t, grid, rows, ctl_focus=False):
 #                icon's name (its texture and dictionary)
 # Each tile's focus posts PG_FOCUS_EV[i]: phoned treats it as a grid focus on the app in slot i (name label, Cross).
 PG_MODEL = 'PhoneHome'
-PG_TILE_MODELS = ['PhoneTiles%d' % k for k in range(4)]
-PG_SLOTS = 8
+PG_SLOTS = 16       # 4 rows of 4 (every app of ours; 0.3.1 and older: 8)
+PG_SLOTS3 = 8       # the three-page screen's (never served)
+PG_TILE_MODELS = ['PhoneTiles%d' % k for k in range(PG_SLOTS // 2)]
 PG_FOCUS_EV = ['PHONE_PG_%d' % i for i in range(PG_SLOTS)]
 PG_TAB = 'HOME_TAB'
 PG_FOCUS_NONE = 127
@@ -291,15 +292,17 @@ def PG_ICON(i): return '%s.%s' % (PG_TILE_MODELS[i // 2], '_widgetHeaderText' if
 
 def _pg_tile(i):
     """Page-2 tile i, the size of the game's app tile: focus ring, the icon shown by its int (the GLYPHS of app_tile,
-    on alpha: an image in a panel that starts hidden stays blank when shown), hidden while the slot is empty."""
+    on alpha: an image in a panel that starts hidden stays blank when shown), hidden while the slot is empty. Tiles 8.. are light:
+    one glyph stands for them all until the app's painted icon is in (a full tile is 17 KB of the file, and the host has EDIT_CAP for it)."""
+    light = i >= PG_SLOTS3
     path = PG_ICON(i)
     def alpha(vals): return ui.bind_alpha(path, {v: 100 for v in vals}, default=0)
     ring = ui.ITEM('UICircle', FILL(), ui.focus_binding(), ui.V('Style', 'APP_TILE_FOCUSED'), ui.V('Name', 'CIRC_PgHighlight%d' % i))
     shadow = image('IMG_PgShadow%d' % i, 'APP_ICON_BACKGROUND_BLUR', FILL(), fill=True)
-    disc = rect('RECT_PgDisc%d' % i, color=ICON_BG, radius=64, lp=FILL(m=(8, 8, 8, 8)), binding=alpha(range(1, NTINT + 1)), alpha=0)
+    disc = rect('RECT_PgDisc%d' % i, color=ICON_BG, radius=64, lp=FILL(m=(8, 8, 8, 8)), binding=alpha(range(1, (len(GLYPHS) if light else NTINT) + 1)), alpha=0)
     ims = []
-    for g, tex in enumerate(GLYPHS):
-        im = (image('IMG_PgGlyph%d_%d' % (i, g), tex, CENTER(72, 72), color=ACCENT, binding=alpha([g + 1])) if g < NTINT else
+    for g, tex in enumerate(GLYPHS[:1] if light else GLYPHS):
+        im = (image('IMG_PgGlyph%d_%d' % (i, g), tex, CENTER(72, 72), color=ACCENT, binding=alpha(range(1, len(GLYPHS) + 1) if light else [g + 1])) if g < NTINT else
               image('IMG_PgPicture%d_%d' % (i, g), tex, FILL(m=(8, 8, 8, 8)), binding=alpha([g + 1])))
         im[3].append(['A', 'Alpha', 0x10, struct.pack('<q', 0)])   # (before its binding: no icon drawn)
         ims.append(im)
@@ -320,7 +323,7 @@ def _pages(t, grid, scr, lr, three=False):
     """three: page 3 is page 2's tiles again (page value 3), phoned puts the next eight apps on them. Only served with
     the 16-app switch (phoned/apps16): the two-page program stays the console-tested one, byte for byte."""
     from .rbftree import AI
-    page, focus = PG_PAGE(), PG_FOCUS()
+    page, focus = PG_PAGE(), PG_FOCUS(); slots = PG_SLOTS3 if three else PG_SLOTS
     def f3(m):   # three pages: every focus value also comes with + PG_FOCUS_3 (a third dot); the rest at rest too
         if not three: return m
         m = dict(m); m.update({k + PG_FOCUS_3: v for k, v in list(m.items())}); return m
@@ -333,8 +336,8 @@ def _pages(t, grid, scr, lr, three=False):
     p2 = wp.clone(); p2.kid('Name').set_text('WPAN_Custom_Page2'); p2.drop('BindingSet')
     p2.behaviors().append(ui.ITEM('uiSetFocusOnNavigableBehavior', ui.V('Name', 'setFocus')))
     p2.insert_before('SpecializedLayoutParams', ui.S('BindingSet', ui.S('LinkRequests', bool_link('Visible', page, 2, op='GREATER_EQUAL' if three else None),
-                                                                       fmap(f3({PG_F2 + j: j for j in range(PG_SLOTS)}), default=PG_FOCUS_NONE))))
-    p2.append(ui.CHILDREN(*[_pg_tile(i) for i in range(PG_SLOTS)]))
+                                                                       fmap(f3({PG_F2 + j: j for j in range(slots)}), default=PG_FOCUS_NONE))))
+    p2.append(ui.CHILDREN(*[_pg_tile(i) for i in range(slots)]))
     # (the game's list moves its focus with D-pad through the items it makes; our own tiles need moving by position)
     # (+ TAKE: its setFocus takes the screen's focus from wherever it is, see GRID_NAV below)
     p2.beh('navigable').append(ui.S('NavData', ui.V('Flags', P2_NAV)))
@@ -343,9 +346,9 @@ def _pages(t, grid, scr, lr, three=False):
     wp.behaviors().append(ui.ITEM('uiSetFocusOnNavigableBehavior', ui.V('Name', 'setFocus')))
     wlr = wp.kid('BindingSet').kid('LinkRequests')
     wlr.append(bool_link('Visible', page, 1, op='LESS_EQUAL'))
-    p1 = {PG_F2 + j: PG_FOCUS_NONE for j in range(PG_SLOTS)}
+    p1 = {PG_F2 + j: PG_FOCUS_NONE for j in range(slots)}
     if three:   # (+ PG_FOCUS_3: page 2 / 3's values still take nothing here, page 1's and the rest value lose it)
-        p1.update({PG_F2 + j + PG_FOCUS_3: PG_FOCUS_NONE for j in range(PG_SLOTS)}); p1.update({PG_F1 + j + PG_FOCUS_3: PG_F1 + j for j in range(PG_P1N)})
+        p1.update({PG_F2 + j + PG_FOCUS_3: PG_FOCUS_NONE for j in range(slots)}); p1.update({PG_F1 + j + PG_FOCUS_3: PG_F1 + j for j in range(PG_P1N)})
         p1[PG_FOCUS_NONE + PG_FOCUS_3] = PG_FOCUS_NONE
     wlr.append(fmap(p1))   # (page 1's values pass on: the icon itself)
     # the grid's own setFocus (the game's: its _focusedIndex) also takes the shown page's panel: a page's first icon
@@ -355,7 +358,7 @@ def _pages(t, grid, scr, lr, three=False):
     # game sets too), so each page change is still a change (0 -> 4 / 9) and the game's own value never sees 127 (with
     # 127 its Cross opened the card app; without page 1's the list's new items left the D-pad on the card). Not 3, the
     # widgets: a widget it reached stayed lit next to the icons and took Cross (0.2.9 test)
-    gm = {PG_F1 + j: GRID_LIST for j in range(PG_P1N)}; gm.update({PG_F2 + j: GRID_P2 for j in range(PG_SLOTS)}); gm[PG_FOCUS_NONE] = GRID_REST
+    gm = {PG_F1 + j: GRID_LIST for j in range(PG_P1N)}; gm.update({PG_F2 + j: GRID_P2 for j in range(slots)}); gm[PG_FOCUS_NONE] = GRID_REST
     grid.kid('BindingSet').kid('LinkRequests').append(fmap(f3(gm)))
     # Focus ownership: a page change hides the page that has the focus. The game then gives the selector to the card's
     # controls (or Reminders), and a setFocus without TAKE only moved the D-pad on to the new page: the control stayed lit
@@ -393,7 +396,7 @@ def _pages(t, grid, scr, lr, three=False):
     lr.append(bool_link('BehaviorSet.Behaviors.customtab.Enabled', page, 1, op='GREATER_EQUAL'))
 
 # One literal pair per registry slot. These names fit the game's 15-byte inline string including NUL.
-ICON_NAMES = ['fruitbasket_%02d' % (i + 1) for i in range(8)]
+ICON_NAMES = ['fruitbasket_%02d' % (i + 1) for i in range(16)]   # (one per app slot, capacity.h CAP_ICONS)
 ICON_BASE = ID_MAX + 1
 
 def tile(owned=False):

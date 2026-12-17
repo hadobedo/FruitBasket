@@ -2,7 +2,7 @@
 
 This is for developers. It covers the host side of the 0.3.0 capacity work: what limits how many apps run, where each one goes on the home screen, and what the store is told. The rules live in [capacity.h](../../sdk/runtime/capacity.h), which has no game memory, files or sockets. [host.c](../../sdk/runtime/host.c) drives it. [capacity_test.py](../../tests/capacity_test.py) checks it.
 
-**Release limit is 8.** The three-page trial ended in a confirmed kernel panic during game load. The host ignores the old switch and the store no longer offers it. The rules below document the experiment.
+**The default limit is 8.** An empty `phoned/more_apps` raises it to 16 on the two-page home screen. The three-page trial ended in a confirmed kernel panic during game load, so that screen is never served and its old switch (`phoned/apps16`) is ignored. The three-page parts below document the experiment.
 
 ## The limits, by name
 
@@ -13,8 +13,9 @@ This is for developers. It covers the host side of the 0.3.0 capacity work: what
 | `CAP_TABLE` | 16 | phoned's app table (`A[]`, staged registrations, list rows). host.c calls it `NAPPS`. |
 | `CAP_LEGACY` | 8 | Apps at once without the switch, the store included |
 | `CAP_GRID` | 8 | Page 1's table of our entries (`GTAB`, CTL+0x340). Past it are the card's handles. Never written past 8. |
-| `CAP_ICONS` | 8 | Painted icon slots (`ot_area` in owntex.c/.asm). Slots 8 to 15 show their glyph. |
-| `CAP_TILES` | 8 | Overflow tiles (`HP_SLOTS`). Page 3 reuses page 2's eight. |
+| `CAP_ICONS` | 16 | Painted icon slots (`ot_area` in owntex.c/.asm). One per app slot. An icon area an 8-slot host reserved keeps 8 for that game. |
+| `CAP_TILES` | 16 | Page 2's tiles (`HP_SLOTS`), 4 rows of 4. |
+| `CAP_TILES3` | 8 | The three-page screen's tiles (never served), or page 2 as an 8-tile host served it this game. |
 | `CAP_SEEN` | 32 | Screens the game showed this session (`g_seen`), one per distinct app |
 | `CAP_GOBJ` | 32 | Home grid entry objects made this session (`GO[]`), one per distinct app id |
 | `AUDIO_V4_APPS` | 8 | Slots a v4 mixer reads (audio_proto.h, owned by the audio work) |
@@ -23,10 +24,10 @@ This is for developers. It covers the host side of the 0.3.0 capacity work: what
 
 `cap_limit()` gives 16 only when all of these hold. Otherwise it gives 8 and says why:
 
-1. `phoned/apps16` exists (the store's Settings > Tweaks > Up to 16 apps). Reason word: `setting`.
+1. `phoned/more_apps` exists (an empty file; the store has no switch for it). Reason word: `setting`.
 2. audiod reads state v5, per `audio_host_version()`. With v4 or no mixer heard: `audio`.
 3. Home screen pages are on and didn't fail this game: `pages`.
-4. This game's home screen was served with three pages: `layout` if it got two, `home` if no home screen loaded yet.
+4. This game has loaded its home screen with pages: `home` if it hasn't yet. (`layout` came from 0.3.1 and older.)
 
 A lower limit never stops a running app. It only turns new ones away. That covers the limit dropping mid-game (mixer replaced by an older one, switch turned off, the game restarted without the three-page screen).
 
@@ -52,7 +53,7 @@ The store does the same after an install. If every slot is in use it doesn't sta
 `cap_place(n, game, cap, pages)` splits the ordered apps:
 
 - Page 1 takes as many as fit after the game's own apps, at most `CAP_GRID`.
-- Page 2 takes the next 8. Page 3 (three-page screen only) takes the 8 after that.
+- Page 2 takes the rest, up to 16 (8 on the three-page screen). Page 3 (three-page screen only) takes the 8 after that.
 - If the overflow pages are full, the rest stay on page 1 past its last row, as before. That's still capped at 8. Anything past that is `unplaced`, and the app is marked `hidden place`.
 
 With 8 apps or fewer, `cap_place` matches `hp_keep` exactly for both two-page and three-page screens. The test checks every game count and page-1 size.
@@ -70,9 +71,9 @@ Differences in the three-page program:
 - The page value can't also say how many pages there are, so phoned adds `HP_FOCUS_3` (128) to the focus value while a page 3 exists. Dot 3 is bound to `focus > 127`. Every focus map in the program takes both forms.
 - The game's name label is see-through on pages 2 and 3.
 
-No assembly or CTL layout changes. `PGENT`/`PGVAL` stay 5 objects and 10 values.
+It binds the first 5 of the 9 page objects (`PGENT`) and 10 of the 18 values (`PGVAL`).
 
-`pages.state` records the layout as `1` (two pages, as every phoned wrote it) or `3`. A phoned before 0.3.0 reads any non-zero value as two pages. It then only ever shows pages 1 and 2. The third dot stays hidden because it never adds the flag.
+`pages.state` records the layout as `4` (two pages, 16 tiles), `1` (two pages with 8 tiles, as 0.3.1 and older wrote it) or `3`. A phoned before 0.3.0 reads any non-zero value as two pages. It then only ever shows pages 1 and 2. The third dot stays hidden because it never adds the flag.
 
 Navigation: L1/R1 and the D-pad past an end go round the pages that have apps (`hp_step`). With two pages, either key goes to the other page, as before.
 
@@ -136,10 +137,10 @@ capacity.h (`cap_user_left`, `cap_close_due`, `cap_run_action`) and [dormant_tes
 
 | Takeover | What happens |
 |---|---|
-| old → new, mid-game | New phoned reads `pages.state` layout 1, so two pages and a limit of 8 (`layout`). Apps registered by the old one re-register into slots below 8. |
-| new → old, mid-game | Old phoned reads layout 3 as two pages. Its table is 8: apps past that are refused as before 0.3.0. It reads the first 8 `seen` entries, the running ones. |
+| old → new, mid-game | New phoned reads `pages.state` layout 1, so two pages and 8 tiles on page 2 until the next game. Past those, apps go on page 1. |
+| new → old, mid-game | Old phoned reads layout 4 (or 3) as two pages with 8 tiles. Its table is 8: apps past that are refused as before 0.3.0. It reads the first 8 `seen` entries, the running ones. |
 | mixer v5 → v4 | Limit drops to 8, running apps stay. Slots 8 to 15 lose audio and `PH_CAP_AUDIO`. |
-| switch turned on mid-game | Limit stays 8 (`layout`) until the game restarts and loads the three-page screen |
+| switch turned on mid-game | The limit goes to 16 within a second if the game has its paged home screen (`home` until it does) |
 | switch turned off with 16 running | Nobody is stopped. New apps wait until fewer than 8 run. The next game gets two pages, and apps past 16 places show as `hidden place`. |
 
 ## Tests

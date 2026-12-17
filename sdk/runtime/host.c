@@ -658,7 +658,16 @@ static struct app *app_find(const char *slug);
 static char g_seenfull[24];   // the last app the full history turned away (said once)
 static int g_capdirty = 1;     // phoned/capacity to write again (capacity, below)
 #define APP_FB "fruitbasket"
-static const int g_wide = 0;   // Three-page trial panicked during game load. Ignore the old switch.
+// Up to 16 apps while phoned/more_apps exists (an empty file; remove it to go back to 8: running
+// apps stay, new ones wait). Not the old switch (phoned/apps16), which also asked for the three-page home
+// screen: that trial panicked during game load, and pages_want() below never asks for three pages.
+#define WIDEF PDIR "/more_apps"
+static int g_wide;
+static void wide_tick(double t) {   // checked once a second
+    static double tw = -10; if (t - tw < 1 && t >= tw) return;
+    tw = t; int w = access(WIDEF, F_OK) == 0;
+    if (w != g_wide) { g_wide = w; g_capdirty = 1; L("capacity: more apps %s (%s)", w ? "on: up to 16 once the game's home screen has its pages" : "off: 8", WIDEF); }
+}
 static struct seen { char slug[24]; uint32_t build, ssize; int npages; uint32_t poff[PH_MAXPAGES], psz[PH_MAXPAGES]; uint8_t *screen; } g_seen[CAP_SEEN];   // (per distinct app this game: more than run at once)
 // phoned/seen: g_seen for this game session (SESSION in the control block), so a phoned that takes over mid-game keeps
 // showing the screen builds the game already showed (another build of one made the game exit)
@@ -1357,8 +1366,8 @@ static int rows_event(const uint32_t e4[4]) {   // a list row's Cross or focus: 
 
 // ---- home screen pages (0.2.9, on unless phoned/no_pages exists): our apps past what page 1 holds go to page 2 ----
 // Page 1 is the game's list as always (its apps, then as many of ours as fit: pages_take). Page 2 is the framework's
-// own tiles (framework.py _pages), bound to five objects of the models' class that phoned makes and names: PhoneHome
-// (the page, the focus) and PhoneTiles0..3 (two tiles' icons each). The G cave writes their values (g.asm pgsvc), checked
+// own tiles (framework.py _pages), bound to nine objects of the models' class that phoned makes and names: PhoneHome
+// (the page, the focus) and PhoneTiles0..7 (two tiles' icons each). The G cave writes their values (g.asm pgsvc), checked
 // against our class first. L1 / R1 (our tab control) switch; the game's page dots follow PhoneHome. Nothing of the game's
 // own (its list, _tabCount, _currentTab) is written.
 #include "home_pages.h"
@@ -1368,17 +1377,20 @@ static int rows_event(const uint32_t e4[4]) {   // a list row's Cross or focus: 
 #define PGREQ  (CTL + 0x770)   // u32 our generation (g.asm pgsvc applies the values when PGDONE isn't it)
 #define PGDONE (CTL + 0x774)   // u32 (cave) the generation applied
 #define PGTY   (CTL + 0x778)   // u64 the objects' class (the models' class)
-#define PGENT  (CTL + 0x780)   // 5 x u64 handle-table entries
-#define PGVAL  (CTL + 0x7a8)   // 10 x u32: value 2i -> object i +8, 2i + 1 -> +0x18
+#define PGENT  (CTL + 0x1c00)  // 9 x u64 handle-table entries (past AP_CTL, in the same free mapping: ctl.inc)
+#define PGVAL  (CTL + 0x1c80)  // 18 x u32: value 2i -> object i +8, 2i + 1 -> +0x18
 #define GWANT  (CTL + 0x76c)   // u32 the game's own apps a fresh list must have before ours go in (g.asm; 0: any)
 #define GGAME  (CTL + 0x764)   // u32 (G cave) the game's own apps in the list
-#define PG_NOBJ 5
-static int g_pglayout, g_pgloaded, g_pgcheck;   // this game's home screen has the page edits (1: two pages, 3: three); pages.state read; its entries to check
-static int g_pgst;              // our objects: 0 make the next (or adopt), 1 + i object i requested, 6 ready, 9 none this game
+#define PG_NOBJ 9
+#define PG_NOBJ8 5              // what an 8-tile host made and saved (pages.state)
+static int g_pglayout, g_pgloaded, g_pgcheck;   // this game's home screen has the page edits (1: two pages with 8 tiles, an older host's; 3: three; 4: two with 16); pages.state read; its entries to check
+static int g_pgst;              // our objects: 0 make the next (or adopt), PG_ASKED + i object i requested, 6 ready, 9 none this game
+#define PG_ASKED 16             // (past 6 and 9: there are nine objects)
+static int pg_nobj(void) { return g_pglayout == 4 ? PG_NOBJ : PG_NOBJ8; }   // the ones this game's home screen binds
 static uint64_t g_pgent[PG_NOBJ]; static double g_pgt;
 static int g_pgrun, g_pgcap = HP_CAP;   // on (no phoned/no_pages); the icons page 1 holds
-static int g_pgpage = 1, g_pgn2, g_pgslot[HP_SLOTS] = {-1, -1, -1, -1, -1, -1, -1, -1}, g_pggame;   // page shown; page 2's apps (A index)
-static int g_pgn3, g_pgslot3[HP_SLOTS] = {-1, -1, -1, -1, -1, -1, -1, -1};   // page 3's (three-page home screen: page 2's tiles again)
+static int g_pgpage = 1, g_pgn2, g_pgslot[HP_SLOTS] = {[0 ... HP_SLOTS - 1] = -1}, g_pggame;   // page shown; page 2's apps (A index)
+static int g_pgn3, g_pgslot3[HP_SLOTS] = {[0 ... HP_SLOTS - 1] = -1};   // page 3's (three-page home screen: page 2's tiles again)
 static int pg_count(void) { return g_pglayout == 3 ? hp_count(g_pgn2, g_pgn3) : g_pgn2 > 0 ? 2 : 1; }   // pages with something on them
 static const int *pg_tiles(void) { return g_pgpage == 3 ? g_pgslot3 : g_pgslot; }   // the apps on the tiles now
 static int pg_ntiles(void) { return g_pgpage == 3 ? g_pgn3 : g_pgn2; }
@@ -1442,9 +1454,11 @@ static void pages_load(void) {     // (entries are checked once the models' clas
     g_pgloaded = 1;
     FILE *f = fopen(PG_STATE, "r"); if (!f) return;
     unsigned s = 0; int lay = 0; unsigned long e[PG_NOBJ] = {0};
-    int got = fscanf(f, "%x %d %lx %lx %lx %lx %lx", &s, &lay, &e[0], &e[1], &e[2], &e[3], &e[4]); fclose(f);
-    if (got != 2 + PG_NOBJ || s != rdw(SESSION)) return;   // another game's
-    if (lay) g_pglayout = lay == 3 ? 3 : 1;   // (1: two pages, as every phoned wrote it; 3: three. A phoned before 0.3.0 reads any as two)
+    int got = fscanf(f, "%x %d", &s, &lay);
+    for (int i = 0; got == 2 + i && i < PG_NOBJ; i++) got += fscanf(f, "%lx", &e[i]) == 1;
+    fclose(f);
+    if ((got != 2 + PG_NOBJ && got != 2 + PG_NOBJ8) || s != rdw(SESSION)) return;   // another game's
+    if (lay) g_pglayout = lay == 3 || lay == 4 ? lay : 1;   // (1: two pages of 8 tiles, as 0.3.1 and older wrote it; 3: three; 4: two, 16 tiles. An older phoned reads 4 as 1)
     for (int i = 0; i < PG_NOBJ; i++) if (e[i]) { g_pgent[i] = e[i]; g_pgcheck = 1; }
     if (lay) L("pages: this game's home screen has %d pages (pages.state)", g_pglayout == 3 ? 3 : 2);
 }
@@ -1457,7 +1471,7 @@ static int g_cardctl;   // this game's home screen posts the card controls' focu
 static void pages_served(int pages) {
     if (!g_pgloaded) pages_load();
     g_cardctl = 1;
-    g_pglayout = pages == 3 ? 3 : 1; pages_save(); g_capdirty = 1; L("pages: the home screen has %d pages; page 1 holds %d icons", pages == 3 ? 3 : 2, g_pgcap);
+    g_pglayout = pages == 3 ? 3 : 4; pages_save(); g_capdirty = 1; L("pages: the home screen has %d pages; page 1 holds %d icons", pages == 3 ? 3 : 2, g_pgcap);
 }
 static void pages_lost(int game) { // the models went (a loading change), or the game: ours with them
     memset(g_pgent, 0, sizeof g_pgent); g_pgst = g_pgsent = g_pgn2 = g_pgn3 = g_pgfst = g_pgcheck = 0; g_pgpage = 1; g_pgfocus = HP_FOCUS_NONE;
@@ -1469,7 +1483,7 @@ static void pages_lost(int game) { // the models went (a loading change), or the
 static int pages_take(const int *ord, int no) {   // grid_tick: how many of the ordered apps stay on page 1 (capacity.h cap_place)
     int game = g_pggame ? g_pggame : g_fastoff ? 0 : g_glgame;   // (the G cave's count; before our first list, the one phoned read)
     int pages = g_pgst == 6 && g_pgrun ? (g_pglayout == 3 ? 3 : 2) : 1, was = g_pgn2, was3 = g_pgn3;
-    struct cap_place pl = cap_place(no, game, g_pgcap, pages);
+    struct cap_place pl = cap_place_tiles(no, game, g_pgcap, pages, g_pglayout == 4 ? CAP_TILES : CAP_TILES3);   // (the tiles this game's home screen has)
     g_pgn2 = g_pgn3 = 0; for (int i = 0; i < HP_SLOTS; i++) g_pgslot[i] = g_pgslot3[i] = -1;
     for (int i = 0; i < pl.n2; i++) g_pgslot[g_pgn2++] = ord[pl.keep + i];
     for (int i = 0; i < pl.n3; i++) g_pgslot3[g_pgn3++] = ord[pl.keep + pl.n2 + i];
@@ -1484,8 +1498,8 @@ static int pages_pending(void) {   // grid_tick: hold the first list for page 2 
     return g_pglayout && g_pgrun && g_pgst != 9 && (g_pgst != 6 || !(g_pggame ? g_pggame : g_glgame));
 }
 static void pages_alloc(double t) {   // one object at a time, through the models' allocation (AREQ, handle slot HSLOT3)
-    if (g_pgst >= 1 && g_pgst <= PG_NOBJ) {
-        int i = g_pgst - 1; uint32_t r = rdw(AREQ);
+    if (g_pgst >= PG_ASKED) {
+        int i = g_pgst - PG_ASKED; uint32_t r = rdw(AREQ);
         if (r == 1) { waiting("pages", g_pgt, t); return; }
         if (r != 3 && r != 4 && t - g_pgt < 10) return;
         uint64_t e = r == 3 ? handle_entry(HSLOT3) : 0;
@@ -1494,13 +1508,13 @@ static void pages_alloc(double t) {   // one object at a time, through the model
         if (!e || !ent_ok(e)) { L("pages: %s allocation failed (AREQ %u): no pages this game", PG_NAMES[i], r); g_pgst = 9; return; }
         g_pgent[i] = e; g_pgst = 0; L("pages: %s registered", PG_NAMES[i]); pages_save(); return;
     }
-    int i = 0; while (i < PG_NOBJ && g_pgent[i]) i++;
-    if (i == PG_NOBJ) { g_pgst = 6; g_pgsent = 0; g_gdirty = 1; g_pgcnt = rdw(GCNT); L("pages: ready"); return; }
+    int i = 0; while (i < pg_nobj() && g_pgent[i]) i++;
+    if (i == pg_nobj()) { g_pgst = 6; g_pgsent = 0; g_gdirty = 1; g_pgcnt = rdw(GCNT); L("pages: ready"); return; }
     if (!live() || !g_htype || g_gbusy || g_gstate == 1 || g_gstate == 2 || rdw(AREQ) != 9 || rdw(TREQ)) return;
     for (int k = 1; k < NMODEL; k++) if (g_ust[k] != 4 && g_ust[k] != 9) return;   // the models first (they share AREQ)
     uint64_t init[4] = {i ? 0 : 0x18, i ? 0 : HP_FOCUS_NONE, 0, 0}, ty = g_htype;   // (PhoneHome's focus starts at rest: a first value of 0 moved the focus)
     if (w64(HSLOT3, 0) || dw(ATYPE, &ty, 8) || dw(AINIT, init, sizeof init) || w32(AZERO, 0x20) || w32(ANAME, joaat_cs(PG_NAMES[i])) || w32(ASEL, 2)) return;
-    w32(AREQ, 1); g_pgst = 1 + i; g_pgt = t;
+    w32(AREQ, 1); g_pgst = PG_ASKED + i; g_pgt = t;
 }
 static int pages_applied(void) { return (int32_t)(rdw(PGDONE) - g_pggen) >= 0; }
 // Page 2's painted icons: each tile's image takes its texture's name from its model's RawText (PhoneTiles<i / 2>
@@ -1521,7 +1535,7 @@ static void pages_texts(double t) {
     if (g_pgst != 6 || !g_pgtxent || t < g_pgtt || !live() || g_gbusy || !(g_hmask >> H_PP & 1) || rows_block() != 1 || g_rpend || rdw(RREQ)) return;
     uint32_t dst[32] = {0}; int n = 0;
     memset(g_pgtxs, 0, sizeof g_pgtxs);
-    for (int i = 0; i < HP_SLOTS; i++) {
+    for (int i = 0; i < HP_SLOTS && n < 8; i++) {   // (RTXT holds 8 names: the rest with the next request)
         int k = pg_tiles()[i]; const char *want = k >= 0 && k < CAP_ICONS && A[k].used && A[k].id == ICON_BASE + (uint32_t)k ? ICONS[k].name : "";
         if (g_pgtxok[i] && !strcmp(g_pgtx[i], want)) continue;
         if (!*want && !g_pgtxok[i]) { g_pgtx[i][0] = 0; g_pgtxok[i] = 1; continue; }   // (a new object's name is empty already)
@@ -1598,7 +1612,7 @@ static void pages_tick(double t) {
 }
 
 // ---- capacity (capacity.h): how many apps run at once, why not more, and what the store is told ----
-// Keep admission at 8 while the three-page layout is disabled.
+// Admission is 8 unless phoned/more_apps exists (wide_tick): then 16 on the two-page home screen (capacity.h cap_limit).
 // A lower limit never ends a running app: it only turns new ones away. phoned/capacity tells FruitBasket what happened to each one.
 #define CAPF   PDIR "/capacity"
 #define CAP_NOTE_S 6.0          // a refusal counts this long after the app's last try (it tries every second)
@@ -1606,6 +1620,7 @@ static struct capnote { struct cap_note n; double t; } g_capn[32]; static int g_
 static int apps_used(void) { int n = 0; for (int k = 0; k < NAPPS; k++) n += A[k].used; return n; }
 static int cap_pages(void) { return g_pglayout == 3 ? 3 : g_pglayout ? 2 : 0; }
 static struct cap_limit cap_now(double t) {
+    wide_tick(t);
     struct cap_in in = { g_wide, g_pgrun, g_pgst == 9, cap_pages(), audio_host_version(t) };
     return cap_limit(&in);
 }

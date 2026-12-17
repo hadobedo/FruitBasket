@@ -15,7 +15,7 @@ framework.build(out)
 legacy = dict((name, p.bytes()) for name, p, _ in framework.programs())
 assert sha256(legacy['app_tile']).hexdigest() == '3614178583e4d208b6f288af4d71ee4a2155280dc0e116c1e1944cb52c2cdb17'
 assert sha256(legacy['homescreen_main']).hexdigest() == '3e6e228b9689568ed465bba5c5d39f3ac262de30f1e901573e429a20ba6d1730'
-assert len(set(framework.ICON_NAMES)) == 8
+assert len(set(framework.ICON_NAMES)) == 16
 assert picture.key('fruitbasket_01') == 0x7095946c5cdea645
 assert game.joaat('fruitbasket_01') == 0xba8f3c6b
 for i, fragment in enumerate(framework.tile(owned=True).frags[1:]):
@@ -26,7 +26,7 @@ for i, fragment in enumerate(framework.tile(owned=True).frags[1:]):
     for field in ('TextureDictionary', 'Texture'):
         assert game.kid(img, field) == ui.V(field, name)
     assert game.kid(tree[0], 'BindingSet') == ui.bind_if('Visible', '_cellphoneAppId', framework.ICON_BASE + i)
-assert i == 7
+assert i == 15
 
 # No reserved slug, slot zero already used by the moving picture.
 y, x = np.indices((256, 256))
