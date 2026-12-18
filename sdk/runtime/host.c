@@ -2058,6 +2058,14 @@ static void pic_unclaim(int k, struct pic *p) {   // app k's picture leaves its 
 static int store_icon(int k, int i) {
     return (!i || A[k].pic[i].icon) && A[k].pic[i].w == 256 && !strcmp(A[k].slug, "fruitbasket");
 }
+// An app being opened: its screen file was just swapped in (the load hook's hits), a few frames before the game draws
+// it, while shown_tick only sees it on screen after that. Its pictures are painted right then, ahead of the pass
+// (pics_open), and it counts as on screen in the claims below, so a texture another app holds (FruityMusic's widget art,
+// a shared POOL texture: the same 256 x 256 one for most apps) is ours before the first frame instead of up to half a
+// second later: that was the other app's picture flashing as the app opened.
+#define OPENING_S 2.0
+static int g_opening = -1; static double g_opening_t;
+static int app_up(int k) { return A[k].shown || (k == g_opening && phone_now() - g_opening_t < OPENING_S); }
 static void pic_tick(int k, int i) {        // one picture: find its texture, paint it, keep it painted
     struct pic *p = &A[k].pic[i]; uint64_t mem = 0;
     if (!p->key || !p->done || live_owns(p)) return;   // moving: live_tick keeps it
@@ -2079,10 +2087,10 @@ static void pic_tick(int k, int i) {        // one picture: find its texture, pa
         if (r->key != p->key || !r->done) continue;
         int other_icon = store_icon(j, q);
         int yield = shared ? j < k
-                  : k == card ? A[j].shown
-                  : j == card ? !A[k].shown
-                  : icon ? A[j].shown
-                  : other_icon ? !A[k].shown
+                  : k == card ? app_up(j)
+                  : j == card ? !app_up(k)
+                  : icon ? app_up(j)
+                  : other_icon ? !app_up(k)
                   : k == g_active ? 0                              // on screen: ours
                   : j == g_active ? 1                              // the other app is on screen: theirs
                   : r->mem ? !p->mem || j < k                      // neither: whoever paints it now keeps it
@@ -2136,6 +2144,12 @@ static void pics_tick(double t) {          // every 0.5 s a pass over every pict
         pic_tick(k, i);
     }
     cur = -1;
+}
+static void pics_open(int k) {             // app k's screen just loaded: its pictures now (g_opening above)
+    if (k < 0 || !A[k].used) return;
+    g_opening = k; g_opening_t = phone_now();
+    for (int i = 0; i < A[k].npics; i++) pic_tick(k, i);
+    g_picnow = 1;   // (the rest, and the textures it took, in a pass right after)
 }
 static void pics_release(struct app *a) {  // the textures' own pixels back
     if (a->live_picture) live_page_restore(&a->pic[0]);
@@ -3172,6 +3186,7 @@ static void shown_tick(void) {
         if (s == was) continue;
         g_picnow = 1;   // borrow or return the grid icon even when focus hasn't moved
         if (!s) {
+            if (g_opening == k) g_opening = -1;   // (left: the textures it took go back now)
             a->waiting = 0; a->flip = 0;
             // A temporary frame can borrow a grid icon. Release it even if the app still has grid focus.
             for (int i = 0; i < a->npics; i++) {
@@ -4432,6 +4447,7 @@ int main(void) {
                 if (pg) L("swapped in page %d (x%u) at .%03.0f", g_armed, h, ms()); else L("swapped in %s (x%u) at .%03.0f", i == NFILES ? "app screen" : FILES[i].name, h, ms());
                 if (g_icon_edit && i < NFILES && !strcmp(FILES[i].name, "app_tile") && h > hits[i]) ot_tile_loaded(g_icon_edit > 0);
                 if ((pg && g_armed > 0) || i == NFILES) { focus_loaded(); g_onpage = pg ? g_armed : 0; }
+                if (i == NFILES && g_active >= 0) pics_open(g_active);   // (before the game draws it)
                 if (g_active >= 0 && i == NFILES && A[g_active].single) vpage_force();   // its screen is up: the page value again
                 if (g_active >= 0 && ((pg && g_armed > 0) || i == NFILES)) send_event(&A[g_active], PH_EV_PAGE + (pg ? g_armed : 0));   // the app: page n is on screen
                 hits[i] = h;
