@@ -31,7 +31,7 @@ struct pic { int x; };
 struct ring { int x; };
 static struct app { int used, ready, shown, ghost, close_exit, card, flip, npics; double left, idle, waiting; unsigned token; char slug[24];
     unsigned char *screen; struct pic pic[2]; int live_picture, live_page, live_visible, live_pad, live_options; } A[NAPPS], g_stage[NAPPS];
-static int g_active = -1, g_appsdirty, g_capdirty, g_stopped[NAPPS], g_drops;
+static int g_active = -1, g_inapp, g_appsdirty, g_capdirty, g_stopped[NAPPS], g_drops;
 static unsigned char scr[4];
 static double g_t;
 static void launch_note(const char *slug, int stopped) { for (int k = 0; k < NAPPS; k++) if (!strcmp(A[k].slug, slug)) g_stopped[k] = stopped; }
@@ -71,7 +71,8 @@ int main(void) {
     add(0, "fruitbasket"); add(3, "digamma"); app_drop(2, "stopped"); assert(A[2].ghost);
     A[1].shown = 1; assert(ghost_evict(NAPPS, "new") == 2 && !A[2].used && g_stopped[2] == 1);   /* (still stopped: not relaunched) */
     assert(ghost_evict(NAPPS, "new") == -1);                                            /* the shown one stays */
-    A[1].shown = 0; g_active = 1; assert(ghost_evict(NAPPS, "new") == -1); g_active = -1;
+    A[1].shown = 0; g_active = 1; g_inapp = 1; assert(ghost_evict(NAPPS, "new") == -1); g_inapp = 0;   /* the player is in it */
+    assert(ghost_evict(NAPPS, "new") == 1 && !A[1].used); g_active = -1;   /* only the last one opened, back on the home screen: its place goes */
     /* uninstalled, switched off, or turned off: the icon goes */
     rm("gullybird", "app.elf"); tick(); assert(!A[1].used);
     add(1, "gullybird"); app_drop(1, "stopped"); put("gullybird", "disabled"); tick(); assert(!A[1].used); rm("gullybird", "disabled");

@@ -2314,7 +2314,8 @@ static void ghost_drop(int k, const char *why) {   // the kept icon goes (the ap
     g_noghost = 1; app_drop(k, "stopped"); g_noghost = 0;
 }
 static int ghost_evict(int max, const char *slug) {   // no free slot below max: a ghost's, not on screen (the longest stopped: the lowest slot)
-    for (int j = 0; j < max; j++) if (A[j].used && A[j].ghost && !A[j].shown && j != g_active) {
+    // (the last app opened is still g_active on the home screen: only skip it while the player is in it)
+    for (int j = 0; j < max; j++) if (A[j].used && A[j].ghost && !A[j].shown && !(j == g_active && g_inapp)) {
         char why[64]; snprintf(why, sizeof why, "its place went to %s", slug); ghost_drop(j, why); return j; }
     return -1;
 }
