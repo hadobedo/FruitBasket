@@ -26,6 +26,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include "fbstation.h"
+#include "emoji_text.h"   // (the wheel's font has no emoji either: they go)
 #ifndef FBST_OPS   // (tests/station_test.py puts a fake game and a fake phoned in here)
 #include <sys/sysctl.h>
 #include <sys/user.h>
@@ -1273,7 +1274,8 @@ int fb_station_open(const fb_station_desc *d, fb_station **out) {
     if (d->log) G.log = d->log;
     s->log = d->log; s->flags = d->flags; s->slot = -1;
     snprintf(s->slug, sizeof s->slug, "%s", d->slug); snprintf(s->id, sizeof s->id, "%s", d->id && d->id[0] ? d->id : "main");
-    snprintf(s->name, sizeof s->name, "%s", d->name && d->name[0] ? d->name : d->slug);
+    fb_emoji_strip(d->name && d->name[0] ? d->name : d->slug, s->name, sizeof s->name);
+    if (!s->name[0]) snprintf(s->name, sizeof s->name, "%s", d->slug);
     cut_label(s->label, s->name);
     s->hash = fb_station_hash(s->slug, s->id); s->ikey = fb_station_icon_key(s->slug, s->id);
     int r = attach();
@@ -1289,9 +1291,10 @@ int fb_station_open(const fb_station_desc *d, fb_station **out) {
 
 int fb_station_label(fb_station *s, const char *text) {
     if (!s || !text) return FB_STATION_BAD;
+    char t[3 * LBL_MAX]; fb_emoji_strip(text, t, sizeof t);
     pthread_mutex_lock(&g_mu);
     int r = s->dead || s->gpid != G.pid ? FB_STATION_NOGAME : 0;
-    if (!r) { cut_label(s->label, text); label_apply(s); }
+    if (!r) { cut_label(s->label, t); label_apply(s); }
     pthread_mutex_unlock(&g_mu);
     return r;
 }
@@ -1303,7 +1306,8 @@ static void tilde_free(char *dst, const char *src, size_t n) {   // n bytes of s
 }
 int fb_station_song(fb_station *s, const char *title, const char *artist, const char *footer) {
     if (!s) return FB_STATION_BAD;
-    title = title ? title : ""; artist = artist ? artist : ""; footer = footer ? footer : "";
+    char e[3][3 * LBL_MAX];   // (without emoji: the wheel draws them as boxes)
+    title = fb_emoji_strip(title, e[0], sizeof e[0]); artist = fb_emoji_strip(artist, e[1], sizeof e[1]); footer = fb_emoji_strip(footer, e[2], sizeof e[2]);
     char ti[LBL_MAX], ar[LBL_MAX], ft[LBL_MAX], out[3 * LBL_MAX];
     cut_label(ft, footer);
     size_t fixed = strlen(s->name) + (ft[0] ? 6 + strlen(ft) : 0) + 6, room = fixed < LBL_MAX - 1 ? LBL_MAX - 1 - fixed : 0;
@@ -1323,7 +1327,9 @@ int fb_station_song(fb_station *s, const char *title, const char *artist, const 
 }
 int fb_station_name(fb_station *s, const char *name) {
     if (!s || !name || !name[0]) return FB_STATION_BAD;
-    pthread_mutex_lock(&g_mu); snprintf(s->name, sizeof s->name, "%s", name); pthread_mutex_unlock(&g_mu);
+    char t[sizeof s->name]; fb_emoji_strip(name, t, sizeof t);
+    if (!t[0]) return FB_STATION_BAD;
+    pthread_mutex_lock(&g_mu); snprintf(s->name, sizeof s->name, "%s", t); pthread_mutex_unlock(&g_mu);
     return 0;
 }
 

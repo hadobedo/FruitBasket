@@ -318,6 +318,23 @@ pictures a reserved set (`picture.RESERVED`). Images every app draws the same (l
 `picture.SHARED`. Build every app against the same SDK: an older copy's logo pixels differ, and only one app paints a
 shared texture.
 
+### Emoji
+
+None of the game's fonts has emoji: every one comes out as a box, and the game's button codes draw nothing in a phone label. So the client takes emoji out of everything it sends: `phone_text`, list rows, toasts and help text, and a station's wheel label (`fb_station_*`). "Chill 🔥 Mix" shows as "Chill Mix". You don't need to do anything for this. Text with no emoji goes through unchanged, accents and CJK included.
+
+To show emoji anyway, draw them as a picture. `runtime/emoji_text.h`'s `fb_emoji_split` gives you the text without its emoji, plus the emoji themselves. Include `sdk/emoji.mk` before `app.mk`, and `sdk/emoji/fb_emoji.h` can then do either of these:
+- `fb_emoji_picture` draws them side by side into a 128 × 128 picture for `phone_picture`, to sit beside a name or be a row's icon.
+- `fb_emoji_rgba` draws them over a picture of your own, such as a cover.
+
+The pictures come from the Noto Color Emoji font on the build machine (`fonts-noto-color-emoji unicode-data`). They cover 1,633 emoji and flags and add about 940 KB to the app.
+
+```c
+uint32_t keys[4]; char text[128];
+int k = fb_emoji_split(name, text, sizeof text, keys, 4);
+phone_text(2, text);
+if (k) { static uint8_t pic[FB_EMOJI_PIC_BYTES]; fb_emoji_picture(keys, k, k, pic); phone_picture(PIC_NAME_EMOJI, pic, sizeof pic); }
+```
+
 ### Live pages and controller input
 
 For a single-screen app, set `APP_CFLAGS := -DPHONE_LIVE_PAGE=1` before including [sdk/app.mk](../sdk/app.mk).

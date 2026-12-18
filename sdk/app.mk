@@ -25,12 +25,13 @@ CFLAGS  := -target x86_64-sie-ps5 -Wl,--build-id=sha1 -O2 -Wall -Wno-unused-func
 APP_MAIN ?= app.c
 APP_SRCS ?=
 APP_LIBS ?=
+APP_DEPS ?=
 LAYOUT_DEPS := $(wildcard $(SDK_DIR)/layout/phonekit/*.py)
 include $(SDK_DIR)/kwrap.mk   # every kernel_* call in the app behind one lock (kwrap.c: the primitive isn't thread-safe)
 
 all: $(B)/$(APP).elf
 
-$(B)/$(APP).elf: $(APP_MAIN) $(APP_SRCS) $(RT)/client.c $(RT)/text_input.h $(RT)/fbcode.h $(RT)/fbnotify.h $(RT)/fblog.h $(RT)/phone.h $(RT)/jobs.h $(RT)/phone_status.h $(RT)/proto.h $(RT)/audio_proto.h $(RT)/pad_input.h $(RT)/fbgame.h $(RT)/phone_owned.h $(RT)/owned_surface.h $(RT)/owned_surface_client.h $(FB_KWRAP_SRC) $(B)/screen.h $(B)/app_gen.h $(B)/pictures.h
+$(B)/$(APP).elf: $(APP_MAIN) $(APP_SRCS) $(APP_DEPS) $(RT)/client.c $(RT)/emoji_text.h $(RT)/emoji_bmp.h $(RT)/text_input.h $(RT)/fbcode.h $(RT)/fbnotify.h $(RT)/fblog.h $(RT)/phone.h $(RT)/jobs.h $(RT)/phone_status.h $(RT)/proto.h $(RT)/audio_proto.h $(RT)/pad_input.h $(RT)/fbgame.h $(RT)/phone_owned.h $(RT)/owned_surface.h $(RT)/owned_surface_client.h $(FB_KWRAP_SRC) $(B)/screen.h $(B)/app_gen.h $(B)/pictures.h
 	$(CC) $(CFLAGS) -o $@ $(RT)/client.c $(FB_KWRAP_SRC) $(APP_MAIN) $(APP_SRCS) $(APP_LIBS) $(FB_KWRAP_LDFLAGS) -lSceSystemService -lSceUserService -lpthread
 
 LAYOUT_OUTPUTS := $(addprefix $(B)/,screen.h app_gen.h pictures.h app.json rbf/screen.rbf)
