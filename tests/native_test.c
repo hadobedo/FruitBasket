@@ -101,6 +101,7 @@ static void finish(struct job *j) { while (!j->done) { host_pass(); usleep(1000)
 
 /* ---- client.c's phone_native, with what it uses ---- */
 #include "phone.h"
+#include "emoji_text.h"   // (client.c's text takes emoji out)
 #define APP_SLUG "nativeapp"
 #define APP_GAME "01.002.001"
 static int g_game, g_sup = -1;
