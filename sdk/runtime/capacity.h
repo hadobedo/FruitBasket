@@ -175,6 +175,14 @@ static inline int cap_close_due(double *left, int shown, int phone_live, double 
     if (now - *left < CAP_CLOSE_S) return 0;
     *left = 0; return 1;
 }
+// ... and then it closes only to give its slot to an app that waits for one (the reason close_on_exit exists: the
+// 8-app limit). With nobody waiting it keeps running, idle (*idle: since when, 0 not idle), and closes once an app waits:
+// the one idle longest first, one at a time CAP_IDLE_GAP apart (the waiting app takes the freed slot meanwhile). Opened
+// again ends it. -> 1: stop it now (the caller picks which idle app).
+#define CAP_IDLE_GAP 5.0
+static inline int cap_idle_close(double idle, int shown, int waiting, double last_close, double now) {
+    return idle > 0 && !shown && waiting && now - last_close >= CAP_IDLE_GAP;
+}
 
 // The store's Start / Stop for an installed app. app: an installed phone app (not a payload, not phoned, not sent
 // straight to the ELF loader), store: FruitBasket itself, registered: in phoned/apps, state: its phoned/capacity state

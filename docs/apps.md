@@ -112,7 +112,7 @@ if __name__ == '__main__':
 | `changes` | What's new in this version. The store uses your release notes instead, so you usually leave this empty. |
 | `credits` | lines shown small and centred at the end of every page, e.g. `['Created by @me on X']`; `credits_color` sets their color |
 | `requires` | `[(what, where)]`: things the app needs, e.g. `[('MVFG', 'github.com/Swordpdf/ps5-mvfg')]`. While `app.c` reports one missing, the app shows a "Needs" screen listing them. |
-| `close_on_exit` | `True`: the app stops when the player leaves it, so it doesn't hold one of the 8 app slots. Off by default. See [Closing when the player leaves](#closing-when-the-player-leaves). |
+| `close_on_exit` | `True`: the app stops when the player leaves it and another app is waiting for a slot, so it doesn't hold one of the 8 app slots. Off by default. See [Closing when the player leaves](#closing-when-the-player-leaves). |
 | `keep_circle` | Pages where Circle stays with the app instead of going back, e.g. a game page that reads Circle with `phone_pad_state()`. The app leaves the page itself with `phone_page()` (needs FruitBasket 0.2.5). |
 | `circle_int()` | Single-page apps: an int (`INT_CIRCLE_APP`) that turns Circle's "leave the app" off while it's 1, so the app can read Circle with `phone_pad_state()` and go back a step itself. Set it back to 0 wherever there's nothing to go back to. React Native: `screen(app, circle=True)`. |
 
@@ -415,14 +415,21 @@ app = App(..., close_on_exit=True)
 Or `CFLAGS += -DPHONE_CLOSE_ON_EXIT=1` in the Makefile. That one also builds with an older SDK, where it does nothing.
 
 - When the player backs out of the app to the home screen, or goes straight to another app, and doesn't come back
-  within 2 seconds, phoned writes the app's `stop` trigger. The app stops the usual way: jobs cancelled, `app_stop`,
-  settings saved. Its icon leaves the home screen and an app that was waiting for a slot can start.
+  within 2 seconds, and another app is waiting for a slot, phoned writes the app's `stop` trigger. The app stops the
+  usual way: jobs cancelled, `app_stop`, settings saved, and the waiting app starts.
+- With no app waiting it keeps running and closes as soon as one waits (the app left longest ago first). Opening it
+  again cancels that. So with room to spare (fewer apps than the limit, or more apps on) it stays on the home screen.
 - It doesn't close when the phone is put away, the game restarts, the host asks apps to register again or a new
   FruitBasket takes over. `PHONE_EV_HIDDEN` alone never means "closing".
 - It stays stopped. The player starts it again from FruitBasket: Installed, the app, **Start**. A reinstall or the
   next console boot also starts it.
 - Save what matters as you go (settings save themselves) or in `app_stop`. A fresh start begins at `app_init`.
 - Needs FruitBasket 0.3.0. Older hosts ignore it and the app keeps running, as every app does. The store never closes.
+
+A stopped app keeps its icon on the home screen while there's room (no process behind it, and it doesn't count as
+running). Opening it starts the app, as **Start** does, and the new run takes that place the way an update does. An app
+that needs a slot when none is free takes a stopped app's place, and that icon goes. An empty `phoned/no_stopped_icons`
+takes stopped apps off the home screen as before.
 
 Players can also stop any running app themselves from the app's page in Installed (**Stop**). That uses the same
 `stop` trigger, so an app needs nothing extra for it. Payloads aren't stopped this way: they have their own switch.

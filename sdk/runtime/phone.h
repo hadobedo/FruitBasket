@@ -106,6 +106,9 @@ int phone_notify(const char *message);   // PS5 popup. 0 submitted, -2 rate limi
 int phone_toast(const char *title, const char *body);   // the game's top-right toast (either text may be empty, not both)
 int phone_help_text(const char *text);     // the game's help text box (top left)
 int phone_toasts_supported(void);          // 1: the host shows game toasts now (PH_CAP_TOAST)
+// While the game holds its toasts back (the TV, inspecting an item, other views that hide the HUD), a FruitBasket
+// with PH_CAP_TOAST_POPUP (0.3.4) shows them as the PS5's popup instead, "<app>: <title>: <body>", never both: nothing
+// to check in the app. phone_host_caps() & PH_CAP_TOAST_POPUP says whether this host does.
 void phone_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   // -> <dir>/<slug>.log
 const char *phone_dir(void);               // /data/fruitbasket/apps/<slug>: the app's files, log + triggers
 
