@@ -18,6 +18,7 @@ static char lastlog[512];
 #define L(...) (snprintf(lastlog, sizeof lastlog, __VA_ARGS__), printf("  log: %s\n", lastlog))
 struct app { int x; }; static struct app g_app; static int running;   // hello registered
 static struct app *app_find(const char *s) { return running && !strcmp(s, "hello") ? &g_app : NULL; }
+#define app_run app_find   /* (no kept icons here) */
 struct cap_limit { int limit; }; static int full;
 static struct cap_limit cap_now(double t) { (void)t; struct cap_limit l = {8}; return l; }
 static int apps_used(void) { return full ? 8 : 7; }
