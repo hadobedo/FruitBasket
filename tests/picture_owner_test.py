@@ -116,6 +116,17 @@ int main(void) {
     g_active = FRUITBASKET; one(FRUITBASKET); assert(pixels[0] == 0x77);
     screen(FRUITBASKET); pass(); assert(pixels[0] == 0xFB);
     screen(-1); pass(); assert(pixels[0] == 0x77);
+    /* An app being opened: its screen file just loaded (pics_open), a few frames before the game draws it and before it
+       counts as on screen. The widget's art is gone by then: it flashed as Gully Bird, FruitScape, FruitSurf... opened. */
+    screen(-1); g_active = DIGAMMA; pass(); assert(pixels[0] == 0x77);        /* Digamma's tile focused on Home: the widget keeps its art */
+    pics_open(DIGAMMA); send_shown(); check("opening");
+    assert(pixels[0] == 0xD1 && told[DIGAMMA]);                              /* ours before the first frame */
+    g_now += 0.5; g_picnow = 1; pics_tick(g_now); send_shown(); check("opening, a pass");
+    assert(pixels[0] == 0xD1);                                               /* the widget's turn doesn't take it back */
+    screen(DIGAMMA); pass(); assert(pixels[0] == 0xD1);                      /* then on screen as before */
+    screen(-1); g_opening = -1; pass(); assert(pixels[0] == 0x77);           /* left (shown_tick ends the opening): the widget's again */
+    pics_open(DIGAMMA); send_shown(); assert(pixels[0] == 0xD1);              /* a load that never came on screen: */
+    pass(); assert(pixels[0] == 0x77);                                       /* back to the widget after OPENING_S */
     puts("picture_owner: all passed"); return 0;
 }
 '''

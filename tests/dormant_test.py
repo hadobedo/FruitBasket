@@ -60,6 +60,14 @@ int main(void) {
     assert(cap_close_due(&left, 0, 1, 30 + CAP_CLOSE_S) && left == 0);   /* once */
     assert(!cap_close_due(&left, 0, 1, 40));
 
+    /* ... then only for an app waiting for a slot: idle until one waits, the longest idle first, CAP_IDLE_GAP apart */
+    assert(!cap_idle_close(0, 0, 1, -100, 50));      /* not idle (never left, or opened again) */
+    assert(!cap_idle_close(40, 0, 0, -100, 50));     /* idle, nobody waiting: keeps running */
+    assert(cap_idle_close(40, 0, 1, -100, 50));      /* an app waits: closes */
+    assert(!cap_idle_close(40, 1, 1, -100, 50));     /* on screen again */
+    assert(!cap_idle_close(40, 0, 1, 48, 50));       /* another one just closed: the waiting app takes that slot first */
+    assert(cap_idle_close(40, 0, 1, 50 - CAP_IDLE_GAP, 50));
+
     /* the store's Start / Stop */
     assert(cap_run_action(1, 0, 1, "", 1) == CAP_RUN_STOP);
     assert(cap_run_action(1, 0, 1, "hidden", 1) == CAP_RUN_STOP);      /* running, no place on the home screen */
@@ -115,6 +123,7 @@ launch = r"""
 #define L(...) (printf(__VA_ARGS__), putchar('\n'))
 static const char *g_running;   /* the one registered app */
 static int *app_find(const char *slug) { static int a; return g_running && !strcmp(slug, g_running) ? &a : NULL; }
+#define app_run app_find   /* (no kept icons here: running = registered) */
 @TABLE@
 @WAKE@
 static void put(const char *slug, const char *file, const char *text) {
@@ -169,19 +178,23 @@ with tempfile.TemporaryDirectory(dir=scratch) as d:
     r = subprocess.run([str(exe)], capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.strip().endswith('ok'), r.stdout + r.stderr
 code = re.sub(r'//[^\n]*', '', host)
-reg = re.search(r'a->close_exit = ([^;]+);', code)
+reg = re.search(r'a->close_exit = (n >= [^;]+);', code)
 assert reg, 'host.c: close_exit is set from the registration'
 assert 'offsetof(struct ph_reg, version)' in reg.group(1) and 'PH_REG2_CLOSE_ON_EXIT' in reg.group(1) and 'APP_FB' in reg.group(1), \
     'close_exit: only from a registration that carries flags2, and never for the store'
 assert re.search(r'if \(a->close_exit\) close_tick\(a, was, s, g_active == k\);', code), 'shown_tick: only opted-in apps are closed'
 ct = re.search(r'static void close_tick\(.*?\n}\n', code, re.S).group(0)
 assert 'cap_user_left(was, s, g_inapp, active, live(), g_phoneseen)' in ct and 'cap_close_due(&a->left, s, live(), t)' in ct
-assert ct.index('cap_close_due') < ct.index('"/%s/stop"'), 'close_tick: the stop file only once the close is due'
+assert ct.index('cap_close_due') < ct.index('close_now('), 'close_tick: closed only once the close is due'
+assert ct.index('cap_waiting(t)') < ct.index('close_now('), 'close_tick: closed only for an app waiting for a slot'
+cn = re.search(r'static void close_now\(.*?\n}\n', code, re.S).group(0)
+it = re.search(r'static void idle_tick\(.*?\n}\n', code, re.S).group(0)
+assert '"/%s/stop"' in cn and 'cap_idle_close(' in it and 'close_now(' in it and 'a->close_exit' in it, 'idle_tick: an idle close_on_exit app closes once an app waits'
 # nothing else stops a phone app: the stop files phoned writes are the store's own restart, payloads and too-old apps
-assert len(re.findall(r'"/%s/stop"', code)) == len(re.findall(r'"/%s/stop"', code.replace(ct, ''))) + 1
+assert len(re.findall(r'"/%s/stop"', code)) == len(re.findall(r'"/%s/stop"', code.replace(cn, ''))) + 1
 assert 'nn += launch_dormant(n + nn, 64 - nn);' in code, 'cap_write: stopped apps go to phoned/capacity'
 dormant = re.search(r'static int launch_dormant\(struct cap_note \*n, int max\) \{.*?\n}\n', code, re.S).group(0)
-for want in ('g_ln[i].stopped', '!app_find(g_ln[i].slug)', 'strcmp(g_ln[i].slug, APP_FB)', '/app.elf', '/disabled', '"payload"', '"stopped"'):
+for want in ('g_ln[i].stopped', '!app_run(g_ln[i].slug)', 'strcmp(g_ln[i].slug, APP_FB)', '/app.elf', '/disabled', '"payload"', '"stopped"'):
     assert want in dormant, 'launch_dormant: ' + want
 wake = re.search(r'static void launch_wake\(void\) \{.*?\n}\n', code, re.S).group(0)
 assert '/start' in wake and '"payload"' in wake and 'l->stopped = 0; l->tries = 0; l->last = 0;' in wake

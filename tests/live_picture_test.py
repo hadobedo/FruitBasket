@@ -31,6 +31,7 @@ static int live(void) { return 1; }
 static int rows_cap(void) { return 0; }   /* (list rows: not this test's) */
 static int ft_cap(void) { return 0; }     /* (game toasts: not this test's) */
 static int ft_popups(void) { return 0; }
+static int cap_waiting(double t) { (void)t; return 0; }   /* (capacity notes: not this test's) */
 static void tex_probe(void) {}
 static double phone_now(void) { return now; }
 static int pic_shared(uint64_t key) { return key == 2; }
