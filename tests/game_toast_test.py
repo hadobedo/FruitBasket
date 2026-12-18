@@ -66,6 +66,7 @@ assert int(re.search(r'#define RBLK_N (0x[0-9a-f]+)', host).group(1), 16) + 0x11
 assert re.search(r'cmp dword \[FREQ\], 1\s.*\n\s+jne (\.\w+)\n\s+push r11\n\s+call FS_BODY\n\s+pop r11\n\1:', pp), 'pp.asm: call FS_BODY while FREQ = 1'
 assert int(re.search(r'FS_BODY equ (0x[0-9a-f]+)', spring).group(1), 16) == int(re.search(r'#define FCAVE (0x[0-9a-f]+)ull', host).group(1), 16)
 assert 'PH_CAP_TOAST' in host[host.index('static void reply('):host.index('// ---- pictures:')], 'the ack carries PH_CAP_TOAST'
+assert 'PH_CAP_TOAST_POPUP' in host[host.index('static void reply('):host.index('// ---- pictures:')], 'the ack carries PH_CAP_TOAST_POPUP'
 # ---- posting is on unless phoned/no_toasts exists ----
 assert re.search(r'static int ft_switch\(void\) \{ return access\(NOTOASTS, F_OK\) != 0; \}', sec)
 assert 'toasttest' in re.search(r'^NOT_SERVED := (.*)$', open('Makefile').read(), re.M).group(1).split('#')[0].split()
