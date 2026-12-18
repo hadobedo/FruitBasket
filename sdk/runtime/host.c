@@ -403,7 +403,8 @@ struct app {
     uint8_t live_picture, live_page, live_visible, live_pad, live_options, legacy_page;
     uint32_t fallback;   // original tile id while the owned icon isn't ready
                          // the home screen was built (an image looked up before its texture exists stays blank)
-    int close_exit; double left;   // PH_REG2_CLOSE_ON_EXIT; when the player left it (close_tick: capacity.h cap_close_due)
+    int ghost;                             // stopped, kept on the home screen: tile, icon, last screen and values, no process (ghost_keep)
+    int close_exit; double left, idle;   // PH_REG2_CLOSE_ON_EXIT; when the player left it (close_tick: capacity.h cap_close_due); idle: left, kept running while no app waits (cap_idle_close)
     int npics; struct pic {
         uint32_t crc; uint8_t icon, legacy;   // static home icon: no borrowed texture when key is zero
         uint8_t *still;   // live page: the registered image while data holds frames (orig is the game's)
@@ -654,7 +655,8 @@ static void uninstall(void) {   // the four core sites and all springboards stay
 // the game keeps the first screen of a name it showed this session: a different build of it (an update) later made it
 // exit (0x8b). Per game: the build each app showed first and its latest bytes; a later build is shown those until a restart
 static void stale_write(void);
-static struct app *app_find(const char *slug);
+static struct app *app_find(const char *slug), *app_run(const char *slug);
+static int ghost_keep(struct app *a, int k);   // (stopped apps' icons: after app_drop)
 static char g_seenfull[24];   // the last app the full history turned away (said once)
 static int g_capdirty = 1;     // phoned/capacity to write again (capacity, below)
 #define APP_FB "fruitbasket"
@@ -1603,7 +1605,7 @@ static void pages_tick(double t) {
 #define CAPF   PDIR "/capacity"
 #define CAP_NOTE_S 6.0          // a refusal counts this long after the app's last try (it tries every second)
 static struct capnote { struct cap_note n; double t; } g_capn[32]; static int g_ncapn;
-static int apps_used(void) { int n = 0; for (int k = 0; k < NAPPS; k++) n += A[k].used; return n; }
+static int apps_used(void) { int n = 0; for (int k = 0; k < NAPPS; k++) n += A[k].used && !A[k].ghost; return n; }   // (a stopped app's kept icon isn't a running app)
 static int cap_pages(void) { return g_pglayout == 3 ? 3 : g_pglayout ? 2 : 0; }
 static struct cap_limit cap_now(double t) {
     struct cap_in in = { g_wide, g_pgrun, g_pgst == 9, cap_pages(), audio_host_version(t) };
@@ -1619,6 +1621,11 @@ static void cap_note(const char *slug, const char *state, int why, double t) {  
         else L("app %s: not started: %s (%d of %d in use)", slug, cap_why_word(why), apps_used(), cap_now(t).limit);
         g_capdirty = 1; }
     strncpy(g_capn[i].n.state, state, sizeof g_capn[i].n.state - 1); g_capn[i].n.why = why; g_capn[i].t = t;
+}
+static int cap_waiting(double t) {   // an app waits for a slot: not started, or running and turned away (both retry)
+    for (int i = 0; i < g_ncapn; i++)
+        if ((!strcmp(g_capn[i].n.state, "waiting") || !strcmp(g_capn[i].n.state, "refused")) && t - g_capn[i].t < CAP_NOTE_S) return 1;
+    return 0;
 }
 static int cap_noted(const char *slug, const char *state, double t) {
     for (int i = 0; i < g_ncapn; i++) if (!strncmp(g_capn[i].n.slug, slug, 24)) return !strcmp(g_capn[i].n.state, state) && t - g_capn[i].t < CAP_NOTE_S;
@@ -1655,12 +1662,13 @@ static int keep_waiting(const char *slug, double t) {   // slots kept for apps f
     }
     return n;
 }
+static int ghost_evict(int max, const char *slug);   // (stopped apps' icons, below)
 static int cap_slot(const char *slug, unsigned glyph, double t) {
     struct cap_limit l = cap_now(t);
     int why = cap_admit(apps_used(), app_find(APP_FB) != NULL, !strcmp(slug, APP_FB), &l), max = cap_slot_max(&l), k = -1;
-    if (!why) { int w = keep_waiting(slug, t), free_ = 0; for (int j = 0; j < max; j++) free_ += !A[j].used;
+    if (!why) { int w = keep_waiting(slug, t), free_ = 0; for (int j = 0; j < max; j++) free_ += !A[j].used || A[j].ghost;
         if (w && free_ <= w) { static double tl; if (t - tl > 5) { tl = t; L("app %s waits: the %d free slot(s) are kept for apps from before", slug, free_); } return -1; } }
-    if (!why) { k = ids_slot(slug, glyph, max); if (k < 0) { k = 0; while (k < max && A[k].used) k++; } if (k >= max) { k = -1; why = CAP_WHY_FULL; } }
+    if (!why) { k = ids_slot(slug, glyph, max); if (k < 0) { k = 0; while (k < max && A[k].used) k++; } if (k >= max) k = ghost_evict(max, slug); if (k < 0 || k >= max) { k = -1; why = CAP_WHY_FULL; } }
     if (k < 0) { cap_note(slug, "refused", why, t); return -1; }
     cap_forget(slug); return k;
 }
@@ -2215,7 +2223,7 @@ static int g_appsdirty = 1;
 static void apps_write(void) {
     if (!g_appsdirty) return; g_appsdirty = 0;
     char b[NAPPS * 128]; int n = 0;   // (a line: at most 24 + 48 + 16 + 3)
-    for (int k = 0; k < NAPPS; k++) if (A[k].used) n += snprintf(b + n, sizeof b - n, "%s\t%s\t%s\n", A[k].slug, A[k].name, A[k].version);
+    for (int k = 0; k < NAPPS; k++) if (A[k].used && !A[k].ghost) n += snprintf(b + n, sizeof b - n, "%s\t%s\t%s\n", A[k].slug, A[k].name, A[k].version);   // (the store: a kept icon is a stopped app)
     if (fb_put(PDIR "/apps", b, (size_t)n)) g_appsdirty = 1;
 }
 // An app registering again (a restart, its Needs screen, an update) while it is shown: the new registration is staged
@@ -2270,6 +2278,7 @@ static void stage_swap(int k) {   // the staged registration replaces app k: sam
 }
 static void app_drop(int k, const char *why) {
     struct app *a = &A[k]; if (!a->used) return;
+    if (!strcmp(why, "stopped") && ghost_keep(a, k)) return;   // its icon stays on the home screen
     g_appsdirty = 1;
     char a_slug[24]; memcpy(a_slug, a->slug, sizeof a_slug);
     L("app %s removed (%s)", a->slug, why); launch_note(a->slug, !strcmp(why, "stopped"));
@@ -2284,6 +2293,60 @@ static void app_drop(int k, const char *why) {
 }
 static void vpage_set(int n, const char *why);
 static struct app *app_find(const char *slug) { for (int k = 0; k < NAPPS; k++) if (A[k].used && !strncmp(A[k].slug, slug, 24)) return &A[k]; return NULL; }
+static struct app *app_run(const char *slug) { struct app *a = app_find(slug); return a && !a->ghost ? a : NULL; }   // running (not a stopped app's kept icon)
+// ---- stopped apps keep their icons ----
+// An installed app that stopped (FruitBasket's Stop, close_on_exit, its own exit) stays on the home screen: phoned keeps
+// its entry as a ghost - tile, painted icon, last screen and values - with no process behind it, and it isn't a running
+// app for the limit (apps_used) or the store (phoned/apps: it shows Stopped and Start). Opening it writes its start
+// trigger, as the store's Start, and the new run takes that place the way an update does (staged, then swapped in: the
+// same tile and icon). A running app that needs a slot when none is free takes a ghost's (ghost_evict: its icon goes
+// then); uninstalling or switching it off drops it. Ghosts live in this phoned only: a takeover or a reboot starts
+// over (a reboot starts every app anyway). Off with phoned/no_stopped_icons: stopped apps leave the home screen.
+#define NOGHOSTS PDIR "/no_stopped_icons"
+static int g_noghost;   // app_drop: drop it for real (the ghost itself goes)
+static int ghost_keep(struct app *a, int k) {
+    if (a->ghost) return !g_noghost;
+    char p[160]; struct stat st;
+    if (g_noghost || !a->ready || !a->screen || !strcmp(a->slug, APP_FB) || !access(NOGHOSTS, F_OK)) return 0;
+    snprintf(p, sizeof p, FB_APPS "/%s/app.elf", a->slug); if (stat(p, &st)) return 0;    // (uninstalled)
+    snprintf(p, sizeof p, FB_APPS "/%s/disabled", a->slug); if (!stat(p, &st)) return 0;  // (switched off)
+    launch_note(a->slug, 1);
+    stage_free(&g_stage[k]);
+    for (int i = 0; i < a->npics; i++) { struct ring *r = live_ring(&a->pic[i]); if (r) live_end(r, "the app stopped"); }
+    if (a->live_picture) live_page_restore(&a->pic[0]);
+    a->live_picture = a->live_page = a->live_visible = a->live_pad = a->live_options = 0;
+#ifdef FB_OWNED_PORTRAIT
+    owned_app_gone(a->slug);
+#endif
+    a->ghost = 1; a->token = 0; a->close_exit = 0; a->left = a->idle = 0; a->card = 0; a->waiting = 0; a->flip = 0;
+    g_appsdirty = 1; g_capdirty = 1; card_update();
+    L("app %s stopped: its icon stays on the home screen (opening it starts it again)", a->slug);
+    return 1;
+}
+static void ghost_drop(int k, const char *why) {   // the kept icon goes (the app stays stopped)
+    L("app %s: its kept icon goes (%s)", A[k].slug, why);
+    g_noghost = 1; app_drop(k, "stopped"); g_noghost = 0;
+}
+static int ghost_evict(int max, const char *slug) {   // no free slot below max: a ghost's, not on screen (the longest stopped: the lowest slot)
+    // (the last app opened is still g_active on the home screen: only skip it while the player is in it)
+    for (int j = 0; j < max; j++) if (A[j].used && A[j].ghost && !A[j].shown && !(j == g_active && g_inapp)) {
+        char why[64]; snprintf(why, sizeof why, "its place went to %s", slug); ghost_drop(j, why); return j; }
+    return -1;
+}
+static void ghost_tick(double t) {
+    static double tl; if (t - tl < 1) return; tl = t;
+    for (int k = 0; k < NAPPS; k++) {
+        struct app *a = &A[k]; if (!a->used || !a->ghost) continue;
+        char p[160]; struct stat st;
+        snprintf(p, sizeof p, FB_APPS "/%s/app.elf", a->slug); int gone = stat(p, &st) != 0;
+        snprintf(p, sizeof p, FB_APPS "/%s/disabled", a->slug); int off = !stat(p, &st);
+        if (gone || off || !access(NOGHOSTS, F_OK)) { ghost_drop(k, gone ? "uninstalled" : off ? "switched off" : "no_stopped_icons"); continue; }
+        if (a->ghost == 1 && a->shown) {   // opened from the home screen: started, as the store's Start
+            snprintf(p, sizeof p, FB_APPS "/%s/start", a->slug); FILE *f = fopen(p, "w"); if (f) fclose(f);
+            a->ghost = 2; L("app %s: opened from the home screen: starting it", a->slug);
+        }
+    }
+}
 // phone_picture()'s generations run 1..255 and wrap to 1; 0 is the registered image, older than any of them.
 // Newer: up to half the ring ahead, so pieces still in flight from a few generations back never win
 static int pic_gen_newer(uint8_t g, uint8_t cur) {
@@ -3052,6 +3115,9 @@ static void net_poll(double t) {
             struct app *stg = a ? &g_stage[a - A] : NULL; int k = a ? (int)(a - A) : 0;
             if (stg && stg->used && stg->token == m.h.token) { stg->heard = t; stg->addr = from; reply(stg, &from, PH_ACK, stg->slug, stg->token); continue; }
             if (a && !a->ready) { app_drop(k, "re-registered"); a = stg = NULL; }   // (not shown yet: nothing to keep)
+            if (a && a->ghost && !(stg && stg->used)) {   // a stopped app's kept icon: started again, it takes that place if the limit allows
+                struct cap_limit lim = cap_now(t); int why = cap_admit(apps_used(), app_run(APP_FB) != NULL, 0, &lim);
+                if (why) { cap_note(m.h.slug, "refused", why, t); continue; } cap_forget(m.h.slug); }
             uint8_t legacy = m.r.glyph;
             int icon = icon_registration(&m.r);
             if (icon < 0) continue;
@@ -3146,7 +3212,7 @@ static void net_poll(double t) {
 static void apps_timeout(double t) {
     for (int k = 0; k < NAPPS; k++) {
         if (g_stage[k].used && t - g_stage[k].heard > PH_TIMEOUT) { L("app %s: its new registration went quiet", g_stage[k].slug); stage_free(&g_stage[k]); }
-        if (A[k].used && !g_stage[k].used && t - A[k].heard > PH_TIMEOUT) app_drop(k, "no heartbeat"); }   // (the old run of an app registering again: kept until the new one is in)
+        if (A[k].used && !A[k].ghost && !g_stage[k].used && t - A[k].heard > PH_TIMEOUT) app_drop(k, "no heartbeat"); }   // (the old run of an app registering again: kept until the new one is in)
 }
 static void send_event(struct app *a, int ev) {
     struct ph_event m; memset(&m, 0, sizeof m);
@@ -3164,12 +3230,31 @@ static int g_phoneseen;
 // off screen CAP_CLOSE_S with the phone still out: its <dir>/stop, as FruitBasket's Stop. It exits the usual way (its
 // app_stop, its settings saved, BYE) and stays stopped (launch_note) until FruitBasket's Start. Hidden because the phone
 // went away, a reset, a re-registration or a takeover never closes it.
+// It closes only to free its slot for an app waiting for one (capacity.h cap_idle_close): with room to spare it keeps
+// running, idle, and closes once an app waits.
+static double g_idle_closed = -1e9;
+static void close_now(struct app *a, const char *why) {
+    char p[160]; snprintf(p, sizeof p, FB_APPS "/%s/stop", a->slug); FILE *f = fopen(p, "w"); if (f) fclose(f);
+    a->idle = 0; g_idle_closed = phone_now();
+    L("app %s: closed on exit (App close_on_exit, %s): it stays stopped until FruitBasket's Start", a->slug, why);
+}
 static void close_tick(struct app *a, int was, int s, int active) {
     double t = phone_now();
-    if (cap_user_left(was, s, g_inapp, active, live(), g_phoneseen)) { a->left = t; L("app %s: left by the player: it closes in %.0f s unless it's opened again", a->slug, CAP_CLOSE_S); }
+    if (s) a->idle = 0;
+    if (cap_user_left(was, s, g_inapp, active, live(), g_phoneseen)) { a->left = t; L("app %s: left by the player: it closes in %.0f s unless it's opened again or no app is waiting for a slot", a->slug, CAP_CLOSE_S); }
     if (!cap_close_due(&a->left, s, live(), t)) return;
-    char p[160]; snprintf(p, sizeof p, FB_APPS "/%s/stop", a->slug); FILE *f = fopen(p, "w"); if (f) fclose(f);
-    L("app %s: closed on exit (App close_on_exit): it stays stopped until FruitBasket's Start", a->slug);
+    if (cap_waiting(t)) { close_now(a, "an app is waiting for its slot"); return; }
+    a->idle = t; L("app %s: left by the player: kept running, no app is waiting for a slot (it closes when one is)", a->slug);
+}
+static void idle_tick(double t) {   // an app waits: the close_on_exit app idle the longest gives its slot
+    int w = -1, waiting = -1;
+    for (int k = 0; k < NAPPS; k++) {
+        struct app *a = &A[k];
+        if (!a->used || !a->close_exit || a->idle <= 0) continue;
+        if (waiting < 0) waiting = cap_waiting(t);
+        if (cap_idle_close(a->idle, a->shown, waiting, g_idle_closed, t) && (w < 0 || a->idle < A[w].idle)) w = k;
+    }
+    if (w >= 0) close_now(&A[w], "an app is waiting for a slot now");
 }
 static void shown_tick(void) {
     for (int k = 0; k < NAPPS; k++) {
@@ -3749,7 +3834,7 @@ static void on_event(uint32_t e4[4]) {
 static struct launch { char slug[24]; int tries, stopped, want, parked, upd, oldctl; double last, wantt, updt; pid_t game; long long cm, cs, sm, ss, si, sc; int cres, pin; char was[65], now[65]; } g_ln[32];   // sm/ss/si/sc: the app.elf (mtime, size, inode, ctime) when it stopped, sm -1: gone since; pin: that app.elf held open (fd + 1, 0: none)   // upd: payload_update's state; cm/cs/cres: the app.elf last checked (mtime, size) and the answer   // parked: a boot payload waiting for the game to close   // want: switched on (<dir>/start)
 static int launch_failures(struct cap_note *n, int max) {   // apps whose launches gave up (phoned/capacity: failed)
     int c = 0;
-    for (int i = 0; i < 32 && c < max; i++) if (g_ln[i].slug[0] && g_ln[i].tries >= LAUNCH_TRIES && !g_ln[i].stopped && !app_find(g_ln[i].slug)) {
+    for (int i = 0; i < 32 && c < max; i++) if (g_ln[i].slug[0] && g_ln[i].tries >= LAUNCH_TRIES && !g_ln[i].stopped && !app_run(g_ln[i].slug)) {
         char p[160]; struct stat st; snprintf(p, sizeof p, FB_APPS "/%s/disabled", g_ln[i].slug);
         if (!stat(p, &st)) continue;   // (switched off: the store says so itself)
         snprintf(p, sizeof p, FB_APPS "/%s/app.json", g_ln[i].slug); char kind[16] = ""; char *j = fb_slurp(p, 8192, NULL); fb_json_str(j, "kind", kind, sizeof kind); free(j);
@@ -3810,7 +3895,7 @@ static void launch_wake(void) {
 // Installed apps that stopped and stay stopped (phoned/capacity: stopped): FruitBasket shows Start for them
 static int launch_dormant(struct cap_note *n, int max) {
     int c = 0;
-    for (int i = 0; i < 32 && c < max; i++) if (g_ln[i].slug[0] && g_ln[i].stopped && !app_find(g_ln[i].slug) && strcmp(g_ln[i].slug, APP_FB)) {
+    for (int i = 0; i < 32 && c < max; i++) if (g_ln[i].slug[0] && g_ln[i].stopped && !app_run(g_ln[i].slug) && strcmp(g_ln[i].slug, APP_FB)) {
         char p[160]; struct stat st; snprintf(p, sizeof p, FB_APPS "/%s/app.elf", g_ln[i].slug);
         if (stat(p, &st)) continue;   // (uninstalled)
         snprintf(p, sizeof p, FB_APPS "/%s/disabled", g_ln[i].slug); if (!stat(p, &st)) continue;
@@ -4008,7 +4093,7 @@ static int ctl_too_old(const char *slug, struct launch *l) {   // 1: not started
         snprintf(p, sizeof p, FB_APPS "/%s/stop", slug);
         if (fb_running(run)) { struct stat st; if (stat(p, &st)) { FILE *f = fopen(p, "w"); if (f) fclose(f); L("app %s: asked the running old copy to stop", slug); } l->oldctl = 2; }
         else if (l->oldctl == 2) { unlink(p); l->oldctl = 1; }
-    } else if (app_find(slug)) {   // an app: a new owner token ends the running copy (client.c checks it every second)
+    } else if (app_run(slug)) {   // an app: a new owner token ends the running copy (client.c checks it every second)
         snprintf(p, sizeof p, FB_APPS "/%s/owner", slug); fb_put(p, "ctl-too-old", 11);
     }
     return 1;
@@ -4027,7 +4112,7 @@ static void apps_launch(double t) {
         if (!stat(p, &st)) { unlink(p); struct launch *l = launch_get(e->d_name); if (l) { l->want = 1; l->wantt = phone_now(); l->game = 0; } }
         snprintf(p, sizeof p, FB_APPS "/%s/app.elf", e->d_name); if (stat(p, &st)) continue;
         if (time(NULL) - st.st_mtime < 10 && strcmp(e->d_name, "fruitbasket")) continue;   // just installed: its installer starts it
-        struct launch *l = launch_get(e->d_name); struct app *a = app_find(e->d_name);
+        struct launch *l = launch_get(e->d_name); struct app *a = app_run(e->d_name);
         if (!l) continue;
         if (ctl_too_old(e->d_name, l)) continue;
         if (payload_once(e->d_name, p, l)) continue;   // a payload (no phone app): once a boot
@@ -4406,7 +4491,7 @@ int main(void) {
                 g_gbusy = g_focus = 0; g_ngo = 0; g_gdirty = 1; g_tab3 = -2; g_alt = 0; g_page = 0; g_vpage = g_vtab = 0; g_armed = -1; g_active = -1; g_inapp = g_held = g_phoneseen = g_onpage = 0; memset(g_iset, 0, sizeof g_iset); memset(g_tset, 0, sizeof g_tset);
                 set_int(3, 0); card_update();   // values again for the new session
                 pages_lost(1);
-                shown_tick(); foreground_pad_tick();
+                shown_tick(); idle_tick(phone_now()); foreground_pad_tick();
                 for (int k = 0; k < NAPPS; k++) if (A[k].used) reply(&A[k], &A[k].addr, PH_ACK, A[k].slug, A[k].token);   // apps: the game changed (ack.game: PHONE_EV_GAME) now, not at their next ping
                 seen_reset(); if (p < 0) pending_apply("the game closed");   // (with a game: pending_live, once you left FruitBasket)
                 if (p < 0) continue;
@@ -4480,7 +4565,7 @@ int main(void) {
             g_options = access(OPTIONS_OFF, F_OK) != 0 && options_attach();
             L("live Options capture: %s", g_options ? "available" : "off or unavailable");
         }
-        shown_tick(); foreground_pad_tick(); live_tick(t); PROF(9);
+        shown_tick(); idle_tick(t); ghost_tick(t); foreground_pad_tick(); live_tick(t); PROF(9);
         if (g_active >= 0) screen_switch(g_active);   // no-op while TAB[3] already holds the active app's page
         if (g_active >= 0 && A[g_active].waiting) commit_submit(&A[g_active], phone_now());
         values_sync();

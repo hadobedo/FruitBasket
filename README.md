@@ -16,7 +16,7 @@ Install, update and remove apps and payloads from the phone. Needs a jailbroken 
 
 Browse apps in the Apps tab. Updates, FruitBasket's own included, show up in Installed.
 
-You can install more than 8 apps! Up to 8 run at once, including FruitBasket. If an app says **Waiting**, go to **Installed**, pick a running app and press **Stop**. Its icon disappears but its settings stay. To bring it back, pick it in **Installed** and press **Start**.
+You can install more than 8 apps! Up to 8 run at once, including FruitBasket. If an app says **Waiting**, go to **Installed**, pick a running app and press **Stop**. Its settings stay, and its icon stays on the home screen while there's room for it: opening it there starts it again, as **Start** in **Installed** does.
 
 Using LeonidaLoader? If GTA VI won't start again after you close it, that comes from LeonidaLoader and ps5debug, not FruitBasket. Restarting the console clears it.
 
