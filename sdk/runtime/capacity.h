@@ -12,6 +12,7 @@
 
 #define CAP_TABLE   18   // the host's app table (A[], its staged registrations, rows): the most it can ever run.
                          // 18 = page 1's two spots after the game's 14 apps + page 2's 16 tiles (0.3.3 and older: 16)
+#define CAP_TABLE_S "18" // (CAP_TABLE in log text)
 #define CAP_AUDIO16 16   // slots a v5 mixer that doesn't say it carries 18 reads (audio_proto.h): the limit with one
 #define CAP_LEGACY  8    // apps at once without the more-apps switch (the store included), as every host before 0.3.0
 #define CAP_GRID    8    // page 1's table of our entries (GTAB, CTL+0x340: 8 x 16 bytes; past it are the card's handles)
@@ -186,3 +187,4 @@ static inline int cap_run_action(int app, int store, int registered, const char 
     if (state && (!strcmp(state, "stopped") || !strcmp(state, "failed"))) return CAP_RUN_START;
     return CAP_RUN_NONE;                   // starting, waiting for a slot, or switched off
 }
+_Static_assert(sizeof CAP_TABLE_S == 3 && CAP_TABLE == 18, "CAP_TABLE_S");

@@ -666,7 +666,7 @@ static int g_wide;
 static void wide_tick(double t) {   // checked once a second
     static double tw = -10; if (t - tw < 1 && t >= tw) return;
     tw = t; int w = access(WIDEF, F_OK) == 0;
-    if (w != g_wide) { g_wide = w; g_capdirty = 1; L("capacity: more apps %s (%s)", w ? "on: up to 16 once the game's home screen has its pages" : "off: 8", WIDEF); }
+    if (w != g_wide) { g_wide = w; g_capdirty = 1; L("capacity: more apps %s (%s)", w ? "on: up to " CAP_TABLE_S " once the game's home screen has its pages" : "off: 8", WIDEF); }
 }
 static struct seen { char slug[24]; uint32_t build, ssize; int npages; uint32_t poff[PH_MAXPAGES], psz[PH_MAXPAGES]; uint8_t *screen; } g_seen[CAP_SEEN];   // (per distinct app this game: more than run at once)
 // phoned/seen: g_seen for this game session (SESSION in the control block), so a phoned that takes over mid-game keeps
