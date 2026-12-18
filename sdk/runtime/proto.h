@@ -170,6 +170,10 @@ enum { PH_OWN_BEGIN = 36, PH_OWN_CHUNK, PH_OWN_CANCEL,   // app -> host
 #define PH_CAP_PICS_SHOWN 0x10000
 enum { PH_PICS_SHOWN = 40 };   // host -> app (after PH_OWN_*)
 struct ph_pics_shown { struct ph_hdr h; uint32_t shown; uint8_t gen[PH_MAXPICS]; };
+// TOAST_POPUP (with PH_CAP_TOAST): while the game holds toasts or help text back (the TV, inspecting an item: it would
+// play them all later), phoned shows them as the PS5's popup instead, with the app's name. An app needs no check of its
+// own; PH_TOAST_OK still means phoned has it. Off with phoned/no_toast_popups.
+#define PH_CAP_TOAST_POPUP 0x20000
 enum { PH_TOAST_OK = 0, PH_TOAST_LIMITED, PH_TOAST_BUSY,   // taken / one per 2 s / another one is on its way
        PH_TOAST_OFF, PH_TOAST_NOGAME, PH_TOAST_BAD };      // off on this host (or for this game) / no game, or its hooks aren't in / no text
 

@@ -1808,7 +1808,7 @@ static void owned_tick(double t) {   // once per loop: the provider now, its con
 }
 static void owned_app_gone(const char *slug) { if (g_ows) ows_host_app_gone(g_ows, slug); }
 #endif
-static int ft_cap(void);   // (game toasts, below)
+static int ft_cap(void), ft_popups(void);   // (game toasts, below)
 // PH_PICS_SHOWN: which generation of each picture is in its texture now (an app hides a picture until its new pixels are)
 static void pics_shown_send(const struct app *a, const struct sockaddr_in *to, const char *slug, uint32_t token) {
     struct ph_pics_shown m; memset(&m, 0, sizeof m);
@@ -1835,7 +1835,7 @@ static void reply(struct app *a,const struct sockaddr_in *to, int type, const ch
             if (a == &A[k] || a == &g_stage[k]) { m.caps |= PH_CAP_AUDIO; break; }
     }
     if (rows_cap()) m.caps |= PH_CAP_ROWS;
-    if (ft_cap()) m.caps |= PH_CAP_TOAST;
+    if (ft_cap()) m.caps |= PH_CAP_TOAST | (ft_popups() ? PH_CAP_TOAST_POPUP : 0);
     if (a) { m.app_id = a->id; m.have_screen = a->ready; for (int i = 0; i < a->npics; i++) if (a->pic[i].done) m.pics |= 1u << i; m.live = live() && gobj_of(a->id) != NULL; m.focused = g_focus == 1 && g_active >= 0 && a == &A[g_active]; m.shown = (uint8_t)a->shown; }
     if (a && a->legacy_page) {   // #9 builds read bits 2/4/8 as page/visible/pad, not shown/live/commit
         m.caps = PH_CAP_EXT | (a->live_picture ? 2 : 0) | (live_page_visible(a) ? 4 : 0) | (a->live_pad ? 8 : 0);
@@ -3576,6 +3576,42 @@ static void ft_request(const struct ph_toast *q, ssize_t n, const struct sockadd
     if (!help) { memcpy(g_fthold, c.h.slug, sizeof g_fthold); g_fthold[sizeof g_fthold - 1] = 0; g_fthold_until = t + FT_WAIT + FT_ICON_WAIT; }   // (its icon stays: an app uninstalled says so as it stops)
     ft_send(q, from, PH_TOAST_OK);
 }
+// While the game holds a kind back it takes the item, draws none, and plays them all later (watching the TV, inspecting
+// an item, other views that hide the HUD). Its feed manager has a word of the kinds it shows now, a bit each, at
+// +0x14c4, and the same as a byte each from +0x1464; a toast is kind 12, help text 4. Recorded on 01.002.001 at the TV:
+// both went to 0 for toasts on the way in and back to 1 on the way out, when the held ones played (FruitDabs 2.1). Read
+// only, and only once this game's checks passed. Both have to say it; anything unreadable is "not held".
+#define FEED_KINDS 0x14c4
+#define FEED_SHOWN 0x1464
+static int ft_held(int kind) {
+    uint32_t kinds = 0; uint8_t shown = 1;
+    if (g_ftok <= 0 || dr(FEED_OBJ + FEED_KINDS, &kinds, 4) || dr(FEED_OBJ + FEED_SHOWN + kind, &shown, 1)) return 0;
+    return !(kinds >> kind & 1) && !shown;
+}
+// ... so a held one goes to the PS5's popup instead, now, never both (the game would play it later, out of time). The
+// popup says which app: "<app>: <title>: <body>" (the title left out when it's the app's name). One per FT_POPUP_GAP
+// from phoned; a request waits for it within FT_WAIT. Turned off with phoned/no_toast_popups.
+#include "fbnotify.h"
+#define NOPOPUPS PDIR "/no_toast_popups"
+#define FT_POPUP_GAP 3.0
+static double g_ftpop;
+static int ft_popups(void) { return access(NOPOPUPS, F_OK) != 0; }
+static int ft_popup(double t) {   // 0: not held (the game's toast), 1: done with the request (shown or dropped), -1: wait
+    int help = (g_ft.q.flags & PH_TOAST_HELP) != 0;
+    if (!ft_popups() || !ft_held(help ? 4 : 12)) return 0;
+    if (t - g_ftpop < FT_POPUP_GAP) { if (t - g_ft.t > FT_WAIT) { L("game toasts: %s for %s held back by the game, and no popup free in time: not shown", help ? "help text" : "toast", g_ft.q.h.slug); g_ft.st = FT_FREE; } return -1; }
+    const char *name = g_ft.q.h.slug;
+    for (int k = 0; k < NAPPS; k++) if (A[k].used && !strncmp(A[k].slug, g_ft.q.h.slug, sizeof A[k].slug) && A[k].name[0]) { name = A[k].name; break; }
+    const char *a = g_ft.q.text[0], *b = help ? "" : g_ft.q.text[1];
+    char m[PH_TOASTLEN * 2 + 64];
+    if (!strcmp(a, name)) a = "";
+    if (*a && *b) snprintf(m, sizeof m, "%s: %s: %s", name, a, b);
+    else snprintf(m, sizeof m, "%s: %s", name, *a ? a : b);
+    int rc = fb_notify_send(m); g_ftpop = t;
+    if (rc) { L("game toasts: %s for %s held back by the game, and the PS5 popup failed (%#x): not shown", help ? "help text" : "toast", g_ft.q.h.slug, rc); g_ft.st = FT_FREE; return 1; }
+    L("game toasts: %s for %s went to a PS5 popup (the game holds them back now): %.0f ms after it was asked", help ? "help text" : "toast", g_ft.q.h.slug, (t - g_ft.t) * 1000);
+    g_ft.st = FT_FREE; return 1;
+}
 static void ft_tick(double t) {
     g_ftnow = t;
     if (g_pid <= 0 || !g_cr3) { if (g_ft.st) ft_finish(0, "the game went away"); g_ftpid = 0; g_ftok = 0; g_ftblk = 0; g_ftmgr = 0; return; }
@@ -3585,6 +3621,7 @@ static void ft_tick(double t) {
     if (g_ft.st == FT_FREE) return;
     if (g_ft.pid != g_pid) { ft_finish(0, "the game changed"); return; }
     if (g_ft.st == FT_WAIT_) {
+        if (ft_popup(t)) return;   // (held back by the game: a popup, now or once one is free)
         int ready = g_ftok > 0 && g_nt && (g_hmask >> H_PP & 1) && live() && g_nclive_on && t - g_nclive >= NC_SETTLE_S && ft_switch();
         if (!ready || ft_block() != 1 || rdw(FREQ)) {
             if (t - g_ft.t > FT_WAIT) ft_finish(0, g_ftok < 0 ? "off this game" : !ft_switch() ? "turned off" : "the game isn't in play (its phone not ready for 10 s)");

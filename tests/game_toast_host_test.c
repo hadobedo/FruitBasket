@@ -53,7 +53,7 @@ static int sym_done(void) { return g_symsdone; }
 static int g_icon_ok;   // the app "bird" has its home icon in the game
 static int ot_icon(const char *slug, uint64_t *key, uint32_t *member) { if (g_icon_ok && !strcmp(slug, "bird")) { *key = 0x1234; *member = 0x56; return 1; } return 0; }
 static int g_icons = 1;
-static struct { int used, ready; char slug[24]; } A[NAPPS];
+static struct { int used, ready; char slug[24], name[48]; } A[NAPPS];
 static int g_coming;
 static int ot_icon_pending(int k) { return A[k].used && (!A[k].ready || g_coming) && !g_icon_ok; }
 static char *fb_slurp(const char *p, size_t m, size_t *n) { (void)p; (void)m; (void)n; return NULL; }
@@ -61,6 +61,11 @@ static struct ph_toastack g_ack; static int g_acks;   // the answers phoned sent
 #define sendto fake_sendto
 static ssize_t fake_sendto(int s, const void *b, size_t n, int f, const struct sockaddr *to, socklen_t tl) {
     (void)s; (void)f; (void)to; (void)tl; assert(n == sizeof g_ack); memcpy(&g_ack, b, n); g_acks++; return (ssize_t)n; }
+
+#include "fbnotify.h"
+static char g_popup[3075]; static int g_popups, g_popup_rc;   // the PS5 popups phoned sent
+int sceKernelSendNotificationRequest(int u, struct notify_req *r, size_t n, int f) {
+    (void)u; (void)n; (void)f; memcpy(g_popup, r->message, sizeof g_popup); g_popups++; return g_popup_rc; }
 
 /*@HOST@*/
 
@@ -78,12 +83,18 @@ static int hook(uint32_t res) {   // the always-on hook (fs.asm): takes a reques
     w32(FREQ, 2); w32(FRES, res); w32(FDONE, rdw(FDONE) + 1); w32(FREQ, 0); return 1;
 }
 static void touch(const char *f, int on) { char p[256]; snprintf(p, sizeof p, "%s/%s", PDIR, f); if (on) { FILE *fp = fopen(p, "w"); assert(fp); fclose(fp); } else unlink(p); }
+static void held(int kind, int on) {   // the game holds that kind back (the TV, inspecting an item): both of its signs
+    uint32_t k; memcpy(&k, mgrm + 0x14c4, 4);
+    if (!on && !k) k = 0xffffffffu;                         // (a fresh manager shows every kind)
+    k = on ? k & ~(1u << kind) : k | 1u << kind; memcpy(mgrm + 0x14c4, &k, 4); mgrm[0x1464 + kind] = !on;
+}
 static void game_reset(void) {   // the game as phoned finds it: zero block, its code, a set-up feed manager
     memset(ctl, 0, sizeof ctl); memset(code, 0xcc, sizeof code); memset(mgrm, 0, sizeof mgrm);
     for (size_t i = 0; i < sizeof FT_SITES / sizeof *FT_SITES; i++) memcpy(code + (FT_SITES[i].at - CODE0), FT_SITES[i].b, 16);
     uint64_t m = MGRO; memcpy(mgrp, &m, 8);
     uint32_t ring[3] = {32, 4, 4}; memcpy(mgrm + 0x1488, ring, 12);
     uint64_t p[2] = {0x1000, 0x2000}, f = 0x3000; memcpy(mgrm + 0x1498, p, 16); memcpy(mgrm + 0x14b8, &f, 8);
+    held(12, 0); held(4, 0);
 }
 
 int main(void) {
@@ -218,6 +229,36 @@ int main(void) {
     // ... an app with its icon in: at once
     g_icon_ok = 1; t += 20; CHECK(ask(t, 0, "Bird", "Hi") == PH_TOAST_OK); ft_tick(t); CHECK(rdw(FREQ) == 1 && rq(FTXD) == 0x1234); CHECK(hook(47)); ft_tick(t);
     A[0].used = 0; g_coming = 0; g_as = "toasttest";
+
+    // ---- held back by the game (the TV, inspecting): a PS5 popup with the app's name instead, never both ----
+    strcpy(A[1].slug, "toasttest"); strcpy(A[1].name, "Toast Test"); A[1].used = 1; t += 10;
+    CHECK(ft_popups());
+    held(12, 1); int p0 = g_popups;
+    CHECK(ask(t, 0, "Score", "2-1") == PH_TOAST_OK); ft_tick(t);
+    CHECK(g_ft.st == FT_FREE && rdw(FREQ) == 0 && g_popups == p0 + 1 && !strcmp(g_popup, "Toast Test: Score: 2-1") && strstr(g_lastlog, "PS5 popup"));
+    // ... the title left out when it's the app's name; one text alone
+    t += 3.1; CHECK(ask(t, 0, "Toast Test", "Ready") == PH_TOAST_OK); ft_tick(t); CHECK(!strcmp(g_popup, "Toast Test: Ready"));
+    t += 3.1; CHECK(ask(t, 0, "", "Body only") == PH_TOAST_OK); ft_tick(t); CHECK(!strcmp(g_popup, "Toast Test: Body only"));
+    // ... one popup per FT_POPUP_GAP: the next waits for it (it doesn't go to the game meanwhile)
+    t += 2.1; CHECK(ask(t, 0, "Next", "one") == PH_TOAST_OK); p0 = g_popups; ft_tick(t);
+    CHECK(g_ft.st == FT_WAIT_ && rdw(FREQ) == 0 && g_popups == p0);
+    ft_tick(t + 1); CHECK(g_ft.st == FT_FREE && g_popups == p0 + 1 && !strcmp(g_popup, "Toast Test: Next: one"));
+    // ... help text isn't held at the TV: it still goes to the game
+    t += 3.1; CHECK(ask(t, PH_TOAST_HELP, "Help here", NULL) == PH_TOAST_OK); p0 = g_popups; ft_tick(t);
+    CHECK(rdw(FREQ) == 1 && rdw(FKIND) == 4 && g_popups == p0); CHECK(hook(48)); ft_tick(t);
+    // ... unless the game holds help text back too
+    held(4, 1); t += 3.1; CHECK(ask(t, PH_TOAST_HELP, "Help held", NULL) == PH_TOAST_OK); ft_tick(t);
+    CHECK(g_ft.st == FT_FREE && rdw(FREQ) == 0 && g_popups == p0 + 1 && !strcmp(g_popup, "Toast Test: Help held")); held(4, 0);
+    // ... only one sign of the two: not held, the game's toast
+    mgrm[0x1464 + 12] = 1; t += 3.1; CHECK(ask(t, 0, "a", "b") == PH_TOAST_OK); p0 = g_popups; ft_tick(t);
+    CHECK(rdw(FREQ) == 1 && g_popups == p0); CHECK(hook(49)); ft_tick(t); mgrm[0x1464 + 12] = 0;
+    // ... the popup failed: dropped, said so
+    g_popup_rc = -1; t += 3.1; CHECK(ask(t, 0, "a", "b") == PH_TOAST_OK); ft_tick(t);
+    CHECK(g_ft.st == FT_FREE && rdw(FREQ) == 0 && strstr(g_lastlog, "popup failed")); g_popup_rc = 0;
+    // ... phoned/no_toast_popups: the game's toast as before (it plays later), no cap
+    touch("no_toast_popups", 1); CHECK(!ft_popups()); t += 3.1; CHECK(ask(t, 0, "a", "b") == PH_TOAST_OK); p0 = g_popups; ft_tick(t);
+    CHECK(rdw(FREQ) == 1 && g_popups == p0); CHECK(hook(50)); ft_tick(t);
+    touch("no_toast_popups", 0); held(12, 0); A[1].used = 0;
 
     // ---- turned off again while the game runs (cap and requests) ----
     touch("no_toasts", 1); CHECK(!ft_cap()); CHECK(ask(t + 5, 0, "a", "b") == PH_TOAST_OFF);
