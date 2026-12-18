@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Stopped apps now keep their icon on the home screen, and opening it starts the app again.** Apps that close when you leave them, like Gully Bird, now only do that when another app needs the slot ([#18](https://github.com/hadobedo/FruitBasket/pull/18), thanks rigid94)
+- App alerts that come in while you watch TV in the game now show as a PS5 notification, instead of all showing up at once when you stop watching ([#16](https://github.com/hadobedo/FruitBasket/pull/16), thanks rigid94)
+- Fixed FruityMusic's logo flashing for a moment when you open another app ([#17](https://github.com/hadobedo/FruitBasket/pull/17), thanks rigid94)
+
+### For developers
+
+- `close_on_exit` apps now keep running after the player leaves, until another app is waiting for a slot
+- `PH_CAP_TOAST_POPUP` says the host sends held-back toasts to a PS5 popup, so there's nothing to check in your app
+
 ## 0.3.3
 
 - **Fixed the game crashing when you load a save with [FruityMusic](https://github.com/hadobedo/FruityMusic)'s station on the radio wheel.** Update FruityMusic to 0.4.1 as well, then restart the game ([#14](https://github.com/hadobedo/FruitBasket/pull/14), thanks rigid94)
