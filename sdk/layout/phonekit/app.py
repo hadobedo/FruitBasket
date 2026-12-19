@@ -138,7 +138,7 @@ def needs_text(reqs):
 class App:
     def __init__(self, name, slug, glyph, card=False, card_art=None, card_controls=False, header_color='COLOR_THEME_ACCENT_PRIMARY',
                  background='COLOR_BACKGROUND_XDARK', icon=None, icon_corner=0.5, title=None, header_style=None, header_bg=None, header_text_color=None, header_items=None, footer_items=None, footer_height=0, about=None, about_label='About',
-                 version='0.1', requires=(), description='', depiction='', changes='', credits=(), credits_color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', credits_bg=None, tab_hotkey=False, depends=(), bar_items=None, bar_height=0, parents=None, single=True, no_credits=(), header=True, keep_circle=(), author='', game=None, close_on_exit=False):
+                 version='0.1', requires=(), description='', depiction='', changes='', credits=(), credits_color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', credits_bg=None, tab_hotkey=False, depends=(), bar_items=None, bar_height=0, parents=None, single=True, no_credits=(), header=True, keep_circle=(), author='', game=None, close_on_exit=False, focus_first=()):
         """name: shown under the grid entry and in the header (up to 47 bytes); slug: short id ([a-z0-9_], up to 23
         chars: payload name, /data/fruitbasket/apps/<slug>); glyph: the icon, one of framework.GLYPHS (texture names);
         card: show the home-screen card for this app (one app at a time has it: the first that asks). It shows the app's
@@ -167,7 +167,8 @@ class App:
         every app always has (FruitBasket 0.3.0 hosts; older ones keep it running); single: all pages in one screen, each a set
         of panels shown while ui.PAGE() is its index (a page change is a value write: no screen load, no flash; L1 / R1
         through the screen's tab control: the tab before / after, wrapping). Elements that come out the same on every
-        page (e.g. a tab bar whose highlight is bound to ui.PAGE()) are kept once and keep their focus across pages."""
+        page (e.g. a tab bar whose highlight is bound to ui.PAGE()) are kept once and keep their focus across pages.
+        focus_first: names of buttons a page starts on (a page without one: its first highlighted button)."""
         assert slug.replace('_', '').isalnum() and slug.lower() == slug and len(slug) < 24, slug
         assert len(name.encode()) < 48, name
         assert glyph in GLYPHS, 'glyph must be one of phonekit.framework.GLYPHS: %r' % glyph
@@ -189,6 +190,7 @@ class App:
         self.bar_items, self.bar_height = bar_items, bar_height
         self.parents, self.single = dict(parents or {}), single
         self.keep_circle = set(keep_circle)
+        self.focus_first = set(focus_first)   # names of buttons a page entered starts on (else its first highlighted one)
         self.circle_app = None   # circle_int(): an int path that turns page 0's Circle (leave the app) off while it's 1
         self.header = header   # False: no nav bar, the content takes the whole screen (a game; its own About / Back buttons)
         self.depends = list(depends)   # stores install these packages first (e.g. the payload this app controls)
@@ -505,7 +507,8 @@ class App:
                 bs = [ui.S('BindingSet', ui.S('LinkRequests'))]; el[3].insert(i, bs[0])
             return kid(bs[0], 'LinkRequests')[3]
         done = set(); shown_on = []        # pages whose entry focus is placed (content first, then the header)
-        def ix_focus(c, ix):
+        def is_first(x): return kids(x, 'Name') and re.sub(r'_P\d+$', '', text(kid(x, 'Name'))) in self.focus_first
+        def ix_focus(c, ix, pref=False):
             if all(p in done for p in ix): return False
             def lit(x): return bool(find([x], lambda m: m[1] == 'Path' and text(m) == '^.^.BehaviorSet.Behaviors.focusable.Focused'))
             def is_nav(x): return any(attr(b, 'type') == 'uiScreenNavigationBehavior' for bs in kids(x, 'BehaviorSet') for b in kids(kid(bs, 'Behaviors'), 'Item'))
@@ -521,7 +524,7 @@ class App:
                     ch = [x for x in kid(n, 'Children')[3] if x[0] == 'S' and x[1] == 'Item']
                     for j, x in enumerate(ch):
                         if hideable(x): continue
-                        if own(x) and lit(x): hit.append((n, j)); return
+                        if own(x) and lit(x) and (not pref or is_first(x)): hit.append((n, j)); return
                         walk(x)
                         if hit: return
                     return
@@ -554,8 +557,9 @@ class App:
                 for x in n[3]: walk(x, n[1] not in ('Behaviors', 'LinkRequests', 'BindingSet') and (element or n[1] == 'Children'))
             walk(c, True)
             # a page entered: its first highlighted button takes the selector (ui.focus_on_enter on the navigable it's a
-            # direct child of; a container or a button without a highlight took nothing)
-            if ix_focus(c, ix): pass
+            # direct child of; a container or a button without a highlight took nothing). Placed after every element is
+            # made (focus_q): one named in focus_first goes first, whatever its place on the page
+            focus_q.append((c, ix))
             has_vis = lambda e: any(text(kid(kid(x, 'MemberPath'), 'Path')) == 'Visible' for b in kids(e, 'BindingSet') for x in kids(kid(b, 'LinkRequests'), 'Item'))
             last = len(per) - 1        # (one compare per binding; a run from the first page or to the last needs one)
             conds = [(lo, None)] if lo == hi else [(lo, 'GREATER_EQUAL')] if hi == last else [(hi, 'LESS_EQUAL')] if lo == 0 \
@@ -568,7 +572,7 @@ class App:
             return c
         # an element the same on several pages: one copy, shown on those pages (every binding counts: a value with more
         # than MAX_BINDINGS crashes the game when it changes)
-        groups = {}
+        groups = {}; focus_q = []
         for i, ch in enumerate(per):
             seen = {}
             for c in ch:
@@ -588,6 +592,9 @@ class App:
                 if p_ == runs[-1][-1] + 1: runs[-1].append(p_)
                 else: runs.append([p_])
             for r in runs: c2 = per_page(copy.deepcopy(c), r); mid.append(c2); shown_on.append((c2, set(r)))
+        if self.focus_first:
+            for c, ix in focus_q: ix_focus(c, ix, pref=True)
+        for c, ix in focus_q: ix_focus(c, ix)
         allp = set(range(len(per)))
         rest = [c for c in every if not any(c is u for u in under)]
         # the header bar right over the pages' own backgrounds, under their titles and header buttons (with a background

@@ -113,6 +113,7 @@ if __name__ == '__main__':
 | `credits` | lines shown small and centred at the end of every page, e.g. `['Created by @me on X']`; `credits_color` sets their color |
 | `requires` | `[(what, where)]`: things the app needs, e.g. `[('MVFG', 'github.com/Swordpdf/ps5-mvfg')]`. While `app.c` reports one missing, the app shows a "Needs" screen listing them. |
 | `close_on_exit` | `True`: the app stops when the player leaves it and another app is waiting for a slot, so it doesn't hold one of the 8 app slots. Off by default. See [Closing when the player leaves](#closing-when-the-player-leaves). |
+| `focus_first` | Names of buttons a page starts on, e.g. `['BTN_PLAY']`. Without it a page starts on its first button (needs SDK 0.3.5). |
 | `keep_circle` | Pages where Circle stays with the app instead of going back, e.g. a game page that reads Circle with `phone_pad_state()`. The app leaves the page itself with `phone_page()` (needs FruitBasket 0.2.5). |
 | `circle_int()` | Single-page apps: an int (`INT_CIRCLE_APP`) that turns Circle's "leave the app" off while it's 1, so the app can read Circle with `phone_pad_state()` and go back a step itself. Set it back to 0 wherever there's nothing to go back to. React Native: `screen(app, circle=True)`. |
 

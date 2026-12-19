@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.5
+
+- Nothing new on the phone. This one is for app makers, and [FruityMusic](https://github.com/hadobedo/FruityMusic) 0.5.1 is built on it
+
+### For developers
+
+- `App(focus_first=['BTN_...'])` picks the button a page starts on, instead of the first one on the page. FruityMusic uses it to start on Play/Pause
+
 ## 0.3.4
 
 - **Fixed the game crashing when a car's radio is on [FruityMusic](https://github.com/hadobedo/FruityMusic)'s station.** Update FruityMusic to 0.5.0 as well ([#19](https://github.com/hadobedo/FruitBasket/pull/19), thanks rigid94)
