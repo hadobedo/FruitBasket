@@ -11,6 +11,7 @@
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include "emoji_text.h"   // (client.c's cut() takes emoji out)
 #include "proto.h"
 #include "capacity.h"
 #define NAPPS CAP_TABLE

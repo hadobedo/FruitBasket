@@ -19,6 +19,7 @@
 #include "proto.h"
 #include "audio_proto.h"
 #include "phone.h"
+#include "emoji_text.h"
 #include "pad_input.h"
 #include "fbcode.h"
 #include "fbnotify.h"
@@ -266,6 +267,9 @@ static int toast_status(int st) {   // fb_toast_ex's answer -> PHONE_TOAST_*
     return st == FB_TOAST_OLDHOST ? PHONE_TOAST_OFF : PHONE_TOAST_NOHOST;
 }
 static int toast_send(unsigned flags, const char *a, const char *b) {
+    char ea[512], eb[512];   // (without emoji: the game's toast font draws them as boxes)
+    if (fb_emoji_any(a)) a = fb_emoji_strip(a, ea, sizeof ea);
+    if (fb_emoji_any(b)) b = fb_emoji_strip(b, eb, sizeof eb);
     if ((!a || !*a) && (!b || !*b)) return PHONE_TOAST_BAD;
     if (!g_capsknown || !(g_caps & PH_CAP_TOAST)) return PHONE_TOAST_OFF;
     int st = toast_status(fb_toast_ex(APP_SLUG, flags, a, b, 0));
@@ -294,6 +298,7 @@ void phone_card_show(int on) { if (g_cshow == !!on) return; g_cshow = !!on; g_cd
 void phone_int(int i, int32_t v) { if (i < 0 || i >= PHONE_INTS || g_iv[i] == v) return; g_iv[i] = v; g_idirty[i] = 1; }
 void phone_text(int i, const char *s) {
     if (i < 0 || i >= PHONE_TEXTS) return;
+    char e[PH_TEXTLEN * 2]; if (fb_emoji_any(s)) s = fb_emoji_strip(s, e, sizeof e);   // (emoji_text.h: boxes in game)
     char b[PH_TEXTLEN]; memset(b, 0, sizeof b); size_t n = strlen(s);
     if (n > sizeof b - 1) { n = sizeof b - 1; while (n && ((uint8_t)s[n] & 0xc0) == 0x80) n--; }   // cut at a character
     memcpy(b, s, n);
@@ -303,7 +308,8 @@ static int g_reg, g_live, g_focused, g_shown, g_screen_ok; static uint32_t g_tok
 // ---- list rows (ui.list_view): the latest of each row, sent when changed once the host has PH_CAP_ROWS ----
 static struct { int32_t icon, value; char text[2][PH_ROWTEXT]; uint8_t set, dirty; } g_lrow[PH_ROWS_MAX];
 static uint32_t g_lcount, g_lfseq; static int32_t g_lfocus = -1; static uint8_t g_ldirty = 1;
-static void cut(char *b, size_t n, const char *s) {   // s into b (n bytes with the NUL), cut at a character boundary
+static void cut(char *b, size_t n, const char *s) {   // s into b (n bytes with the NUL), cut at a character boundary, no emoji
+    char e[PH_ROWTEXT * 2]; if (fb_emoji_any(s)) s = fb_emoji_strip(s, e, sizeof e);
     size_t k = s ? strlen(s) : 0; memset(b, 0, n);
     if (k > n - 1) { k = n - 1; while (k && ((uint8_t)s[k] & 0xc0) == 0x80) k--; }
     if (k) memcpy(b, s, k);
