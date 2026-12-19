@@ -21,6 +21,7 @@ _SLOT_PATH = 'FruitBasketNamed.'
 MAX_EVENTS = 0x60    # proto.h PH_MAXEV_ALL (past 32: FruitBasket 0.2)
 EXT_VERSION = '0.2.0'   # the host with PH_CAP_EXT
 ROWS_VERSION = '0.2.9'  # the host with PH_CAP_ROWS (ui.list_view)
+V036_VERSION = '0.3.6'  # the host with PH_CAP_V036 (ui.HOST_NEEDS: list Left / Right, tab keys)
 TAKE_FLAG_ON_COLUMNS = True
 FOCUS_NONE = 63      # setFocus's index on the host's FPAGE_NONE (past the children: no focus to take)
 def _binding_limit(t, what='the screen', warn=False):
@@ -138,7 +139,7 @@ def needs_text(reqs):
 class App:
     def __init__(self, name, slug, glyph, card=False, card_art=None, card_controls=False, header_color='COLOR_THEME_ACCENT_PRIMARY',
                  background='COLOR_BACKGROUND_XDARK', icon=None, icon_corner=0.5, title=None, header_style=None, header_bg=None, header_text_color=None, header_items=None, footer_items=None, footer_height=0, about=None, about_label='About',
-                 version='0.1', requires=(), description='', depiction='', changes='', credits=(), credits_color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', credits_bg=None, tab_hotkey=False, depends=(), bar_items=None, bar_height=0, parents=None, single=True, no_credits=(), header=True, keep_circle=(), author='', game=None, close_on_exit=False, focus_first=()):
+                 version='0.1', requires=(), description='', depiction='', changes='', credits=(), credits_color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', credits_bg=None, tab_hotkey=False, depends=(), bar_items=None, bar_height=0, parents=None, single=True, no_credits=(), header=True, keep_circle=(), author='', game=None, close_on_exit=False, focus_first=(), tab_keys=False, replaces=()):
         """name: shown under the grid entry and in the header (up to 47 bytes); slug: short id ([a-z0-9_], up to 23
         chars: payload name, /data/fruitbasket/apps/<slug>); glyph: the icon, one of framework.GLYPHS (texture names);
         card: show the home-screen card for this app (one app at a time has it: the first that asks). It shows the app's
@@ -186,7 +187,7 @@ class App:
         self.credit_lines = [list(c) for c in credits] if credits and isinstance(credits[0], list) else ([list(credits)] if credits else [])
         self.credits_h = CREDITS_H + (len(self.credit_lines) - 1) * CREDIT_LINE_H if self.credit_lines else 0
         self.no_credits = set(no_credits)
-        self.tab_hotkey = tab_hotkey
+        self.tab_hotkey = tab_hotkey; self.tab_keys = tab_keys; self.host_version = None
         self.bar_items, self.bar_height = bar_items, bar_height
         self.parents, self.single = dict(parents or {}), single
         self.keep_circle = set(keep_circle)
@@ -194,6 +195,7 @@ class App:
         self.circle_app = None   # circle_int(): an int path that turns page 0's Circle (leave the app) off while it's 1
         self.header = header   # False: no nav bar, the content takes the whole screen (a game; its own About / Back buttons)
         self.depends = list(depends)   # stores install these packages first (e.g. the payload this app controls)
+        self.replaces = list(replaces)   # apps this one takes the place of: stores offer it as their update, then remove them
         assert version and len(version) < 16 and '"' not in version, version
         self.version, self.requires = version, [tuple(r) for r in requires]
         self.description, self.depiction, self.changes = description, depiction, changes
@@ -337,23 +339,27 @@ class App:
                                      ui.label('TXT_Back', label, 'WIDGET_SUBHEADER_TEXT', ui.CENTER(), color=color or self.header_text_color, size=size)],
                         ui.LP(180, 80, ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(8, 0, 0, 0)), ui.page_link(0, self.current_page))
 
-    def credits_row(self, size=24, color=None, center=False, line=0, top=None, col0=0):
+    def credits_row(self, size=24, color=None, center=False, line=0, top=None, col0=0, left=40, upto=None, caps=None, right0=False, logo_size=None):
         """The credits as one row (credits_strip's content; also for an app's own header): each label and logo at a
         fixed width from its text (labels sized by content were cut to "..." in a horizontal stack). line: which line
         of several; top: its offset from the strip's top (several lines), else centred; col0: the first label's width (the
-        same on every line: the logos after it line up)."""
+        same on every line: the logos after it line up); left: its margin from the left; upto: only the line's first
+        items (a short space: e.g. the X handle without the GitHub one); caps: in capitals (default: unless centred);
+        right0: the first label's text at the right of its col0 width (its logos and handles start in one column on every
+        line); logo_size: the logos' text size, when lines of different sizes should line them up."""
         c, items, x, H = color or self.credits_color, [], 0, int(size * 1.4)
         sfx = '_%d' % line if line else ''
-        for i, it in enumerate(self.credit_lines[line] if self.credit_lines else []):
+        for i, it in enumerate((self.credit_lines[line] if self.credit_lines else [])[:upto]):
             logo, t = it if isinstance(it, tuple) else (None, it)
             x += 14 if i else 0
             if logo:
-                tex = self.picture(credit_logo(logo), 128, fit=True, tex=picture.SHARED[logo]); L = int(size * 1.1)
+                tex = self.picture(credit_logo(logo), 128, fit=True, tex=picture.SHARED[logo]); L = int((logo_size or size) * 1.1)
                 items.append(ui.image('IMG_Credit%d%s' % (i, sfx), tex, ui.LP(L, L, ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(x, 0, 0, 0)), color=c)); x += L + 8
-            t = t.upper() if not center else t; w = max(int(text_w(t, size)) + 8, col0 if i == 0 else 0)
-            items.append(ui.label('TXT_Credit%d%s' % (i, sfx), t, 'WIDGET_SUBHEADER_TEXT', ui.LP(w, ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(x, 0, 0, 0)), color=c, size=size)); x += w
-        lp = ui.LP(x, H, ha='HALIGN_LEFT', va='VALIGN_TOP', m=(40, top, 0, 0)) if top is not None else \
-             ui.LP(x, H, ha='HALIGN_CENTER' if center else 'HALIGN_LEFT', va='VALIGN_CENTER', m=None if center else (40, 0, 0, 0))
+            t = t.upper() if (not center if caps is None else caps) else t; w = max(int(text_w(t, size)) + 8, col0 if i == 0 else 0)
+            items.append(ui.label('TXT_Credit%d%s' % (i, sfx), t, 'WIDGET_SUBHEADER_TEXT', ui.LP(w, ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(x, 0, 0, 0)), color=c, size=size,
+                                  halign='RIGHT' if right0 and i == 0 else None)); x += w
+        lp = ui.LP(x, H, ha='HALIGN_LEFT', va='VALIGN_TOP', m=(left, top, 0, 0)) if top is not None else \
+             ui.LP(x, H, ha='HALIGN_CENTER' if center else 'HALIGN_LEFT', va='VALIGN_CENTER', m=None if center else (left, 0, 0, 0))
         return ui.panel('PAN_CreditsRow' + sfx, items, lp)
     def credits_strip(self):
         """The credits: one slim line pinned above the footer (tab bar), e.g. MADE BY [X] @NICKS_WORKS  [GitHub] HADOBEDO.
@@ -695,7 +701,7 @@ class App:
         limit = ui.VPAGES if self.single else ui.NPAGES
         if len(pl) > limit:
             raise ValueError('at most %d pages' % limit)
-        ui.EXT.clear()
+        ui.EXT.clear(); ui.HOST_NEEDS.clear()
         if len(pl) > ui.NPAGES: ui.EXT.add('%d pages' % len(pl))
         ui.PAGE_MAP.clear(); ui.PAGE_MAP.update({n: i for i, (n, _) in enumerate(pl)})
         self.root_tag = ''
@@ -763,17 +769,21 @@ class App:
 
     def _host_requirement(self):
         rows = any(ui.ROWS.values())
-        if not ui.EXT and not rows:
+        if self.tab_keys: ui.HOST_NEEDS['L1 / R1 to the app'] = V036_VERSION
+        if not ui.EXT and not rows and not ui.HOST_NEEDS:
             print('host: any supported FruitBasket version')
             return None
-        version = ROWS_VERSION if rows else EXT_VERSION
-        print('needs FruitBasket %s: %s' % (version, ', '.join(sorted(ui.EXT) + (['a list'] if rows else []))))
+        version = max([ROWS_VERSION if rows else EXT_VERSION] + list(ui.HOST_NEEDS.values()), key=lambda v: [int(x) for x in v.split('.')])
+        print('needs FruitBasket %s: %s' % (version, ', '.join(sorted(ui.EXT) + (['a list'] if rows else []) + sorted(ui.HOST_NEEDS))))
         return version
+    def _host_caps(self):
+        v = self.host_version or EXT_VERSION; n = [int(x) for x in v.split('.')]
+        return 'PH_CAP_EXT' + (' | PH_CAP_ROWS' if any(ui.ROWS.values()) else '') + (' | PH_CAP_V036' if n >= [0, 3, 6] else '')
 
     def _app_json(self, path):
         json.dump({'name': self.name, 'slug': self.slug, 'version': self.version, 'fruitbasket': FB_VERSION, 'sdk': FB_SDK_VERSION,
                    'description': self.description, **({'depiction': self.depiction} if self.depiction else {}), 'changes': self.changes, **({'author': self.author} if self.author else {}),
-                   'requires': [{'name': a, 'url': b} for a, b in self.requires], 'depends': self.depends, **({'game': self.game} if self.game else {})}, open(path, 'w'), indent=1)
+                   'requires': [{'name': a, 'url': b} for a, b in self.requires], 'depends': self.depends, **({'replaces': self.replaces} if self.replaces else {}), **({'host': self.host_version} if self.host_version else {}), **({'game': self.game} if self.game else {})}, open(path, 'w'), indent=1)
 
     # ---- build ----
     def build(self, out):
@@ -790,7 +800,7 @@ class App:
         bs = self._pages_bytes(normal, out, '')
         bv = self._pages_bytes(variant, out, '_v1')
         b = b''.join(bs); vb = b''.join(bv) or b'\0'
-        v = self._host_requirement()
+        v = self._host_requirement(); self.host_version = v
         self.req_host = -1
         if v:
             self.req_host = len(self.requires); self.requires.append(('FruitBasket %s' % v, 'github.com/hadobedo/FruitBasket'))
@@ -830,14 +840,16 @@ class App:
         L.append('__attribute__((unused)) static const char *const APP_REQS[%d][2] = {%s};   // (the Needs screen: name, where)' % (max(len(self.requires), 1),
                  ', '.join('{%s, %s}' % (q(a), q(b)) for a, b in self.requires) or '{0}'))
         L.append('#define APP_HAS_REQS 1')
-        L.append('#define APP_REQ_HOST %d   // requirement index of FruitBasket %s (APP_HOST_CAPS), -1: any host' % (self.req_host, ROWS_VERSION if any(ui.ROWS.values()) else EXT_VERSION))
-        L.append('#define APP_HOST_CAPS (PH_CAP_EXT%s)   // what that host has' % (' | PH_CAP_ROWS' if any(ui.ROWS.values()) else ''))
+        L.append('#define APP_REQ_HOST %d   // requirement index of FruitBasket %s (APP_HOST_CAPS), -1: any host' % (self.req_host, self.host_version or EXT_VERSION))
+        L.append('#define APP_HOST_CAPS (%s)   // what that host has' % self._host_caps())
+        L.append('#define APP_HOST_VERSION "%s"   // the FruitBasket it needs (the Needs screen: installed, waiting for a restart?)' % (self.host_version or ''))
         L.append('#define APP_HAS_LIST %d   // ui.list_view: the client sends its rows (phone_list_*)' % bool(ui.ROWS))
         if self.game: L.append('#define APP_GAME %s   // App(game=...): the build phone_game_write() is for' % q(self.game))
         L.append('#define APP_REQ_GAME %d   // requirement index of that game build, -1: none' % self.req_game)
         L.append('#define APP_TAGGED 1   // its screens\' root names carry the build (host: a new build shows at once)')
         L.append('#define APP_CLOSE_ON_EXIT %d   // App(close_on_exit=True): leaving the app stops it (client.c PHONE_CLOSE_ON_EXIT)' % self.close_on_exit)
         L.append('#define APP_TABS %d' % (0 if not self.tab_hotkey else 3 if self.tab_hotkey is True else self.tab_hotkey))
+        L.append('#define APP_TAB_KEYS %d   // App(tab_keys=True): L1 / R1 come as PHONE_EV_TAB_L1 / _R1' % bool(self.tab_keys))
         L.append('__attribute__((unused)) static const struct { int ev; const char *url; } APP_LINKS[%d] = {%s};' % (max(len(ui.LINKS), 1),
                  ', '.join('{EV_LINK%d, %s}' % (i, q(u)) for i, u in enumerate(ui.LINKS)) or '{-1, 0}'))
         L += ['#define PIC_%s %d   // phone_picture(): %d x %d BC7, %d bytes' % (n.upper(), i, picture.POOL[self.pictures[i][0]][0], picture.POOL[self.pictures[i][0]][1],

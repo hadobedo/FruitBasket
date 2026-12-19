@@ -34,6 +34,8 @@ enum { PHONE_EV_CARD_PREV = 0xF0, PHONE_EV_CARD_PLAYPAUSE, PHONE_EV_CARD_NEXT };
 #define PHONE_EV_SHOWN  0xF4           // event: the app's screen came on the phone (phone_shown(); FruitBasket 0.2.4 hosts)
 #define PHONE_EV_HIDDEN 0xF5           // event: it went away (home screen, another app, the game's phone gone): stop live work
 #define PHONE_EV_PAGE(n) (0xE0 + (n))
+#define PHONE_EV_TAB_L1 0xF6               // L1 / R1 in an App(tab_keys=True) app: switch your own tabs (FruitBasket 0.3.6)
+#define PHONE_EV_TAB_R1 0xF7
 #define PHONE_EV_LEFT 0x80             // ev = PHONE_EV_LEFT | i: Left on an adjustable row (ui.adjustable) of event i;
 #define PHONE_EV_IS_LEFT(ev) ((ev) >= 0x80 && (ev) < 0xE0)   // Right / Cross give plain i   // event: page n (0 = the first screen) was put on screen (e.g. fill its list)
 
@@ -176,9 +178,12 @@ int phone_syms_ready(void);                // 1 once phoned has checked this gam
 #define PHONE_ROWS_MAX 32
 #define PHONE_EV_ROW(i)        (0x100 + (i))   // event: Cross on row i
 #define PHONE_EV_ROW_FOCUS(i)  (0x140 + (i))   // event: row i got the selector (ui.list_view(focus_events=True))
+#define PHONE_EV_ROW_LEFT(i)   (0x180 + (i))   // event: Left on row i (ui.list_view(adjust=True); Right gives PHONE_EV_ROW(i), as Cross.
+                                               // FruitBasket before 0.3.6 sends Left as PHONE_EV_ROW(i) too)
 #define PHONE_EV_IS_ROW(ev)        ((ev) >= 0x100 && (ev) < 0x100 + PHONE_ROWS_MAX)
 #define PHONE_EV_IS_ROW_FOCUS(ev)  ((ev) >= 0x140 && (ev) < 0x140 + PHONE_ROWS_MAX)
-#define PHONE_EV_ROW_OF(ev)    ((ev) & 0x3f)   // the row of either
+#define PHONE_EV_IS_ROW_LEFT(ev)   ((ev) >= 0x180 && (ev) < 0x180 + PHONE_ROWS_MAX)
+#define PHONE_EV_ROW_OF(ev)    ((ev) & 0x3f)   // the row of any of them
 void phone_list_count(int list, int count);   // rows 0..count-1 show, the rest are hidden (list: 0)
 void phone_list_row(int list, int row, int icon, const char *title, const char *subtitle);   // icon: 0 none, i: the
                                            // list's icons[i - 1] (layout.py); texts up to 255 bytes (cut at a character)

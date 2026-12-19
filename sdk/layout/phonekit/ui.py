@@ -14,6 +14,7 @@ MODELS = ['PhoneApp', 'PhoneAppUI']   # the host's model names (framework.MODELS
                                       # App() (e.g. STATE = INT(2) at the top of a layout) must not name a placeholder
 _FIELDS = [(0, '_widgetHeaderText'), (0, '_widgetSubheaderText'), (1, '_widgetHeaderText')]
 _TFIELDS = [(0, '_widgetHeaderRawText'), (0, '_widgetSubheaderRawText'), (1, '_widgetHeaderRawText')]
+HOST_NEEDS = {}   # what this build uses that needs a newer FruitBasket: feature -> version (App.build: the highest is required)
 EXT = set()   # what this build uses that needs a FruitBasket 0.2 host (PH_CAP_EXT): App.build adds its requirement
 _XINT = ['PhoneExt._widgetSubheaderText', 'PhoneExt2._widgetHeaderText', 'PhoneExt2._widgetSubheaderText']   # ints 4..6 (host slots 11..13)
 _XTEXT = ['PhoneExt._widgetHeaderRawText', 'PhoneExt._widgetSubheaderRawText', 'PhoneExt2._widgetHeaderRawText', 'PhoneExt2._widgetSubheaderRawText']   # texts 6..9
@@ -140,6 +141,12 @@ def nav(flags='NAV_FLAGS_RAYCAST'):
     Up / Down step through it; NAV_FLAGS_NONE is not the same); RAYCAST = by position (only reaches navigables and
     direct focusables)."""
     return ITEM('uiScreenNavigationBehavior', V('Name', 'navigable'), *([S('NavData', V('Flags', flags))] if flags else []))
+def scroll_stop(name, item):
+    """`item` (a picture, a title: nothing to press) as a stop for the selector, without a highlight: Up from the
+    first button under it scrolls the page back to its top, to show it (else the scroll stops at that button, and Up
+    goes on to the header). Put it in the page's column as is (its own navigable: a bare focusable beside navigable
+    groups was skipped)."""
+    return stack(name, [panel(name + '_F', [item], LP(), [focusable()])], LP(), padding=0, behaviors=[nav(None)])
 def row_nav(restore=False):
     """Behavior for a horizontal stack of buttons: Left/Right move between them (wrapping). restore=True: entering the
     row from outside lands on the child that had focus last (or the one set_focus() names) instead of the first."""
@@ -374,12 +381,22 @@ def _invert_alpha(b):
         if n[0] == 'A' and n[1] in ('value', 'Default') and n[2] == 0x10: n[3] = struct.pack('<q', 100 - struct.unpack('<q', n[3])[0])
         elif n[0] == 'S': [walk(c) for c in n[3]]
     walk(b)
+def focus_event(name):
+    """Behavior: the element getting the selector posts app event `name` (FB_TABF / FB_LINKF: the host's, below)."""
+    return ITEM('uiFocusedScriptEventBehavior', V('Name', 'focusEv'), V('EventChannel', 'CELLPHONE'), V('HashParameter', event(name)))
+def tab_link(n):
+    """page_link for a tab bar's tab: Cross shows page n and the selector stays on the tab bar, so Left / Right go on
+    through the tabs until Up leaves it (FruitBasket 0.3.6: the tab's focus posts FB_TABF, any other page link's
+    FB_LINKF, and the host moves the selector into a page only when it was opened from elsewhere; an older host
+    hands both to the app as events it can ignore, and moves it every time)."""
+    if not SINGLE: return page_link(n)
+    return [focusable(), selectable(goto(n)), focus_event('FB_TABF')]
 def page_link(n, current=None):
     """Behaviors for an element that opens page n: focusable, focus -> PAGE_<n>, Cross -> the launcher link that loads
     it (page 0 = back to the app's first screen, kept loaded by the app state). current: the page being built
     (a link to it is just focusable: Home is loaded once, a page can't open itself)."""
     from .game import flowop
-    if SINGLE: return [focusable(), selectable(goto(n))]   # one screen: the host shows page n (the same on every page)
+    if SINGLE: return [focusable(), selectable(goto(n)), focus_event('FB_LINKF')]   # one screen: the host shows page n (the same on every page)
     if n == current: return [focusable()]
     target = goto(n)
     sel = ITEM('uiScreenSelectableBehavior', V('Name', 'selectable'), V('Flags', 'OP_TRIGGER_FLAGS_ON_SELECT'),
@@ -423,7 +440,7 @@ def _row_value(kind, path, vmax, color, size, w):
 def list_view(name, rows=16, icons=(), value=None, value_max=999, chevron=True, subtitle=True, w=800, row_h=None, gap=8,
               empty=None, focus_events=True, required=True, size=36, sub_size=28, title_color='COLOR_PURE_WHITE',
               sub_color='COLOR_TEXT_LIGHT_EMPHASIS_LOW', value_color='COLOR_TEXT_LIGHT_EMPHASIS_MEDIUM', bg='COLOR_GRAY_XXDARK',
-              focus_bg='COLOR_GRAY_XDARK', row=None, lp=None):
+              focus_bg='COLOR_GRAY_XDARK', row=None, lp=None, adjust=False, bg_alpha=None, focus_alpha=None, radius=20, looks=None):
     """A list the app fills from C: `rows` (1..32) rows in a column the D-pad steps through, inside the page's scroll
     viewer (it follows the selector). Each row: an icon, a title, a second line (subtitle=False: none), a value and a
     chevron. app.c: phone_list_count(0, n) shows rows 0..n-1, phone_list_row(0, i, icon, title, subtitle) sets one
@@ -434,18 +451,25 @@ def list_view(name, rows=16, icons=(), value=None, value_max=999, chevron=True, 
     empty: a text shown while there are no rows. row: your own row content, a function of RowPaths (r.title,
     r.subtitle, r.icon, r.value: paths for bind_text / bind_if / ...) returning the elements drawn in the row (the row
     itself, its focus, events and hiding stay list_view's).
+    adjust=True: D-pad Left on a row sends PHONE_EV_ROW_LEFT(i) and Right PHONE_EV_ROW(i) (as Cross), for settings
+    rows that step a value (FruitBasket 0.3.6 hosts; an older one sends Left as PHONE_EV_ROW(i) too).
+    bg / focus_bg: a row's fill and its fill while focused (bg_alpha / focus_alpha: 0..100, see-through), radius their
+    corners.
+    looks=[(h, lo, hi, row_fn), ...]: rows of different heights. A row whose icon is lo..hi is h tall and drawn by
+    row_fn(r) (as row=); the row sizes to the look that shows (for section titles, rows with a longer text, ...).
     The rows are the host's (PhoneRow0..31, shared by every app: the app on screen has them), so an app has one list.
     It needs FruitBasket 0.2.9: the build adds that requirement (an older host, or one with lists off, shows the app's
     Needs screen). required=False: no requirement; app.c checks phone_lists_supported() and shows something else."""
     assert 1 <= rows <= ROWS_MAX, 'list_view: 1..%d rows' % ROWS_MAX
     assert not ROWS or name in ROWS, 'one list_view per app (the rows are shared): %s and %s' % (next(iter(ROWS)), name)
     ROWS[name] = required
+    if adjust: HOST_NEEDS['list Left / Right'] = '0.3.6'   # (an older host sends Left as Right)
     row_h = row_h or (112 if subtitle else 88)
     vw = {'number': 120, 'time': 120, 'meter': 140}.get(value, 0)
     out = []
     for i in range(rows):
         r = RowPaths(i)
-        kids = [rect('RECT_Bg', color=bg, radius=20, lp=FILL()), rect('RECT_Hi', color=focus_bg, radius=20, lp=FILL(), binding=focus_binding())]
+        kids = [rect('RECT_Bg', color=bg, radius=radius, lp=FILL(), alpha=bg_alpha), rect('RECT_Hi', color=focus_bg, radius=radius, lp=FILL(), alpha=focus_alpha, binding=focus_binding())]
         if row: kids += row(r)
         else:
             x, right = 28, 28
@@ -465,11 +489,19 @@ def list_view(name, rows=16, icons=(), value=None, value_max=999, chevron=True, 
             if subtitle:
                 kids.append(label('TXT_Sub', ' ', 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_STRETCH', va='VALIGN_TOP', m=(x, row_h // 2 + 2, right, 0)),
                                   color=sub_color, size=sub_size, binding=bind_text(r.subtitle), ellipsis=True))
-        beh = [focusable(), selectable('PHONE_ROW_%d' % i)]
+        beh = [focusable(), selectable('PHONE_ROW_%d' % i)] + ([adjustable('PHONE_ROW_%d' % i)] if adjust else [])
         if focus_events: beh.append(ITEM('uiFocusedScriptEventBehavior', V('Name', 'focus'), V('EventChannel', 'CELLPHONE'), V('HashParameter', 'PHONE_ROWF_%d' % i)))
         # hidden until the host says the row shows (icon int > 0): Visible, never alpha (a hidden row must not take the
         # selector), and hidden from the start (no row models yet: nothing shows)
-        p = panel('%s_R%d' % (name, i), kids, LP(w, row_h, ha='HALIGN_CENTER'), beh, binding=bind_if('Visible', r.icon, 0, op='GREATER'))
+        if looks:   # one panel sized by the look that shows (a hidden child takes no room), so its focus fill stays a child
+            def look(k, h, lo, hi, fn):
+                if lo == hi: return panel('PAN_Look%d' % k, fn(r), LP(w, h), binding=bind_if('Visible', r.icon, lo + 1))
+                inner = panel('PAN_Look%d' % k, fn(r), LP(w, h), binding=bind_if('Visible', r.icon, hi + 1, op='LESS_EQUAL'))
+                return panel('PAN_In%d' % k, [inner], LP(w), binding=bind_if('Visible', r.icon, lo + 1, op='GREATER_EQUAL'))
+            p = panel('%s_R%d' % (name, i), kids[:2] + [look(k, *l) for k, l in enumerate(looks)], LP(w, ha='HALIGN_CENTER'), beh,
+                      binding=bind_if('Visible', r.icon, 0, op='GREATER'))
+        else:
+            p = panel('%s_R%d' % (name, i), kids, LP(w, row_h, ha='HALIGN_CENTER'), beh, binding=bind_if('Visible', r.icon, 0, op='GREATER'))
         _set_bool(p, 'Visible', False); out.append(p)
     sf = ITEM('uiSetFocusOnNavigableBehavior', V('Name', 'listFocus'))
     col = stack(name, out, lp or LP(), padding=gap, behaviors=[nav(None), sf], binding=bind('BehaviorSet.Behaviors.listFocus.FocusIndex', LIST_FOCUS()))

@@ -404,7 +404,7 @@ struct app {
     uint32_t fallback;   // original tile id while the owned icon isn't ready
                          // the home screen was built (an image looked up before its texture exists stays blank)
     int ghost;                             // stopped, kept on the home screen: tile, icon, last screen and values, no process (ghost_keep)
-    int close_exit; double left, idle;   // PH_REG2_CLOSE_ON_EXIT; when the player left it (close_tick: capacity.h cap_close_due); idle: left, kept running while no app waits (cap_idle_close)
+    int close_exit, tab_keys; double left, idle;   // PH_REG2_CLOSE_ON_EXIT; when the player left it (close_tick: capacity.h cap_close_due); idle: left, kept running while no app waits (cap_idle_close)
     int npics; struct pic {
         uint32_t crc; uint8_t icon, legacy;   // static home icon: no borrowed texture when key is zero
         uint8_t *still;   // live page: the registered image while data holds frames (orig is the game's)
@@ -1346,12 +1346,16 @@ static int rows_event(const uint32_t e4[4]) {   // a list row's Cross or focus: 
     int ev = -1, row = 0;
     for (int i = 0; i < PH_ROWS_MAX && ev < 0; i++) {
         if (e4[1] == EV_FOCUS && e4[2] == g_rowfh[i]) { ev = PH_EV_ROW_FOCUS; row = i; }
-        else if (e4[1] == g_rowh[i] || e4[2] == g_rowh[i] || e4[3] == g_rowh[i]) { ev = PH_EV_ROW; row = i; }
+        else if (e4[1] == g_rowh[i] || e4[2] == g_rowh[i] || e4[3] == g_rowh[i]) {
+            // list_view(adjust=True): Left / Right post the row's event with the step in another word (as ui.adjustable
+            // buttons, below): a negative step is Left; Right and Cross are the row's Cross
+            int neg = 0; for (int w = 1; w < 4; w++) if (e4[w] != g_rowh[i] && (int32_t)e4[w] < 0 && (int32_t)e4[w] >= -16) neg = 1;
+            ev = neg ? PH_EV_ROW_LEFT : PH_EV_ROW; row = i; }
     }
     if (ev < 0) return 0;
     struct app *a = g_active >= 0 && A[g_active].used ? &A[g_active] : NULL;
     if (a && g_ar[g_active].has && g_ar[g_active].token == a->token) {
-        L("list row %d %s %s", row, ev == PH_EV_ROW ? "->" : "focused:", a->slug);
+        L("list row %d %s %s", row, ev == PH_EV_ROW ? "->" : ev == PH_EV_ROW_LEFT ? "left ->" : "focused:", a->slug);
         row_event_send(a, ev, row);
     }
     return 1;
@@ -1835,7 +1839,7 @@ static void pics_shown_tick(void) {   // (pic_tick painted new pixels of these a
 static void reply(struct app *a,const struct sockaddr_in *to, int type, const char *slug, uint32_t token) {
     struct ph_ack m; memset(&m, 0, sizeof m);
     m.h.type = type; m.h.ver = PH_VER; m.h.len = sizeof m; m.h.token = token; strncpy(m.h.slug, slug, sizeof m.h.slug - 1);
-    m.caps = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE | PH_CAP_COMMIT | PH_CAP_COMMIT_64K | PH_CAP_NATIVE | PH_CAP_HOOKW | PH_CAP_PICS_SHOWN; m.game = g_pid > 0 ? g_pid : 0;
+    m.caps = PH_CAP_EXT | PH_CAP_SHOWN | PH_CAP_LIVE | PH_CAP_COMMIT | PH_CAP_COMMIT_64K | PH_CAP_NATIVE | PH_CAP_HOOKW | PH_CAP_PICS_SHOWN | PH_CAP_V036; m.game = g_pid > 0 ? g_pid : 0;
     {   // app audio: the mixer is there and carries this app's slot (a v4 mixer: slots 0..7 only)
         unsigned av = audio_host_version(phone_now());
         if (av == AUDIO_VERSION_V5) m.caps |= PH_CAP_AUDIO;
@@ -3133,6 +3137,7 @@ static void net_poll(double t) {
             a->token = m.h.token; a->addr = from; a->heard = t; a->glyph = m.r.glyph; a->nev = m.r.nev; a->card = m.r.card; a->card_art = m.r.card_art <= NGLYPHS ? m.r.card_art : 0; a->build = m.r.build; a->tagged = !!(m.r.flags & PH_REG_TAGGED); memcpy(a->ev, m.r.ev, sizeof m.r.ev);
             if (n >= (ssize_t)sizeof(struct ph_reg)) { memcpy(a->version, m.r.version, sizeof a->version); a->version[sizeof a->version - 1] = 0; }
             a->close_exit = n >= (ssize_t)offsetof(struct ph_reg, version) && (m.r.flags2 & PH_REG2_CLOSE_ON_EXIT) && strcmp(a->slug, APP_FB);   // (never the store)
+            a->tab_keys = n >= (ssize_t)offsetof(struct ph_reg, version) && (m.r.flags2 & PH_REG2_TAB_KEYS);
             if (n >= (ssize_t)offsetof(struct ph_reg, version) && m.r.nev == PH_MAXEV && m.r.nev_ext <= PH_MAXEV_ALL - PH_MAXEV) {   // events 32..
                 memcpy(a->ev + PH_MAXEV, m.r.ev_ext, m.r.nev_ext * 4); a->nev = PH_MAXEV + m.r.nev_ext; }
             a->id = 0x1000 + (uint32_t)a->glyph * 0x40 + (uint32_t)k;   // the framework tile shows glyph (id - 0x1000) / 0x40
@@ -3421,10 +3426,11 @@ static void grid_focus(const uint32_t e4[4]) {   // home grid focus: one of ours
 #define TAB_L1 0xd4e9057du
 #define FDELAY 0.05
 static double g_ftime = -1; static int g_fphase;
+static int g_ontab;   // the selector is on the tab bar (ui.tab_link's FB_TABF; FB_LINKF, a list row: elsewhere): a page it opens keeps it there
 static void vpage_set(int n, const char *why) {
     if (g_active < 0) return;
     if (n < A[g_active].tabs) g_vtab = n;
-    set_int(8, n); set_int(10, n); g_ftime = phone_now() + FDELAY; g_fphase = 0;
+    set_int(8, n); set_int(10, n); g_ftime = g_ontab ? -1 : phone_now() + FDELAY; g_fphase = 0;
     if (n != g_vpage) { g_vpage = n; L("page %d of %s (%s)", n, A[g_active].slug, why); send_event(&A[g_active], PH_EV_PAGE + n); }
 }
 // (written again even when our copy says 0: the field is the game's PhoneNav header value, which the game's own apps
@@ -3763,7 +3769,7 @@ static void fpage_tick(double t) {   // two writes: FPAGE_NONE, then (once that 
     if (!applied(9)) return;            // (FPAGE_NONE not in the game yet)
     g_ftime = -1; g_fphase = 0; set_int(9, g_vpage); L("focus page %d (%s)", g_vpage, A[g_active].slug);
 }
-static void vpage_reset(void) { g_vpage = g_vtab = 0; vpage_force(); }   // an app opens on page 0
+static void vpage_reset(void) { g_vpage = g_vtab = 0; g_ontab = 0; vpage_force(); }   // an app opens on page 0
 static void focus_loaded(void) {   // a screen or page just loaded: we are in an app; a held grid focus was the bounce
     if (g_held) { g_held = 0; L("grid focus %08x during a page load (%.0f ms after it): ignored", g_hold4[2], (phone_now() - g_holdt) * 1000); }
     g_inapp = 1;
@@ -3824,11 +3830,17 @@ static void on_event(uint32_t e4[4]) {
         g_inapp = 1; if (g_page != n || (n > 0 && n != g_onpage && g_armed != n)) { g_page = n; page_arm(g_active, n > 0 && n != g_onpage ? n : tab_next(g_active, g_onpage)); } return; }
     if (g_active >= 0 && A[g_active].single && (e4[1] == PAGE_UP_HASH || e4[2] == PAGE_UP_HASH || e4[3] == PAGE_UP_HASH)) {
         g_inapp = 1; vpage_set(g_vtab, "Circle: its tab"); return; }
+    if (g_active >= 0 && A[g_active].single && A[g_active].tab_keys && (e4[1] == TAB_L1 || e4[1] == TAB_R1)) {   // its own tabs: it switches
+        g_inapp = 1; L("%s to %s", e4[1] == TAB_R1 ? "R1" : "L1", A[g_active].slug); send_event(&A[g_active], PH_EV_TAB_KEY + (e4[1] == TAB_R1)); return; }
     if (g_active >= 0 && A[g_active].single && A[g_active].tabs && (e4[1] == TAB_L1 || e4[1] == TAB_R1)) {
         int t = A[g_active].tabs, c = g_vpage < t ? g_vpage : g_vtab;   // (a sub-page: from its last tab)
         g_inapp = 1; vpage_set(e4[1] == TAB_R1 ? (c + 1) % t : (c + t - 1) % t, e4[1] == TAB_R1 ? "R1" : "L1"); return; }
     // a list row's Cross / focus (ui.list_view: fixed hashes, never a grid focus)
-    if (rows_event(e4)) { if (g_held) { g_held = 0; L("grid focus %08x before a list row's event: ignored", g_hold4[2]); } g_inapp = 1; return; }
+    if (rows_event(e4)) { g_ontab = 0; if (g_held) { g_held = 0; L("grid focus %08x before a list row's event: ignored", g_hold4[2]); } g_inapp = 1; return; }
+    // the selector on a tab (ui.tab_link) or another page link: where a page opened next puts it (vpage_set)
+    { static uint32_t tabf, linkf; if (!tabf) { tabf = joaat("fb_tabf"); linkf = joaat("fb_linkf"); }
+      if (e4[1] == EV_FOCUS && g_active >= 0 && (e4[2] == tabf || e4[2] == linkf)) { g_ontab = e4[2] == tabf; g_inapp = 1;
+          if (g_held) { g_held = 0; L("grid focus %08x before a link's focus: ignored", g_hold4[2]); } return; } }
     // an app's own focus event (ui uiFocusedScriptEventBehavior, e.g. FruitBasket's rows) comes as EV_FOCUS too, its hash
     // where a grid focus has the app id: the active app's, not the grid's
     if (e4[1] == EV_FOCUS && g_active >= 0) for (int i = 0; i < A[g_active].nev; i++) if (e4[2] == A[g_active].ev[i]) {

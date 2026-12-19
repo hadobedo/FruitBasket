@@ -6,8 +6,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define FB_VERSION  "0.3.5"
-#define FB_SDK_VERSION "0.3.5"
+#define FB_VERSION  "0.3.6"
+#define FB_SDK_VERSION "0.3.6"
 #ifndef FB_ROOT
 #define FB_ROOT     "/data/fruitbasket"
 #endif
@@ -38,6 +38,7 @@
 #define PH_EV_CARD  0xF0       // the card's transport buttons: + 0 prev, 1 play/pause, 2 next (events of the card app)
 #define PH_EV_SHOWN  0xF4      // the app's screen came on the phone (PH_CAP_SHOWN hosts; ph_ack.shown says it too)
 #define PH_EV_HIDDEN 0xF5      // it went away: the app left (home screen, another app), the game's phone gone
+#define PH_EV_TAB_KEY 0xF6     // + 0 L1, + 1 R1: an app with PH_REG2_TAB_KEYS (0.3.6 hosts)
 #define PH_MAXPAGES 8          // screens per app (pages: tabs, About); the screen file is their concatenation
 #define PH_VPAGES   16         // pages of a single-screen app (panels of one screen; PH_CAP_EXT hosts, else 8)
 #define PH_CAP_TOAST       0x4000 // PH_TOAST: the game's own toasts and help text (FruitBasket 0.2.9; off until console-tested)
@@ -100,6 +101,7 @@ struct ph_reg { struct ph_hdr h; char name[48]; uint8_t glyph, nev, card, card_a
 #define PH_REG_LIVE_PAD  0x08  // also send controller samples on that page
 // flags2 (0.3.0 hosts read it; it was padding, so an older client sends 0 and an older host never looks):
 #define PH_REG2_CLOSE_ON_EXIT 0x01  // the player leaving the app (the home screen or another app, the phone still out) stops it
+#define PH_REG2_TAB_KEYS 0x02       // L1 / R1 go to the app as PH_EV_TAB_KEY (its own tabs, drawn by it), not to its pages (0.3.6)
                                     // (phoned writes its <dir>/stop); FruitBasket's Start runs it again. Not FruitBasket itself
 // pictures: key = the texture's 64-bit key, w x h, fmt (0x62 BC7) and size of the encoded pixels; sent in PIC chunks
 // card: 1 = the app wants the home-screen card (it shows its text 0, text 1, int 0 of int 1), | 2 = with transport buttons
@@ -137,6 +139,7 @@ struct ph_pad { struct ph_hdr h; uint32_t sequence; uint16_t held; uint8_t activ
 struct ph_event { struct ph_hdr h; uint8_t ev, pad[3]; };
 #define PH_EV_ROW       0x60   // list rows (PH_CAP_ROWS hosts, only to apps that sent PH_ROWS): Cross on row pad[0]
 #define PH_EV_ROW_FOCUS 0x61   // row pad[0] got the selector
+#define PH_EV_ROW_LEFT  0x62   // Left on row pad[0] (ui.list_view(adjust=True); 0.3.6 hosts: an older one sends Left as PH_EV_ROW)
 
 // List rows (PH_CAP_ROWS): one list per app (ui.list_view), up to PH_ROWS_MAX rows. The host keeps the latest of each
 // row per app and writes the shown app's into its row models (PhoneRow0.., PhoneList). Resend now and then (UDP); the
@@ -174,6 +177,7 @@ struct ph_pics_shown { struct ph_hdr h; uint32_t shown; uint8_t gen[PH_MAXPICS];
 // play them all later), phoned shows them as the PS5's popup instead, with the app's name. An app needs no check of its
 // own; PH_TOAST_OK still means phoned has it. Off with phoned/no_toast_popups.
 #define PH_CAP_TOAST_POPUP 0x20000
+#define PH_CAP_V036 0x80000        // FruitBasket 0.3.6's app features: list rows' Left (PH_EV_ROW_LEFT), tab keys (PH_REG2_TAB_KEYS)
 enum { PH_TOAST_OK = 0, PH_TOAST_LIMITED, PH_TOAST_BUSY,   // taken / one per 2 s / another one is on its way
        PH_TOAST_OFF, PH_TOAST_NOGAME, PH_TOAST_BAD };      // off on this host (or for this game) / no game, or its hooks aren't in / no text
 

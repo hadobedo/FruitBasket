@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.6
+
+- **New in the store: [FGNG](https://github.com/Swordpdf/ps5-fgng), Swordpdf's frame generation, with all its settings on your phone!** If you have ps5-mvfg, FGNG should show up as its update, and getting it swaps the old app and payload for FGNG's
+- Apps that need a newer FruitBasket now get it first when you install them, and tell you to restart the game if you open them too early
+- After you pick a tab, Left and Right keep moving between tabs until you go up or down
+- Up now goes all the way to the top of About pages and Home
+
+### For developers
+
+- `list_view(adjust=True)` sends Left and Right on list rows, and `looks=` gives rows different heights
+- `scroll_stop()` lets Up reach the top of a page, even with nothing to select up there
+- `App(tab_keys=True)` sends L1 / R1 to your app (`PHONE_EV_TAB_L1` / `PHONE_EV_TAB_R1`), for tabs your app draws itself
+- `App(replaces=['old'])` (or `replaces` in a mirror) shows your package as the update for an old one, and removes the old one when it's installed
+- The build works out which FruitBasket your app needs. The store installs that first, and your Needs screen says when it's only waiting for a game restart
+- `credits_row` takes `left`, `upto`, `caps`, `right0` and `logo_size`, and About takes `links_title` and `more_links`
+- Mirrors can name a stop file in `running`, and `{version}` in `asset`
+
 ## 0.3.5
 
 - Nothing new on the phone. This one is for app makers, and [FruityMusic](https://github.com/hadobedo/FruityMusic) 0.5.1 is built on it

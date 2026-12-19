@@ -202,6 +202,11 @@ int main(void) {
     uint32_t e4[4] = {0xc44a10d7u, joaat("PHONE_ROW_1"), 0, 0};
     CHECK(rows_event(e4));
     struct ph_event ev; CHECK(recv(rx, &ev, sizeof ev, 0) == sizeof ev && ev.ev == PH_EV_ROW && ev.pad[0] == 1 && ev.h.token == 1000);
+    /* list_view(adjust=True): Left posts the row's event with a -1 step in another word (PH_EV_ROW_LEFT), Right with +1 (as Cross) */
+    uint32_t l4[4] = {0xc44a10d7u, joaat("PHONE_ROW_4"), 0xffffffffu, 0};
+    CHECK(rows_event(l4)); CHECK(recv(rx, &ev, sizeof ev, 0) == sizeof ev && ev.ev == PH_EV_ROW_LEFT && ev.pad[0] == 4);
+    uint32_t r4[4] = {0xc44a10d7u, joaat("PHONE_ROW_4"), 1, 0};
+    CHECK(rows_event(r4)); CHECK(recv(rx, &ev, sizeof ev, 0) == sizeof ev && ev.ev == PH_EV_ROW && ev.pad[0] == 4);
     uint32_t f4[4] = {0xc44a10d7u, EV_FOCUS, joaat("phone_rowf_7"), 0};
     CHECK(rows_event(f4)); CHECK(recv(rx, &ev, sizeof ev, 0) == sizeof ev && ev.ev == PH_EV_ROW_FOCUS && ev.pad[0] == 7);
     uint32_t o4[4] = {0xc44a10d7u, EV_FOCUS, 0x12345678u, 0}; CHECK(!rows_event(o4));   /* a grid focus: not ours */

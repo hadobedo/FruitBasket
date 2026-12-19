@@ -51,6 +51,9 @@
 #ifndef PHONE_LIVE_OPTIONS
 #define PHONE_LIVE_OPTIONS 0
 #endif
+#ifndef APP_TAB_KEYS          // App(tab_keys=True): L1 / R1 to the app (0.3.6 hosts), its tab count not registered
+#define APP_TAB_KEYS 0        // (an older host would flip pages it doesn't have: there L1 / R1 do nothing)
+#endif
 #ifndef PHONE_CLOSE_ON_EXIT   // App(close_on_exit=True), or CFLAGS += -DPHONE_CLOSE_ON_EXIT=1: leaving the app stops it
 #ifdef APP_CLOSE_ON_EXIT      // (0.3.0 hosts: PH_REG2_CLOSE_ON_EXIT; older hosts keep it running, as every app)
 #define PHONE_CLOSE_ON_EXIT APP_CLOSE_ON_EXIT
@@ -354,11 +357,26 @@ void phone_require(int i, int met) {
     if (u != g_unmet) { L("requirement %d %s", i, met ? "met" : "missing"); g_unmet = u; g_tdirty[0] = 1; }
 }
 int phone_needs(void) { return g_needs; }
+#ifndef APP_HOST_VERSION
+#define APP_HOST_VERSION ""
+#endif
+static int ver_lt(const char *a, const char *b) {   // dotted numbers: a older than b
+    while (*a || *b) { long x = strtol(a, (char **)&a, 10), y = strtol(b, (char **)&b, 10); if (x != y) return x < y; if (*a == '.') a++; if (*b == '.') b++; if (!*a && !*b) break; }
+    return 0;
+}
+// the FruitBasket requirement's second line: already installed (FruitBasket's update waits to take over: a game
+// restart), or where to get it
+static const char *host_where(void) {
+    char j[512] = "", v[24] = ""; FILE *f = fopen(FB_APPS "/phoned/app.json", "r");
+    if (f) { size_t k = fread(j, 1, sizeof j - 1, f); j[k] = 0; fclose(f); }
+    const char *p = strstr(j, "\"version\""); if (p && (p = strchr(p + 9, '"'))) { p++; size_t m = strcspn(p, "\""); if (m < sizeof v) { memcpy(v, p, m); v[m] = 0; } }
+    return v[0] && APP_HOST_VERSION[0] && !ver_lt(v, APP_HOST_VERSION) ? "It's installed: restart the game to finish updating" : "Update FruitBasket in its Installed tab";
+}
 static void needs_text(char *b, size_t n) {   // the Needs screen's TEXT(0): only the missing requirements (app.py needs_text)
     size_t o = 0; b[0] = 0;
 #ifdef APP_HAS_REQS
     for (int i = 0; i < APP_NREQ && i < 32; i++) if (g_unmet & 1u << i) {
-        int k = snprintf(b + o, n - o, "%s%s~n~~COLOR_GRAY_MID~%s~s~", o ? "~n~~n~" : "", APP_REQS[i][0], APP_REQS[i][1]);
+        int k = snprintf(b + o, n - o, "%s%s~n~~COLOR_GRAY_MID~%s~s~", o ? "~n~~n~" : "", APP_REQS[i][0], i == APP_REQ_HOST ? host_where() : APP_REQS[i][1]);
         if (k < 0 || (size_t)k >= n - o) break; o += k;
     }
 #endif
@@ -468,7 +486,7 @@ static void send_reg(void) {
     strncpy(m.name, APP_NAME, sizeof m.name - 1); strncpy(m.version, APP_VERSION, sizeof m.version - 1); m.glyph = APP_GLYPH; m.nev = APP_NEVENTS; m.card = APP_CARD; m.card_art = APP_CARD_ART; m.screen_size = g_scrsize;
     for (int i = 0; i < APP_NEVENTS; i++) { if (i < PH_MAXEV) m.ev[i] = APP_EVENT_HASH[i]; else m.ev_ext[i - PH_MAXEV] = APP_EVENT_HASH[i]; }
     m.nev = APP_NEVENTS < PH_MAXEV ? APP_NEVENTS : PH_MAXEV; m.nev_ext = APP_NEVENTS > PH_MAXEV ? APP_NEVENTS - PH_MAXEV : 0;
-    m.npics = APP_NPICS; m.npages = g_needs ? 1 : APP_NPAGES; m.tabs = g_needs ? 0 : APP_TABS; m.flags = (g_needs ? 0 : APP_SINGLE ? PH_REG_SINGLE : 0) | (APP_TAGGED ? PH_REG_TAGGED : 0);
+    m.npics = APP_NPICS; m.npages = g_needs ? 1 : APP_NPAGES; m.tabs = g_needs || APP_TAB_KEYS ? 0 : APP_TABS; m.flags = (g_needs ? 0 : APP_SINGLE ? PH_REG_SINGLE : 0) | (APP_TAGGED ? PH_REG_TAGGED : 0);
     if (PHONE_LIVE_PAGE >= 0 && !g_needs && APP_PICS[0].data) {
         m.flags |= PH_REG_LIVE_PAGE;
         if (PHONE_LIVE_PAD) m.flags |= PH_REG_LIVE_PAD;
@@ -483,6 +501,7 @@ static void send_reg(void) {
     m.glyph = APP_ICON_GLYPH;   // the old borrowed icon where available, otherwise the glyph
 #endif
     if (PHONE_CLOSE_ON_EXIT) m.flags2 |= PH_REG2_CLOSE_ON_EXIT;
+    if (APP_TAB_KEYS && !g_needs) m.flags2 |= PH_REG2_TAB_KEYS;
     m.build = g_needs ? 0 : build_id();
     tx(&m, sizeof m);
 }
@@ -782,11 +801,11 @@ static void rx(void) {
         } else if (m.h.type == PH_EVENT && n >= (ssize_t)sizeof m.e) {
             if (m.e.ev == PH_EV_HIDDEN || (m.e.ev >= PH_EV_PAGE && m.e.ev < PH_EV_PAGE + PH_VPAGES &&
                 m.e.ev != PH_EV_PAGE + PHONE_LIVE_PAGE)) leave_live_page();
-            if (m.e.ev < 0xE0 && m.e.ev != PH_EV_ROW && m.e.ev != PH_EV_ROW_FOCUS) note_repeat(m.e.ev);
+            if (m.e.ev < 0xE0 && m.e.ev != PH_EV_ROW && m.e.ev != PH_EV_ROW_FOCUS && m.e.ev != PH_EV_ROW_LEFT) note_repeat(m.e.ev);
 #if APP_HAS_LIST
-            if ((m.e.ev == PH_EV_ROW || m.e.ev == PH_EV_ROW_FOCUS) && m.e.pad[0] < PH_ROWS_MAX) {
-                int ev = m.e.ev == PH_EV_ROW ? PHONE_EV_ROW(m.e.pad[0]) : PHONE_EV_ROW_FOCUS(m.e.pad[0]);
-                note_repeat(ev); if (m.e.ev == PH_EV_ROW) L("event: list row %d", m.e.pad[0]); app_event(ev); g_evs++; }
+            if ((m.e.ev == PH_EV_ROW || m.e.ev == PH_EV_ROW_FOCUS || m.e.ev == PH_EV_ROW_LEFT) && m.e.pad[0] < PH_ROWS_MAX) {
+                int ev = m.e.ev == PH_EV_ROW ? PHONE_EV_ROW(m.e.pad[0]) : m.e.ev == PH_EV_ROW_LEFT ? PHONE_EV_ROW_LEFT(m.e.pad[0]) : PHONE_EV_ROW_FOCUS(m.e.pad[0]);
+                note_repeat(ev); if (m.e.ev != PH_EV_ROW_FOCUS) L("event: list row %d%s", m.e.pad[0], m.e.ev == PH_EV_ROW_LEFT ? " (left)" : ""); app_event(ev); g_evs++; }
             else
 #endif
             if (m.e.ev < APP_NEVENTS) { L("event %s", APP_EVENTS[m.e.ev]); links(m.e.ev); app_event(m.e.ev); g_evs++; }

@@ -37,7 +37,7 @@ release: all
 # apps not served yet (built, not in the repo): mvfg_main, ps5-mvfg for Sword_PDF's main builds - waits for a main release with
 # the code-caves fix (main builds crash next to FruitBasket without it). To serve it: drop it here, and point
 # repo/mvfg_main.json at that release (MVFG_MAIN = --mirrors repo/mvfg_main.json)
-NOT_SERVED := mvfg_main beeptest nativetest listdemo toasttest imetest starter   # not in the repo or the release
+NOT_SERVED := mvfg mvfg_main beeptest nativetest listdemo toasttest imetest starter   # not in the repo or the release
 MVFG_MAIN =
 # The default hello build is C only. Keep it out of the store and its version checks.
 .PHONY: repo-hello

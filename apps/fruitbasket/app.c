@@ -49,7 +49,7 @@
 #define BODY_W   784                    // W - 2 * pt(15)
 #define BODY_LINES 10                   // BODY_LINES
 
-struct pkg { char slug[24], name[48], version[16], date[16], desc[96], depict[1024], changes[512], readme[160], author[32], file[160], sha[65], icon[160], iconsha[65], kind[12], depends[96], start[8], stop[8], restart[12], running[128], update[12]; uint32_t size; int src; };   // kind: "payload" or an app
+struct pkg { char slug[24], name[48], version[16], date[16], desc[96], depict[1024], changes[512], readme[160], author[32], file[160], sha[65], icon[160], iconsha[65], kind[12], depends[96], start[8], stop[8], restart[12], running[128], update[12], replaces[48], host[16]; uint32_t size; int src; };   // replaces: apps it takes the place of (repo Replaces)   // kind: "payload" or an app
 static void icon_cached(const struct pkg *p, char *o, size_t n) {   // where a package's icon is cached
     if (p->iconsha[0]) snprintf(o, n, ICONS "/%.64s.bc7", p->iconsha); else snprintf(o, n, ICONS "/%s_%s.bc7", p->slug, p->version); }
 struct src { char url[200], shown[200], name[48]; int err; };   // url: what is fetched; shown: as written
@@ -137,7 +137,8 @@ static int parse_packages(char *text, int src, struct pkg *out, int max) {
                    field(line, "Filename", p.file, sizeof p.file) || field(line, "SHA256", p.sha, sizeof p.sha) ||
                    field(line, "Icon", p.icon, sizeof p.icon) || field(line, "IconSHA256", p.iconsha, sizeof p.iconsha) || field(line, "Kind", p.kind, sizeof p.kind) ||
                    field(line, "Depends", p.depends, sizeof p.depends) || field(line, "Start", p.start, sizeof p.start) || field(line, "Stop", p.stop, sizeof p.stop) || field(line, "Restart", p.restart, sizeof p.restart) ||
-                   field(line, "Running", p.running, sizeof p.running) || field(line, "Update", p.update, sizeof p.update)) {}
+                   field(line, "Running", p.running, sizeof p.running) || field(line, "Update", p.update, sizeof p.update) ||
+                   field(line, "Replaces", p.replaces, sizeof p.replaces) || field(line, "Host", p.host, sizeof p.host)) {}
         else if (field(line, "Size", num, sizeof num)) p.size = (uint32_t)strtoul(num, NULL, 10);
         if (nl) *nl = '\n';
         line = nl ? nl + 1 : NULL;
@@ -310,12 +311,27 @@ static void install_toast(const struct pkg *p, int was) {   // "Installed" / "Up
     if (was) snprintf(b, sizeof b, "Updated to %s%s", p->version, tail ? tail : ""); else snprintf(b, sizeof b, "Installed%s", tail ? tail : "");
     app_toast(p->slug, p->name, b);
 }
+static char g_replaced[48];   // installed in place of these (repo Replaces): app_tick removes them, with their payloads
 static void install(const struct pkg *p) {
     char jp[128]; struct stat st; snprintf(jp, sizeof jp, FB_APPS "/%s/app.json", p->slug); int was = !stat(jp, &st);
     g_fail[0] = 0; install_deps(p); install_toast(p, was);
+    if (!g_fail[0] && p->replaces[0]) { pthread_mutex_lock(&g_mu); copy(g_replaced, sizeof g_replaced, p->replaces); pthread_mutex_unlock(&g_mu); }
 }
-static void install_deps(const struct pkg *p) {   // its Depends first (if missing or older), then the package
+static void install_deps(const struct pkg *p) {   // FruitBasket first if the app needs a newer one (repo Host), its Depends (if missing or older), then the package
     char deps[96], names[160] = ""; copy(deps, sizeof deps, deps_for(p->slug, p->depends));
+    if (p->host[0] && strcmp(p->slug, "phoned") && strcmp(p->slug, APP_SLUG)) {
+        char have[24] = "", run[24] = ""; char *j = slurp(FB_APPS "/phoned/app.json", 8192); json_str(j, "version", have, sizeof have); free(j);
+        char *v = slurp(FB_ROOT "/phoned/version", 64); if (v) { sscanf(v, "%23s", run); free(v); }
+        if (run[0] && (!have[0] || vercmp(run, have) > 0)) copy(have, sizeof have, run);
+        if (!have[0] || vercmp(have, p->host) < 0) {
+            struct pkg fb, sys;
+            if (!newest(APP_SLUG, &fb) || !newest("phoned", &sys) || vercmp(sys.version, p->host) < 0) {
+                copy(g_fail, sizeof g_fail, p->slug); status("%s needs FruitBasket %s, which isn't in your sources yet", p->name, p->host); return; }
+            phone_log("%s needs FruitBasket %s (have %s): FruitBasket first", p->slug, p->host, have[0] ? have : "?");
+            install_deps(&fb); if (g_fail[0]) return;   // (FruitBasket and its system: it takes over once you leave FruitBasket)
+            snprintf(names, sizeof names, "FruitBasket %s", fb.version);
+        }
+    }
     for (char *d = strtok(deps, ", "); d; d = strtok(NULL, ", ")) {
         struct pkg q; char jp[128], have[24] = ""; snprintf(jp, sizeof jp, FB_APPS "/%s/app.json", d);
         char *j = slurp(jp, 8192); json_str(j, "version", have, sizeof have); free(j);
@@ -340,7 +356,7 @@ static void install_deps(const struct pkg *p) {   // its Depends first (if missi
             status("%s updated", names); return; }
     }
     if (install_one(p)) { copy(g_fail, sizeof g_fail, p->slug); return; }
-    if (names[0]) status("%s %s installed with %s%s", p->name, p->version, names, !strcmp(p->slug, APP_SLUG) ? host_apps() ? " \xc2\xb7 it updates once you leave it" : " \xc2\xb7 restart the game" : "");
+    if (names[0]) status("%s %s installed with %s%s", p->name, p->version, names, !strcmp(p->slug, APP_SLUG) || !strncmp(names, "FruitBasket ", 12) ? host_apps() ? " \xc2\xb7 FruitBasket updates once you leave it" : " \xc2\xb7 restart the game" : "");
     else if (!strcmp(p->kind, "payload")) status(strcmp(p->start, "boot") ? "%s %s installed \xc2\xb7 running" : "%s %s installed \xc2\xb7 it starts at the next boot", p->name, p->version);
 }
 static struct pkg g_all[16]; static int g_nall;   // Update All: the apps to update, in order (g_job_install 2)
@@ -528,9 +544,13 @@ static void rm_tick(double t) {
     g_rm[0] = 0; scan_installed(); build_view(); g_dirty = 1;
     g_rmdone = 1;   // (app_tick: its page closes)
 }
-static const struct pkg *best(const char *slug) {
+static int newer_pkg(const struct pkg *p, const struct inst *in) {   // p is an update for in: newer, or the app that replaces it
+    return strcmp(p->slug, in->slug) || vercmp(p->version, in->version) > 0;
+}
+static const struct pkg *best(const char *slug) {   // (an app no list has any more that another Replaces: that one, as its update)
     const struct pkg *b = NULL;
     for (int i = 0; i < g_nview; i++) if (!strcmp(g_view[i].slug, slug)) b = &g_view[i];
+    for (int i = 0; !b && i < g_nview; i++) if (has_dep(g_view[i].replaces, slug)) b = &g_view[i];
     return b;
 }
 static int by_date(const void *a, const void *b) {
@@ -720,7 +740,7 @@ static void render_list(void) {
             const struct pkg *p; const struct inst *in;
             if (g_page == 1) { p = &g_view[k]; in = installed(p->slug); } else { in = &g_inst[g_iv[k]]; p = best(in->slug); }
             g_rowpkg[i] = k; const char *slug = p ? p->slug : in->slug, *deps = in ? deps_of(in) : deps_for(p->slug, p->depends);
-            int newer = in && p && vercmp(p->version, in->version) > 0, up = in && (newer || dep_outdated(deps)), pct = job_pct(slug);
+            int newer = in && p && newer_pkg(p, in), up = in && (newer || dep_outdated(deps)), pct = job_pct(slug);
             copy(l1, sizeof l1, in ? in->name : p->name);
             copy(l2, sizeof l2, p ? (p->desc[0] ? p->desc : p->changes) : "Not in your sources"); l2[strcspn(l2, "\n")] = 0;   // (one line)
             // versions as \x01 ... \x02 (white on the gray line, as code: code() after fit); its payload's too
@@ -783,7 +803,7 @@ static char g_sel[24]; static int g_confirm, g_focusrow;
 static const struct pkg *sel_pkg(void) { const struct pkg *p = best(g_sel); return p ? p : newest_any(g_sel); }
 static int detail_bits(void) {   // INT(2) bits 2-3 the main button, 4 removable, 6 confirm the uninstall
     const struct pkg *p = sel_pkg(); const struct inst *in = installed(g_sel);
-    int main = !p ? 0 : !in ? 1 : (vercmp(p->version, in->version) > 0 || dep_outdated(deps_of(in))) ? 2 : 3;
+    int main = !p ? 0 : !in ? 1 : (newer_pkg(p, in) || dep_outdated(deps_of(in))) ? 2 : 3;
     int rem = in && strcmp(g_sel, APP_SLUG) && strcmp(g_sel, "phoned") && !g_rm[0];
     return main << 2 | rem << 4 | (rem && g_confirm) << 6;
 }
@@ -869,7 +889,8 @@ static void render_details(void) {
     if (p) payload_line(t, sizeof t, deps, &size, NULL);
     kb(sz, sizeof sz, size);
     char src[48] = "", meta[200], line[200]; if (p) { pthread_mutex_lock(&g_mu); if (p->src < g_nsrc) copy(src, sizeof src, g_src[p->src].name); pthread_mutex_unlock(&g_mu); }
-    if (in && p && vercmp(p->version, in->version) > 0) snprintf(t, sizeof t, "%s%s \xe2\x86\x92 %s%s", VP(in->version), VP(p->version));
+    if (in && p && strcmp(p->slug, in->slug)) snprintf(t, sizeof t, "%s%s \xe2\x86\x92 %s %s", VP(in->version), p->name, p->version);   // (replaced: "0.1.1 -> FGNG 1.0.0")
+    else if (in && p && newer_pkg(p, in)) snprintf(t, sizeof t, "%s%s \xe2\x86\x92 %s%s", VP(in->version), VP(p->version));
     else snprintf(t, sizeof t, "%s%s", VP(in ? in->version : p->version));   // (installed or not: the button says)
     if (!size) sz[0] = 0;
     // under the name: the version, size, source (who made it: DEVELOPER, below)
@@ -1111,7 +1132,7 @@ static void remove_button(void) {   // Uninstall: the first press asks (the butt
 static int n_updates(void) {   // installed apps with a newer version (or payload) in the lists: the Installed tab's badge
     int n = 0; char l3[96];
     for (int i = 0; i < g_niv; i++) { const struct inst *in = &g_inst[g_iv[i]]; const struct pkg *p = best(in->slug); int dup = 0;
-        payload_line(l3, sizeof l3, deps_of(in), NULL, &dup); if ((p && vercmp(p->version, in->version) > 0) || dup) n++; }
+        payload_line(l3, sizeof l3, deps_of(in), NULL, &dup); if ((p && newer_pkg(p, in)) || dup) n++; }
     return n;
 }
 static void update_all(void) {   // Installed's Update All: every app n_updates counts, one after another (FruitBasket last)
@@ -1120,7 +1141,7 @@ static void update_all(void) {   // Installed's Update All: every app n_updates 
     for (int i = 0; i < g_niv && g_nall < (int)(sizeof g_all / sizeof *g_all); i++) {
         const struct inst *in = &g_inst[g_iv[i]]; const struct pkg *p = best(in->slug); int dup = 0;
         payload_line(l3, sizeof l3, deps_of(in), NULL, &dup);
-        if (!p || !((vercmp(p->version, in->version) > 0) || dup)) continue;
+        if (!p || !(newer_pkg(p, in) || dup)) continue;
         if (!strcmp(in->slug, APP_SLUG)) { self = i; continue; }
         g_all[g_nall++] = *p; }
     if (self >= 0 && g_nall < (int)(sizeof g_all / sizeof *g_all)) g_all[g_nall++] = *best(g_inst[g_iv[self]].slug);
@@ -1164,6 +1185,13 @@ void app_tick(double t) {
     if (g_tstart < 0) g_tstart = t;
     if (!g_busy && t - g_tstart > 5 && t - g_tcheck > 6 * 3600) { g_tcheck = t; start_job(NULL); }   // at start, then every 6 h
     rm_tick(t);
+    if (g_replaced[0] && !g_busy && !g_rm[0]) {   // an app installed in place of another: the old one goes, one at a time
+        char r[48]; pthread_mutex_lock(&g_mu); copy(r, sizeof r, g_replaced); pthread_mutex_unlock(&g_mu);
+        char *sp = r + strcspn(r, ", "); char rest[48]; copy(rest, sizeof rest, sp + strspn(sp, ", ")); *sp = 0;
+        pthread_mutex_lock(&g_mu); copy(g_replaced, sizeof g_replaced, rest); pthread_mutex_unlock(&g_mu);
+        scan_installed(); const struct inst *in = installed(r);
+        if (in && strcmp(r, APP_SLUG) && strcmp(r, "phoned")) { phone_log("%s: replaced, removing it", r); uninstall(in); }
+    }
     if (t - g_tscan > 5) { g_tscan = t; scan_installed(); g_dirty = 1; }                             // (installs from elsewhere)
     static int pct = -2; int p = job_pct(NULL); if (p != pct) { pct = p; g_dirty = 1; }             // the progress in the row and the bar
     readme_poll();

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>FGNG settings (test page)</title></head>
+<body>
+<!-- The desktop test's stand-in for FGNG's settings page: its table in the same shape (const T), short. The filler
+     below makes the page big enough for dynamic Huffman codes, as the real one has. -->
+<script>
+const T = {"sections":[{"id":"fg","title":"Frame Generation","rows":["enabled","mode","sharpen"]},{"id":"tuning","title":"Tuning","rows":["hud"]},{"id":"patches","title":"Game Patches","rows":["fov","vi_no_bloom"]},{"id":"tools","title":"Tools","rows":["web","report"]},{"id":"newstuff","title":"Something New","rows":["shiny"]}],"rows":{"enabled":{"label":"Frame Generation","text":"Adds frames between the game\u2019s frames.","start":0},"mode":{"label":"Frame Rates","text":"40 to 120, 60 to 120: need a 120 Hz screen.","start":1,"options":[[0,"30 to 60"],[1,"40 to 120"],[2,"60 to 120"],[3,"Unlocked"]]},"sharpen":{"label":"Sharpening","text":"In percent: 0 = off, 40 = low, 68 = medium, 92 = high.","start":0},"hud":{"label":"HUD Rules","text":"How the HUD stays clean.","start":0,"options":[[0,"By the game's UI mark"],[1,"Always"],[2,"None"]]},"fov":{"label":"Field of View","text":"Wider \"view\".","start":true,"options":[[100,"100 %"],[110,"110 %"],[120,"120 %"]]},"vi_no_bloom":{"label":"No Bloom","text":"","start":0},"web":{"label":"Phone Settings Page","text":"This page.","start":0},"report":{"label":"Write Report","text":"A report for a tester.","start":0},"shiny":{"label":"Shiny","text":"A section this app doesn't know.","start":0}},"switches":[{"name":"enabled","cls":"USER","def":1,"min":0,"max":1,"text":"Frame generation on (1) or off (0). [long text, with \"quotes\", a \\ and ] brackets }"},{"name":"mode","cls":"USER","def":1,"min":0,"max":3,"text":"Frame rates"},{"name":"sharpen","cls":"USER","def":40,"min":0,"max":100,"text":"In percent"},{"name":"hud","cls":"USER","def":0,"min":0,"max":2,"text":""},{"name":"fov","cls":"USER","def":100,"min":100,"max":120,"text":""},{"name":"vi_no_bloom","cls":"USER","def":0,"min":0,"max":1,"text":""},{"name":"web","cls":"USER","def":1,"min":0,"max":1,"text":""},{"name":"report","cls":"USER","def":1,"min":0,"max":1,"text":""},{"name":"shiny","cls":"USER","def":0,"min":0,"max":1,"text":""},{"name":"no_row","cls":"DEV","def":0,"min":0,"max":9,"text":"A switch without a row: not on the phone"}]};
+const FILLER = "Lorem ipsum frame generation motion vectors depth upscaler sharpening colour contrast HUD rules UI masks scene changes anti-lag frame queue HDR output skip intro auto-launch weather field of view bloom lens flare camera shake vignette dark edges depth of field motion blur ultrawide render size texture detail keep after restart report graphics.";
+function build() { document.body.append(FILLER, FILLER.split(" ").reverse().join(" "), FILLER.toUpperCase()); }
+build();
+</script>
+</body>
+</html>

@@ -230,7 +230,7 @@ except AssertionError:
 # only the MVFG menu opts in here (apps/mvfg_main builds the same layout)
 for lay in sorted((root / 'apps').glob('*/layout.py')):
     t = re.sub(r'#[^\n]*', '', lay.read_text())
-    assert ('close_on_exit=True' in t) == (lay.parent.name == 'mvfg'), lay
+    assert ('close_on_exit=True' in t) == (lay.parent.name in ('mvfg', 'fgng')), lay
 
 # ---- the store ----
 store = re.sub(r'//[^\n]*', '', (root / 'apps/fruitbasket/app.c').read_text())

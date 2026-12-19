@@ -133,6 +133,9 @@ Sizes are layout units. The screen is about 864 × 1536.
 | `switch(name, on)` | an on/off pill |
 | `LP(w, h, ha=, va=, m=(l, t, r, b))`, `CENTER(w, h)`, `FILL()` | layout parameters |
 
+A picture or title at the top of a page has nothing to press, so Up from the first button stops there and the page
+never scrolls back to it. Wrap it in `scroll_stop(name, item)` and Up lands on it (no highlight), showing the top.
+
 Behaviors: `row_nav(restore=)` moves Left / Right through a row. `nav(None)` makes a column the D-pad steps through.
 `adjustable(ev)` sends Left / Right as events. `marquee()` scrolls long text.
 
@@ -232,6 +235,15 @@ In `app_event()`, Cross on a row gives `PHONE_EV_ROW(i)` and the selector landin
 `PHONE_EV_ROW_FOCUS(i)`. Check them with `PHONE_EV_IS_ROW(ev)` / `PHONE_EV_IS_ROW_FOCUS(ev)` and get the row with
 `PHONE_EV_ROW_OF(ev)`. They don't count toward your 96 events.
 
+For settings rows, `list_view(..., adjust=True)` lets D-pad Left and Right step a row's value: Left gives
+`PHONE_EV_ROW_LEFT(i)` (`PHONE_EV_IS_ROW_LEFT(ev)`) and Right gives `PHONE_EV_ROW(i)`, the same as Cross. This needs
+FruitBasket 0.3.6. Older ones send Left as `PHONE_EV_ROW(i)` too, so Left steps forward there.
+
+Rows can have different heights. Pass `looks=[(height, lo, hi, row_fn), ...]` and a row whose icon is `lo` to `hi`
+is that tall and drawn by `row_fn(r)` (like `row=`). Use it for short section titles, or a taller row for a longer
+text. Each look is drawn for every row, so they add to your screen size: check `make` output stays under 512 KB.
+`apps/fgng` uses three: settings with a two-line text, settings with one line or none, and section titles.
+
 - `icons`: game texture names or `app.picture()` names
 - `value`: `None`, `'number'` (up to `value_max`), `'time'` (milliseconds as m:ss) or `'meter'` (a bar out of `value_max`)
 - `empty='Nothing here yet'` shows a text while there are no rows. `subtitle=False` drops the second line,
@@ -244,6 +256,11 @@ same text again costs nothing.
 One list per app. The rows belong to FruitBasket and every app shares them, so the app on screen gets them.
 Lists need FruitBasket 0.2.9, and the build adds that requirement. On an older FruitBasket the app shows its Needs
 screen. To show something else there, use `list_view(..., required=False)` and check `phone_lists_supported()`.
+
+The build works out the newest FruitBasket your app needs from what it uses (`adjust=True` and `tab_keys` need 0.3.6)
+and prints it ("needs FruitBasket 0.3.6: ..."). It also goes in your app.json as `host`, so the store installs that
+FruitBasket first. If the user opens your app before restarting the game, the Needs screen tells them to restart the
+game; if FruitBasket isn't updated at all, it points them to its Installed tab.
 
 [List Demo](../apps/listdemo/app.c) reuses 24 rows for 48 items. Choose **Next page** to switch pages.
 It keeps the selected item on each page and stores tap counts by item ID. Try `make test APP=listdemo`
@@ -281,7 +298,8 @@ so your app's native calls wait until it closes. It needs FruitBasket 0.2.9.
 
 Page 0 is `@app.screen`. Add up to 15 more with `@app.page(n)` (more than 7: FruitBasket 0.2.0). All pages are built into one screen and switched by a
 value write (no load, no flash). `page_link(n)` opens page n, `parents={page: parent}` sets where Circle goes,
-`tab_hotkey=<tabs>` makes L1 / R1 switch tabs. `phone_page(n)` in `app.c` shows page n (its index, as `PHONE_EV_PAGE`
+`tab_hotkey=<tabs>` makes L1 / R1 switch tabs. If your tabs aren't pages (one page whose content `app.c` swaps), add `tab_keys=True`: L1 and R1
+then come to `app_event` as `PHONE_EV_TAB_L1` / `PHONE_EV_TAB_R1` and you switch (FruitBasket 0.3.6; older ones ignore them). `phone_page(n)` in `app.c` shows page n (its index, as `PHONE_EV_PAGE`
 counts) while the app is on screen, e.g. a details page for the row just pressed. A screen may bind any one value at
 most 32 times; the build checks, and moves the page value's bindings past 32 to its copy (`ui.PAGE2()`).
 See [Pages, tabs and selection](pages.md). `apps/fruitbasket` has a full example: a tab bar, grouped cells, paged

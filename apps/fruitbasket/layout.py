@@ -130,7 +130,7 @@ META_PT = pt(13)                 # the line under a details page's name (app.c M
 
 app = App(author=AUTHOR, name='FruitBasket', slug='fruitbasket', glyph='APP_ICON_CRYPTO_SMALL', icon=ICON, title=' ', header_style='WIDGET_HEADER_TEXT', header_color=INK,
           header_bg=CELL, background=lambda n: BG if n == 0 else CELL, header_items=nav_items, footer_items=tab_bar, footer_height=TAB_H,
-          version='0.3.5', description='Get apps for the GTA VI phone', credits=CREDITS, credits_color=GRAY, tab_hotkey=len(TABS),
+          version='0.3.6', description='Get apps for the GTA VI phone', credits=CREDITS, credits_color=GRAY, tab_hotkey=len(TABS),
           parents=PARENT, no_credits=(0,))   # Home has them under its welcome line
 
 LIGHT_ON = False
@@ -183,10 +183,8 @@ def home():
     welcome = panel('PAN_Welcome', [logo, stack('STACK_Welcome', [
         label('TXT_Welcome', 'Welcome to FruitBasket', 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_CENTER'), color=INK, size=pt(18)),
         app.credits_row(size=26, color=GRAY, center=True)],
-        LP(ha='HALIGN_STRETCH', va='VALIGN_CENTER', m=(pt(95), 0, pt(16), 0)), padding=8)], LP(h=pt(64), m=(0, pt(10), 0, pt(10))), [focusable()])
-    # focusable (no highlight) in a navigable of its own: Up from the first row scrolls back to the top (a bare
-    # focusable beside the navigable groups was skipped)
-    welcome = stack('STACK_Top', [welcome], LP(), padding=0, behaviors=[nav(None)])
+        LP(ha='HALIGN_STRETCH', va='VALIGN_CENTER', m=(pt(95), 0, pt(16), 0)), padding=8)], LP(h=pt(64), m=(0, pt(10), 0, pt(10))))
+    welcome = scroll_stop('STACK_Top', welcome)   # Up from the first row scrolls back to the top
     L = ABOUT['links']
     def social(i): return tile('CELL_Link%d' % i, L[i][0], L[i][1], logo=L[i][0], behaviors=[focusable(), selectable(link(L[i][2]))])   # Cross: the browser
     body = [welcome,

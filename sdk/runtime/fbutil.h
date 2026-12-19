@@ -96,8 +96,16 @@ static int fb_running(const char *spec) {
 }
 // End a payload by its running checks' "name <n>" (repo Stop: kill - payloads that name themselves, as ps5-mvfg's do:
 // "a payload manager ... can end them from that list"). Returns how many processes were ended.
+// A "stop <file>" part (a payload with a stop file of its own, as FGNG's /data/ps5-fg-ng/stop): that file is made
+// instead, and the named processes are counted, not ended (it leaves the game cleanly by itself).
 static int fb_kill(const char *spec) {
-    char s[256]; snprintf(s, sizeof s, "%s", spec ? spec : ""); int n = 0;
+    char s[256]; snprintf(s, sizeof s, "%s", spec ? spec : ""); int n = 0, soft = 0;
+    for (char *sv = NULL, *c = strtok_r(s, ";", &sv); c; c = strtok_r(NULL, ";", &sv)) {
+        while (*c == ' ') c++; if (strncmp(c, "stop ", 5)) continue;
+        char *a = c + 5; while (*a == ' ') a++; for (char *e = a + strlen(a); e > a && e[-1] == ' '; ) *--e = 0;
+        if (*a) { FILE *f = fopen(a, "w"); if (f) { fclose(f); soft = 1; } }
+    }
+    snprintf(s, sizeof s, "%s", spec ? spec : "");
     for (char *sv = NULL, *c = strtok_r(s, ";", &sv); c; c = strtok_r(NULL, ";", &sv)) {
         while (*c == ' ') c++; if (strncmp(c, "name ", 5)) continue;
         char *a = c + 5; while (*a == ' ') a++; for (char *e = a + strlen(a); e > a && e[-1] == ' '; ) *--e = 0; if (!*a) continue;
@@ -106,7 +114,7 @@ static int fb_kill(const char *spec) {
         len += len / 4; unsigned char *b = malloc(len); if (!b || sysctl(mib, 4, b, &len, NULL, 0)) { free(b); continue; }
         for (unsigned char *p = b; p + sizeof(int) <= b + len;) {
             const struct kinfo_proc *k = (const struct kinfo_proc *)p; if (k->ki_structsize <= 0) break;
-            if (k->ki_pid > 0 && k->ki_pid != getpid() && (!strncmp(k->ki_comm, a, 16) || !strncmp(k->ki_tdname, a, 16)) && !kill(k->ki_pid, SIGKILL)) n++;
+            if (k->ki_pid > 0 && k->ki_pid != getpid() && (!strncmp(k->ki_comm, a, 16) || !strncmp(k->ki_tdname, a, 16)) && (soft || !kill(k->ki_pid, SIGKILL))) n++;
             p += k->ki_structsize;
         }
         free(b);

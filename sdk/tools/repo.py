@@ -18,14 +18,17 @@ A repo is a folder served over HTTPS (e.g. a public GitHub repo: its source URL 
                                    "name <process>", "udp <port>" / "tcp <port>" (its single-instance port), "lock <pid file>",
                                    ";" between), Update (payload: when a new build replaces a running copy - default: once the
                                    game is closed, phoned ends the old one per Stop, then sends it; takeover = the same wait,
-                                   but the new build replaces the old one itself; live = at once, even mid-game). Kind host: phoned itself (repo/phoned.json), installed to apps/phoned
+                                   but the new build replaces the old one itself; live = at once, even mid-game),
+                                   Replaces (packages it takes the place of: FruitBasket 0.3.6 offers it as their update, then
+                                   removes them and their payloads; app.json / App(replaces=...), or a mirror's "replaces"),
+                                   Host (the FruitBasket the app needs, from its build: FruitBasket 0.3.6 updates itself first). Kind host: phoned itself (repo/phoned.json), installed to apps/phoned
   apps/<slug>/<slug>_<version>_<sha8>.elf
   apps/<slug>/icon_<sha12>.bc7     the app's icon for FruitBasket's lists: 128 x 128 BC7 in the game's texture layout (16384 bytes);
                                    named by its hash, so FruitBasket keeps it (cache/icons/<sha256>.bc7) until IconSHA256 changes
 A value with lines continues on lines that start with a space (" ." for an empty line), as in Debian / Cydia repos;
 FruitBasket before 0.2.7 shows only the first. Date is set when a version first enters the repo. Older builds' files are removed, but for the one before (lists
 fetched before a push still name it).
-mirrors.json: [{"slug", "name", "github": "owner/repo", "asset": "file.elf", "description", "start": "now" | "boot" | "game", "stop"?: "clean" | "kill", "running"?, "update"?: "takeover" | "live", "author"?}]:
+mirrors.json: [{"slug", "name", "github": "owner/repo", "asset": "file.elf" ({version}: the release's version), "description", "start": "now" | "boot" | "game", "stop"?: "clean" | "kill", "running"?, "update"?: "takeover" | "live", "author"?}]:
   a payload from the repo's latest GitHub release; {"slug", "github", "app": "x.elf"}: a phone app from it (the release
   also carries its app.json and, if it has one, icon.bc7; name, version, description, changes and depends come from app.json).
   {"slug", "github", "install": "install-x.elf"}: an app or payload from its SDK installer (ELF, app.json and optional icon).
@@ -266,7 +269,7 @@ def app(repo, pk, j, elf, ic):
             if old not in (os.path.join(repo, icon), keep): os.remove(old)
         open(os.path.join(repo, icon), 'wb').write(ic)
     fields = {'Name': j['name'], 'Description': j.get('description', ''), 'Depiction': j.get('depiction', ''), 'Changes': j.get('changes', ''), 'Author': j.get('author', ''),
-              'Icon': icon, 'IconSHA256': ih, 'Depends': ', '.join(j.get('depends', []))}
+              'Icon': icon, 'IconSHA256': ih, 'Depends': ', '.join(j.get('depends', [])), 'Replaces': ', '.join(j.get('replaces', [])), 'Host': j.get('host', '')}
     prev = pk.get(slug, {})
     if elf is None: prev.update(fields); print('%-12s %-8s (latest release, already here)' % (slug, ver)); return
     put(repo, pk, slug, ver, elf, fields)
@@ -311,13 +314,15 @@ def mirror(repo, pk, m):
         assert elf is None or elf[:4] == b'\x7fELF', 'not an ELF'
         return app(repo, pk, j, elf, ic)
     ver = re.sub(r'^v(?=\d)', '', r['tag_name'].rsplit('-', 1)[-1])
-    assert m['asset'] in assets, '%s %s: no asset %s' % (m['github'], r['tag_name'], m['asset'])
+    asset = m['asset'].replace('{version}', ver)   # (a release file named by its version: "x-{version}.elf")
+    assert asset in assets, '%s %s: no asset %s' % (m['github'], r['tag_name'], asset)
     if pk.get(m['slug'], {}).get('Version') == ver and os.path.exists(os.path.join(repo, pk[m['slug']].get('Filename', '-'))):
         pk[m['slug']].update({'Name': m['name'], 'Description': m.get('description', ''), 'Start': m.get('start', 'now'), 'Stop': m.get('stop', ''), 'Running': m.get('running', ''), 'Update': m.get('update', '')})
         print('%-12s %-8s (latest release, already here)' % (m['slug'], ver)); return
-    b = fetch(assets[m['asset']]); assert b[:4] == b'\x7fELF', 'not an ELF'
+    b = fetch(assets[asset]); assert b[:4] == b'\x7fELF', 'not an ELF'
     put(repo, pk, m['slug'], ver, b, {'Name': m['name'], 'Description': m.get('description', ''), 'Changes': r.get('name') or r['tag_name'], 'Author': m.get('author', ''),
-                                      'Kind': 'payload', 'Start': m.get('start', 'now'), 'Stop': m.get('stop', ''), 'Running': m.get('running', ''), 'Update': m.get('update', ''), 'Homepage': 'https://github.com/%s' % m['github']})
+                                      'Kind': 'payload', 'Start': m.get('start', 'now'), 'Stop': m.get('stop', ''), 'Running': m.get('running', ''), 'Update': m.get('update', ''), 'Homepage': 'https://github.com/%s' % m['github'],
+                                      'Replaces': ', '.join(m.get('replaces', []))})
 
 def main():
     args = sys.argv[2:]; repo = sys.argv[1]; mirrors = []
