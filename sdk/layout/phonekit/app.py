@@ -155,8 +155,8 @@ class App:
         them missing (phone_require(i, 0)), the app shows a "Needs" screen listing them instead of its own;
         credits: a slim line pinned above the footer on every page: texts and (logo, text) pairs, logo one of
         picture.SHARED ('x', 'github'), e.g. ['Made by', ('x', '@me'), ('github', 'me')]; credits_color: its color;
-        credits_bg: a color behind it (None: the page's own); no_credits: pages without it (e.g. a home page that shows
-        them itself; the space stays); bar_items: a callable giving the current page's items
+        credits_bg: a color behind it (None: the page's own); no_credits: pages without it or its space (e.g. a home page that shows
+        them itself; never on the About page, which has its own); bar_items: a callable giving the current page's items
         pinned above the credits (e.g. a status bar; [] on pages without it), bar_height: their height; parents: {page:
         the page Circle goes back to} for sub-pages (e.g. a details page -> its list; other pages go back to page 0, and
         page 0 leaves the app, as Android's back from a bottom-nav app); keep_circle: pages where Circle stays with
@@ -446,11 +446,13 @@ class App:
         rows = kids(kid(kid(named(t, 'GRD_Content'), 'SpecializedLayoutParams'), 'rows'), 'Item')
         rows[0][3][0][3] = struct.pack('<d', 96.0 if self.header else 0.0); rows[1][3][0][3] = struct.pack('<d', 1184.0)   # slimmer header (fill weights); none: header=False
         bar = self.bar_items() if self.bar_items else []
-        below = (self.footer_height if self.footer_items else 0) + self.credits_h + (self.bar_height if bar else 0)
+        # no credits strip, and no space for it: no_credits pages and the SDK's About page (it has its own credits)
+        show_credits = self.credits and page not in self.no_credits and not (page == ui.ABOUT and self.about and ui.ABOUT not in self._pages)
+        below = (self.footer_height if self.footer_items else 0) + (self.credits_h if show_credits else 0) + (self.bar_height if bar else 0)
         if below:                          # footer and credits: in the scroll viewer's grid row, bottom-aligned, over it
             sv = named(t, 'SV_Options'); dep = kid(sv, 'DependencyLayoutParams')
             kid(sv, 'LayoutParams')[3].insert(0, ui.AD('bottomMargin', float(below)))
-            extra = (self.footer_items() if self.footer_items else []) + ([self.credits_strip()] if self.credits and page not in self.no_credits else []) + bar
+            extra = (self.footer_items() if self.footer_items else []) + ([self.credits_strip()] if show_credits else []) + bar
             for it in extra:
                 it[3].insert(next(i for i, c in enumerate(it[3]) if c[0] == 'S' and c[1] == 'Name'), copy.deepcopy(dep))
                 kid(named(t, 'GRD_Content'), 'Children')[3].append(it)
@@ -580,7 +582,12 @@ class App:
         under = [c for c in per[0][:own0] if any(c is e for e in every)]
         mid = []
         for c, ix in groups.values():
-            if len(ix) < len(per): c2 = per_page(copy.deepcopy(c), ix); mid.append(c2); shown_on.append((c2, set(ix)))
+            if len(ix) == len(per): continue
+            runs = [[ix[0]]]               # (pages with a gap, e.g. all but an About page in the middle: a copy per run)
+            for p_ in ix[1:]:
+                if p_ == runs[-1][-1] + 1: runs[-1].append(p_)
+                else: runs.append([p_])
+            for r in runs: c2 = per_page(copy.deepcopy(c), r); mid.append(c2); shown_on.append((c2, set(r)))
         allp = set(range(len(per)))
         rest = [c for c in every if not any(c is u for u in under)]
         # the header bar right over the pages' own backgrounds, under their titles and header buttons (with a background

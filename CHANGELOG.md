@@ -1,13 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.3.4
 
+- **Fixed the game crashing when a car's radio is on [FruityMusic](https://github.com/hadobedo/FruityMusic)'s station.** Update FruityMusic to 0.5.0 as well ([#19](https://github.com/hadobedo/FruitBasket/pull/19), thanks rigid94)
 - **Stopped apps now keep their icon on the home screen, and opening it starts the app again.** Apps that close when you leave them, like Gully Bird, now only do that when another app needs the slot ([#18](https://github.com/hadobedo/FruitBasket/pull/18), thanks rigid94)
 - App alerts that come in while you watch TV in the game now show as a PS5 notification, instead of all showing up at once when you stop watching ([#16](https://github.com/hadobedo/FruitBasket/pull/16), thanks rigid94)
 - Fixed FruityMusic's logo flashing for a moment when you open another app ([#17](https://github.com/hadobedo/FruitBasket/pull/17), thanks rigid94)
+- Settings now has an About page, with everyone who helped make FruitBasket
 
 ### For developers
 
+- Apps built on SDK 0.3.4 read and write game memory in one-page pieces, so a big copy can no longer stall and spill past its end. Rebuild if your app copies more than a few KB at once ([#19](https://github.com/hadobedo/FruitBasket/pull/19))
+- The About page (`App(about=...)`) shows your version, a smaller line under Made by (`also=`) and contributors (`contributors=[(name, what, url)]`), with links and contributors two to a row. It no longer shows the Made by strip above the tabs, and `no_credits` pages now give that strip's space back
 - `close_on_exit` apps now keep running after the player leaves, until another app is waiting for a slot
 - `PH_CAP_TOAST_POPUP` says the host sends held-back toasts to a PS5 popup, so there's nothing to check in your app
 

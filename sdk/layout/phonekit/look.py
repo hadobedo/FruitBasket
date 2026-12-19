@@ -149,27 +149,36 @@ def made_with(name='BTN_MadeWith', text_='Made with FruitBasket SDK', url=SDK_UR
     return stack(stack_name, [btn], lp or LP(), padding=0, behaviors=[nav(None)], binding=binding)
 
 def about(app):
-    """The About page in this look: the app's icon, name and "by" line, its links as a grouped table (Cross: the
-    browser), text sections (about=dict(sections=...)), and its note (App(about=dict(note=...))) as a made_with() link. phonekit's App uses it for every app."""
+    """The About page in this look: the app's icon, name, "by" line and a smaller line under it (about=dict(also='&
+    someone')), its version, its links and contributors (about=dict(contributors=[(name, what, url)])) as grouped
+    tables (Cross: the browser), text sections (about=dict(sections=...)), and its note (App(about=dict(note=...))) as a
+    made_with() link. phonekit's App uses it for every app."""
     a = app.about; x = pt(15); rows = []
     if app.icon_texture:
-        rows.append(image('IMG_AboutIcon', app.icon_texture, LP(pt(76), pt(76), ha='HALIGN_CENTER', m=(0, pt(26), 0, 0))))
-    rows.append(label('TXT_AboutName', app.name, 'WIDGET_HEADER_TEXT', LP(ha='HALIGN_CENTER', m=(0, pt(12), 0, 0)), color=INK, size=pt(22)))
-    if a.get('by'): rows.append(label('TXT_AboutBy', a['by'], 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_CENTER', m=(0, pt(4), 0, 0)), color=GRAY, size=pt(15)))
-    links = a.get('links', [])
-    if links:
-        cells = []
-        for i, l in enumerate(links):   # (label, handle[, url])
-            k, v = l[0], l[1]; last = i == len(links) - 1; url = l[2] if len(l) > 2 else None
-            lg = app.logo_image('IMG_LinkLogo', k, pt(20), x, LINK); tx = x + (pt(32) if lg else 0)
-            kids = [rect('RECT_Cell', color=CELL, lp=FILL())] + ([rect('RECT_Hilite', color=HILITE, lp=FILL(), binding=focus_binding())] if url else []) \
-                + ([lg] if lg else []) + [
-                label('TXT_LinkKey', k, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(tx, 0, 0, 0)), color=INK, size=pt(17)),
-                label('TXT_LinkValue', v, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, pt(32) if url else x, 0)), color=GRAY, size=pt(17))]
-            if url: kids.append(label('TXT_Chevron', '>', 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_RIGHT', va='VALIGN_CENTER', m=(0, 0, x, 0)), color=HAIR, size=pt(17)))
-            if not last: kids.append(hair('RECT_Sep', LP(h=3, va='VALIGN_BOTTOM', m=(tx, 0, 0, 0))))
-            cells.append(panel('PAN_Link%d' % i, kids, LP(h=pt(44)), [focusable(), selectable(ui.link(url))] if url else None))
-        rows += [section('TXT_LinksTitle', 'Links'), group('Links', cells)]
+        rows.append(image('IMG_AboutIcon', app.icon_texture, LP(pt(60), pt(60), ha='HALIGN_CENTER', m=(0, pt(14), 0, 0))))
+    rows.append(label('TXT_AboutName', app.name, 'WIDGET_HEADER_TEXT', LP(ha='HALIGN_CENTER', m=(0, pt(6), 0, 0)), color=INK, size=pt(20)))
+    if a.get('by'): rows.append(label('TXT_AboutBy', a['by'], 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_CENTER', m=(0, pt(1), 0, 0)), color=GRAY, size=pt(15)))
+    if a.get('also'): rows.append(label('TXT_AboutAlso', a['also'], 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_CENTER', m=(0, 0, 0, 0)), color=GRAY, size=pt(13)))
+    if getattr(app, 'version', None): rows.append(label('TXT_AboutVersion', 'Version ' + app.version, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_CENTER', m=(0, pt(2), 0, 0)), color=GRAY, size=pt(13)))
+    def tile(name, k, v, url, logo):
+        """Half a row (FruitBasket Home's paired cells): a link's logo, the label and in gray the handle or what they did."""
+        lg = app.logo_image('IMG_Tile', k, pt(26), x, LINK) if logo else None; tx = x + (pt(36) if lg else 0)
+        kids = [rect('RECT_Cell', color=CELL, lp=FILL())] + ([rect('RECT_Hilite', color=HILITE, lp=FILL(), binding=focus_binding())] if url else []) \
+            + ([lg] if lg else []) + [
+            label('TXT_Cell', k, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', m=(tx, pt(8), pt(8), 0)), color=INK, size=pt(17), ellipsis=True, fit=True),
+            label('TXT_Sub', v, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', va='VALIGN_BOTTOM', m=(tx, 0, pt(8), pt(8))), color=GRAY, size=pt(12), ellipsis=True, fit=True)]
+        return panel(name, kids, LP(W // 2 - 2, pt(58), ha='HALIGN_LEFT'), [focusable(), selectable(ui.link(url))] if url else None)
+    def tiles(name, items, logo):   # (label, handle or what[, url]) two to a row, a hairline between them and under each row
+        rows = []
+        for r in range(0, len(items), 2):
+            two = [tile('CELL_%s%d' % (name, i), l[0], l[1], l[2] if len(l) > 2 else None, logo) for i, l in enumerate(items[r:r + 2], r)]
+            if len(two) == 1: two.append(rect('RECT_Empty', color=CELL, lp=LP(W // 2 - 2, pt(58))))
+            rows.append(stack('PAIR_%s%d' % (name, r // 2), [two[0], rect('RECT_Mid', color=HAIR, lp=LP(3, pt(58))), two[1]], LP(h=pt(58)),
+                              horizontal=True, padding=0, behaviors=[row_nav()]))
+            if r + 2 < len(items): rows.append(hair('RECT_Sep', LP(h=3, m=(x, 0, 0, 0))))
+        return group(name, rows)
+    if a.get('links'): rows += [section('TXT_LinksTitle', 'Links'), tiles('Links', a['links'], True)]
+    if a.get('contributors'): rows += [section('TXT_ContribTitle', 'Contributors'), tiles('Contributors', a['contributors'], False)]
     for j, (hdr, lines) in enumerate(a.get('sections', [])):   # about=dict(sections=[(header, [line, ...])]): plain text rows
         cells = [panel('PAN_Sec%d_%d' % (j, i), [rect('RECT_Cell', color=CELL, lp=FILL()),
                  label('TXT_SecLine', t, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(x, 0, x, 0)), color=INK, size=pt(15))]

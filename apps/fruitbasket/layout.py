@@ -36,8 +36,8 @@ TAB_GRAY = 'COLOR_GRAY_MID'
 globals().update(DARK)
 
 DEFAULT_SOURCE = 'github.com/hadobedo/FruitBasket-repo'   # app.c DEFAULT_SOURCE
-TITLES = {0: 'FruitBasket', 1: 'Apps', 2: 'Installed', 3: 'Sources', 4: 'Details', 5: 'README', 6: 'Settings', 7: 'Tweaks'}
-PARENT = {4: UP, 5: 4, 6: 0, 7: 0}         # details: back to the list it was opened from (Apps or Installed); its README: to it
+TITLES = {0: 'FruitBasket', 1: 'Apps', 2: 'Installed', 3: 'Sources', 4: 'Details', 5: 'README', 6: 'Settings', 7: 'Tweaks', 8: 'About'}
+PARENT = {4: UP, 5: 4, 6: 0, 7: 0, 8: 6}         # details: back to the list it was opened from (Apps or Installed); its README: to it
 V2 = range(128)                # INT(2)'s values
 ROW_ICONS = 0x1000             # INT(6) on pages 1-3 (app.c ROW_ICONS): this | bit i = row i's icon shows
 INC_ON, INC_OFF = 2000000, 2000001   # INT(0) on the details pages: the INCLUDES switch (app.c)
@@ -119,14 +119,18 @@ def nav_items():
                   image('IMG_Back', app.picture(tab_icon('back'), 128, fit=True), LP(pt(14), pt(20), ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(pt(6), 0, 0, 0)), color=LINK),
                   label('TXT_Back', t, 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(pt(24), 0, 0, 0)), color=LINK, size=pt(17))],
                   LP(pt(30) + int(text_w(t, pt(17))), 80), [focusable(), selectable(UP)])
-        out.append(stack('STACK_Bar', [a], LP(ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(pt(4), 0, 0, 0)), horizontal=True, padding=0, behaviors=[row_nav()]))
+        if n == 6:   # Settings: About on the right, one row with Back (Left / Right between them)
+            aw = 200; b = btn('About', aw, page_link(8, n))
+            gw = W - pt(4) - pt(8) - (pt(30) + int(text_w(t, pt(17)))) - aw
+            out.append(stack('STACK_Bar', [a, panel('PAN_BarGap', [], LP(gw, 80)), b], LP(ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(pt(4), 0, 0, 0)), horizontal=True, padding=0, behaviors=[row_nav()]))
+        else: out.append(stack('STACK_Bar', [a], LP(ha='HALIGN_LEFT', va='VALIGN_CENTER', m=(pt(4), 0, 0, 0)), horizontal=True, padding=0, behaviors=[row_nav()]))
     return out
 
 META_PT = pt(13)                 # the line under a details page's name (app.c META_PT)
 
 app = App(author=AUTHOR, name='FruitBasket', slug='fruitbasket', glyph='APP_ICON_CRYPTO_SMALL', icon=ICON, title=' ', header_style='WIDGET_HEADER_TEXT', header_color=INK,
           header_bg=CELL, background=lambda n: BG if n == 0 else CELL, header_items=nav_items, footer_items=tab_bar, footer_height=TAB_H,
-          version='0.3.3', description='Get apps for the GTA VI phone', credits=CREDITS, credits_color=GRAY, tab_hotkey=len(TABS),
+          version='0.3.4', description='Get apps for the GTA VI phone', credits=CREDITS, credits_color=GRAY, tab_hotkey=len(TABS),
           parents=PARENT, no_credits=(0,))   # Home has them under its welcome line
 
 LIGHT_ON = False
@@ -419,6 +423,14 @@ def app_audio():
             gap(6), delay, footnote("Holds the controller back so it lines up with the TV. Same as FruityMusic's Controller delay."),
             section('DISPLAY'), set_row('Dark', 'FB_DARK', 'Dark Mode', [set_switch('Dark', lambda: bind_alpha(INT(2), {v: 100 for v in V2 if v & 2}, default=0))])]
     return set_page('Audio', rows)
+
+# About (page 8, from Settings' top right): who made FruitBasket, its links and contributors (Cross: their GitHub)
+app.about = dict(ABOUT, also='& rigid94 and Bentley734', note='',
+                 contributors=[('rigid94', 'Fixes, Features', 'https://github.com/rigid94'),
+                               ('Bentley734', 'Fixes, Features, Apps', 'https://github.com/Bentley734')])
+app.no_credits.add(8)   # (its own credits: no Made by line above the tabs)
+@app.page(8)
+def about_page(): return look.about(app)
 
 @app.page(7)
 def app_tweaks():

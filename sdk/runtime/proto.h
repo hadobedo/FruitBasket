@@ -6,8 +6,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define FB_VERSION  "0.3.3"
-#define FB_SDK_VERSION "0.3.3"
+#define FB_VERSION  "0.3.4"
+#define FB_SDK_VERSION "0.3.4"
 #ifndef FB_ROOT
 #define FB_ROOT     "/data/fruitbasket"
 #endif
