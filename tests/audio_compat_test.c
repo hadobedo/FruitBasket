@@ -74,8 +74,8 @@ static void check_ready(void) {
 static void check_encoding(void) {
     uint8_t wire[AUDIO_STATE_MAX];
     struct audio_state got;
-    assert(sizeof(struct audio_state) == 208 && AUDIO_STATE_MAX == 208);
-    static const unsigned counts[] = { 0, 1, 8, 9, 16 };
+    assert(sizeof(struct audio_state) == 232 && AUDIO_STATE_MAX == 232);   // (18 slots)
+    static const unsigned counts[] = { 0, 1, 8, 9, 16, 17, 18 };
     for (unsigned i = 0; i < sizeof counts / sizeof *counts; i++) {
         unsigned c = counts[i];
         struct audio_state s = with_apps(c, 1234);
@@ -99,11 +99,20 @@ static void check_encoding(void) {
     struct audio_state s = with_apps(0, 1); s.apps[12] = slot(12);
     assert(audio_host_encode(wire, &s, AUDIO_VERSION_V5) == 16 + 12 * 13);
     assert(!audio_host_encode(wire, &s, 0) && !audio_host_encode(wire, &s, 6));
-    // Counts past 16 and lengths that don't match their count.
-    s = with_apps(16, 1);
+    // A 16-slot mixer (0.3.3 and older) drops a state of more: encoded for it, slots 16.. are left out.
+    s = with_apps(18, 1);
+    assert(audio_host_encode_slots(wire, &s, AUDIO_VERSION_V5, AUDIO_V5_APPS) == 16 + 12 * 16 && wire[15] == 16);
+    assert(audio_state_decode(&got, wire, 16 + 12 * 16) == AUDIO_VERSION_V5 && !got.apps[16].id && !got.apps[17].id);
+    // READY: "audiod v5" for every host, its 18 after the NUL for this one
+    { struct ph_hdr r = { .type = AUDIO_READY, .ver = PH_VER, .len = sizeof r, .token = AUDIO_VERSION, .slug = AUDIO_READY_18 };
+      assert(!strcmp(r.slug, AUDIO_READY_V5) && audio_ready_version(&r, sizeof r) == AUDIO_VERSION_V5 && audio_ready_slots(&r) == 18);
+      struct ph_hdr o = { .type = AUDIO_READY, .ver = PH_VER, .len = sizeof o, .token = AUDIO_VERSION, .slug = AUDIO_READY_V5 };
+      assert(audio_ready_version(&o, sizeof o) == AUDIO_VERSION_V5 && audio_ready_slots(&o) == 16); }
+    // Counts past 18 and lengths that don't match their count.
+    s = with_apps(18, 1);
     size_t n = audio_host_encode(wire, &s, AUDIO_VERSION_V5);
-    wire[15] = 17; assert(!audio_state_decode(&got, wire, n));
-    uint8_t big[16 + 12 * 17] = {0}; memcpy(big, wire, n); assert(!audio_state_decode(&got, big, sizeof big));
+    wire[15] = 19; assert(!audio_state_decode(&got, wire, n));
+    uint8_t big[16 + 12 * 19] = {0}; memcpy(big, wire, n); assert(!audio_state_decode(&got, big, sizeof big));
     wire[15] = 2; assert(!audio_state_decode(&got, wire, 16 + 12 * 3));
     assert(audio_state_decode(&got, wire, 16 + 12 * 2) == AUDIO_VERSION_V5 && got.count == 2 && !got.apps[2].id);
     assert(!audio_state_decode(&got, wire, 15) && !audio_state_decode(&got, wire, 4));

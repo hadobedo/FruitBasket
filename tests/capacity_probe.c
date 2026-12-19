@@ -33,8 +33,13 @@ static int probe(void) {
             CHECK(decoded.apps[j].token == (v == 4 && j >= 8 ? 0 : state.apps[j].token));
     }
     in.audio = 5;
-    in.layout = 2;
-    CHECK(cap_limit(&in).why == CAP_WHY_LAYOUT);
+    in.layout = 2;   /* two pages carry 16 */
+    CHECK(cap_limit(&in).limit == 16 && cap_limit(&in).why == CAP_WHY_NONE);
+    for (int game = 1; game <= 32; game++) {
+        struct cap_place p = cap_place(16, game, HP_CAP, 2);
+        CHECK(!p.unplaced && !p.n3 && p.keep + p.n2 == 16);
+        CHECK(p.keep <= CAP_GRID && p.n2 <= HP_SLOTS);
+    }
     in.pages_on = 0;
     CHECK(cap_limit(&in).why == CAP_WHY_PAGES);
     return 0;

@@ -72,8 +72,8 @@ static struct app A[NAPPS]; static int g_active = -1;
 
 /* ---- the fake caves ---- */
 static int nobj, nhandle = 1, fail_alloc, cave_rows = 1, miss_obj = -1;
-static uint32_t names[64];
-static char texts[64][2][PH_ROWTEXT];   /* a row object's RawText fields, by object (heap slot) */
+static uint32_t names[160];
+static char texts[160][2][PH_ROWTEXT];   /* a row object's RawText fields, by object (heap slot) */
 static int order[4096], norder;         /* the row writes in order: object << 4 | text << 3 | j */
 static int focus_hist[64], nfocus;      /* PhoneList +8 as written */
 static int obj_slot(uint64_t p) { return (int)((p - HEAPB) / 0x40); }
@@ -218,6 +218,17 @@ int main(void) {
 
     /* a new phoned in the same game adopts the objects (their names are taken) */
     int made = nobj; rows_game_reset(); g_rwant = 1; run(60); CHECK(nobj == made && g_rst[32] == 4);
+
+    /* the game reloads the phone (a save load): every row object is gone, and it gives some of their old handles to the
+       new models, which have the same class. Those are not ours: all 33 are made again and the models keep their values */
+    { static const int taken[] = {0, 7, 32}; uint64_t e[3], p[3];
+      for (int o = 0; o < 33; o++) w64(rq(CTL + 0x1190 + o * 8), 0);
+      for (int i = 0; i < 3; i++) { e[i] = rq(CTL + 0x1190 + taken[i] * 8); p[i] = HEAPB + (uint64_t)nobj * 0x40; names[nobj] = 0;
+          snprintf(texts[nobj][0], PH_ROWTEXT, "82%%"); nobj++; w64(p[i], g_htype); w64(p[i] + 8, 5); w64(e[i], p[i] | 1ull << 56); }
+      made = nobj; rows_lost(); rows_msg(0, 2000, 8, -1, 0); row_msg(0, 2000, 7, 0, 3, "Out of reach", ""); run(200);
+      CHECK(nobj == made + 33 && g_rst[32] == 4 && !g_rfail);
+      for (int i = 0; i < 3; i++) CHECK(rq(p[i] + 8) == 5 && !strcmp(texts[obj_slot(p[i])][0], "82%") && obj(taken[i]) != p[i]);
+      CHECK(!strcmp(text(7, 0), "Out of reach") && field(7, 0x18) == 3 && field(32, 0x18) == 8); made = nobj; }
 
     /* a new game: a block that isn't zero and isn't ours turns lists off (PH_CAP_ROWS gone) */
     memset(ctl + 0x1100, 0, 0x700); ctl[0x1500] = 1; rows_game_reset(); run(10);

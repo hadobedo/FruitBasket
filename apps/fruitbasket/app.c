@@ -343,7 +343,7 @@ static void install_deps(const struct pkg *p) {   // its Depends first (if missi
     if (names[0]) status("%s %s installed with %s%s", p->name, p->version, names, !strcmp(p->slug, APP_SLUG) ? host_apps() ? " \xc2\xb7 it updates once you leave it" : " \xc2\xb7 restart the game" : "");
     else if (!strcmp(p->kind, "payload")) status(strcmp(p->start, "boot") ? "%s %s installed \xc2\xb7 running" : "%s %s installed \xc2\xb7 it starts at the next boot", p->name, p->version);
 }
-static struct pkg g_all[16]; static int g_nall;   // Update All: the apps to update, in order (g_job_install 2)
+static struct pkg g_all[32]; static int g_nall;   // Update All: the apps to update, in order (g_job_install 2)
 static void *worker(void *arg) {
     (void)arg;
     if (g_job_install == 2) {
@@ -373,10 +373,10 @@ static int start_job(const struct pkg *p) {
 // ---- installed apps ----
 static struct inst g_inst[MAXINST]; static int g_ninst;
 static int by_name(const void *a, const void *b) { return strcasecmp(((const struct inst *)a)->name, ((const struct inst *)b)->name); }
-static char g_stale[16][24]; static int g_nstale;   // phoned/stale: updated, waiting for the game to restart / close
+static char g_stale[32][24]; static int g_nstale;   // phoned/stale: updated, waiting for the game to restart / close
 static void stale_load(void) {
     g_nstale = 0; char *b = slurp(FB_ROOT "/phoned/stale", 1024), *sv = NULL; if (!b) return;
-    for (char *l = strtok_r(b, "\n", &sv); l && g_nstale < 16; l = strtok_r(NULL, "\n", &sv)) copy(g_stale[g_nstale++], 24, l);
+    for (char *l = strtok_r(b, "\n", &sv); l && g_nstale < (int)(sizeof g_stale / sizeof *g_stale); l = strtok_r(NULL, "\n", &sv)) copy(g_stale[g_nstale++], 24, l);
     free(b);
 }
 static int stale(const char *slug) {   // updated, the game still shows the old build (phoned/stale; FruitBasket itself: its pending)
@@ -413,10 +413,10 @@ static const char *cap_text(const char *slug, int full) {
     if (strcmp(st, "refused") && strcmp(st, "waiting")) return NULL;
     if (!full) return "Waiting";
     if (!strcmp(wl, "home")) return "Waiting \xc2\xb7 it starts once the game's home screen is up";
-    if (host_start()) return lim > 8 ? "Waiting \xc2\xb7 all 16 app slots are in use. Stop one in Installed to make room"
-                                     : "Waiting \xc2\xb7 all 8 app slots are in use. Stop one in Installed to make room";
-    if (lim > 8) return "Waiting \xc2\xb7 all 16 app slots are in use. Turn one off to make room";
-    return "Waiting \xc2\xb7 all 8 app slots are in use. Turn one off to make room";
+    static char text[96];   // (the limit phoned reports: 8, 16 or 18)
+    snprintf(text, sizeof text, "Waiting \xc2\xb7 all %d app slots are in use. %s", lim > 8 ? lim : 8,
+             host_start() ? "Stop one in Installed to make room" : "Turn one off to make room");
+    return text;
 }
 static void scan_installed(void) {
     g_ninst = 0; DIR *d = opendir(FB_APPS); struct dirent *e; struct stat st; char p[160];

@@ -28,7 +28,7 @@ harness = r'''
 int main(void) {
     // the focus value after a page change: page 1 icon i is i, page 2 tile i is 64 + i (clamped); never the rest value
     assert(hp_focus_value(1, 0) == 0 && hp_focus_value(1, 17) == 17 && hp_focus_value(1, 99) == 63 && hp_focus_value(1, -1) == 0);
-    assert(hp_focus_value(2, 0) == 64 && hp_focus_value(2, 4) == 68 && hp_focus_value(2, 20) == 71);
+    assert(hp_focus_value(2, 0) == 64 && hp_focus_value(2, 4) == 68 && hp_focus_value(2, 20) == 79);
     // D-pad past the ends: Right on the last icon, Left on the first; one icon is both; elsewhere the game's own move
     assert(hp_pos(0, 5) == HP_POS_FIRST && hp_pos(4, 5) == HP_POS_LAST && hp_pos(0, 1) == (HP_POS_FIRST | HP_POS_LAST));
     assert(hp_pos(2, 5) == 0 && hp_pos(5, 5) == 0 && hp_pos(-1, 5) == 0 && hp_pos(0, 0) == 0);
@@ -40,16 +40,17 @@ int main(void) {
     assert(hp_keep(8, 11, 20) == 8);            // 19: all on page 1
     assert(hp_keep(8, 12, 12) == 0);            // page 1 full of the game's: all 8 of ours on page 2
     assert(hp_keep(8, 30, 20) == 0);            // more game apps than page 1 holds: never negative
-    assert(hp_keep(12, 14, 14) == 4);           // page 2 holds HP_SLOTS at most: the rest stay on page 1
+    assert(hp_keep(12, 14, 14) == 0 && hp_keep(20, 14, 14) == 4);           // page 2 holds HP_SLOTS at most: the rest stay on page 1
     assert(hp_keep(3, 14, 0) == 3);
     assert(hp_page_value(0, 2) == 0 && hp_page_value(1, 1) == 1 && hp_page_value(1, 2) == 2 && hp_page_value(1, 7) == 1);
     assert(hp_flip(1) == 2 && hp_flip(2) == 1 && hp_flip(0) == 2);
     int icon[HP_SLOTS] = {3, 0, -1, 16, 0, 0, 0, 1}; uint32_t v[HP_NVAL];
     hp_values(v, 2, HP_FOCUS_NONE, icon);
     assert(v[0] == 2 && v[1] == 127 && v[2] == 3 && v[3] == 0 && v[4] == 0 && v[5] == 16 && v[9] == 1);
-    const uint32_t h[HP_SLOTS] = {11, 12, 13, 14, 15, 16, 17, 18};
+    const uint32_t h[HP_SLOTS] = {11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26};
     uint32_t f[4] = {0, 0x984750e7u, 14, 0};
     assert(hp_focus_slot(f, 0x984750e7u, h) == 3);
+    f[2] = 26; assert(hp_focus_slot(f, 0x984750e7u, h) == 15);
     f[2] = 99; assert(hp_focus_slot(f, 0x984750e7u, h) == -1);
     f[1] = 1; f[2] = 11; assert(hp_focus_slot(f, 0x984750e7u, h) == -1);
     uint32_t L1 = 0xd4e9057du, R1 = 0x29eb385cu, T = 0xc36887e5u;
@@ -125,8 +126,10 @@ for name in ('PGREQ', 'PGDONE', 'PGTY', 'PGENT', 'PGVAL', 'GGAME'):
     c = int(re.search(r'#define %s\s+\(CTL \+ (0x[0-9a-f]+)\)' % name, host).group(1), 16)
     assert a == c, name
 assert int(re.search(r'^PG_NVAL equ (\d+)', g, re.M).group(1)) == define('HP_NVAL')
-# PGENT (5 x 8) and PGVAL (10 x 4) stay inside the free gap before CTLVER (0x7f0), after GIN (0x768)
-assert 0x76c <= 0x770 and 0x780 + 8 * (1 + len(fw.PG_TILE_MODELS)) <= 0x7a8 and 0x7a8 + 4 * define('HP_NVAL') <= 0x7f0
+# PGENT (9 x 8) and PGVAL (18 x 4) are past AP_CTL's list (0x1ba0), before the mapping's end (CTL + 0x2000)
+assert 0x1ba0 <= 0x1c00 and 0x1c00 + 8 * (1 + len(fw.PG_TILE_MODELS)) <= 0x1c80 and 0x1c80 + 4 * define('HP_NVAL') <= 0x2000
+r = (root / 'sdk/runtime/r.asm').read_text()
+assert re.search(r'^PGENT equ CTL\+0x1c00\b', r, re.M) and re.search(r'^NPG\s+equ %d\b' % (1 + len(fw.PG_TILE_MODELS)), r, re.M)
 
 # the generated header (what phoned is built with) carries the program and the hashes the layout posts
 with tempfile.TemporaryDirectory() as d:
@@ -136,10 +139,11 @@ with tempfile.TemporaryDirectory() as d:
 assert 'PROG_home_pages[]' in files
 for e in fw.PG_FOCUS_EV: assert '0x%08xu' % joaat(e.lower()) in files
 assert '#define PG_TAB_HASH 0x%08xu' % joaat(fw.PG_TAB.lower()) in files
-assert 'PG_NAMES[5] = {"PhoneHome","PhoneTiles0","PhoneTiles1","PhoneTiles2","PhoneTiles3"}' in files
+assert 'PG_NAMES[9] = {"PhoneHome",%s}' % ','.join('"PhoneTiles%d"' % k for k in range(8)) in files
 
 # the program's own fragments: names and bindings (the whole file is checked by make check with the game's files)
 prog = fw.home(pages=True)
+assert len(prog.bytes()) < 200000   # (+ the game's 28 KB: under EDIT_CAP, or the home screen isn't edited at all)
 plain = fw.home()
 assert len(prog.frags) > len(plain.frags)
 paths, names = [], []

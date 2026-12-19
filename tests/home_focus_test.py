@@ -75,7 +75,7 @@ ctl = joaat(fw.CARD_CTL_FOCUS.lower())
 assert '#define CARD_CTL_FOCUS_HASH 0x%08xu' % ctl in files
 card = int(re.search(r'#define CARD_FOCUS_HASH 0x([0-9a-f]+)u', files).group(1), 16)
 ev = [int(x, 16) for x in re.search(r'CARD_EV_HASH\[3\] = \{([^}]*)\}', files).group(1).replace('u', '').split(',')]
-pg = [int(x, 16) for x in re.search(r'PG_FOCUS_HASH\[8\] = \{([^}]*)\}', files).group(1).replace('u', '').split(',')]
+pg = [int(x, 16) for x in re.search(r'PG_FOCUS_HASH\[16\] = \{([^}]*)\}', files).group(1).replace('u', '').split(',')]
 assert ctl not in pg + ev + [card] and not (0x1000 <= ctl <= fw.ICON_BASE + 64)   # never an app id or a tile
 
 # with the game's files: the edited home screen itself

@@ -33,14 +33,14 @@ GWANT equ CTL+0x76c          ; u32 (host) the game's own apps a fresh list has o
                              ; go in only then (0: any). A later phone open found the list with 1 of 14 and put ours
                              ; second, the game's own after them; the host lowers it when a list stays short (the story)
 NEW_LEN   equ 32
-; home screen pages (host.c pages_*): the values of our page models (PhoneHome, PhoneTiles0..3: objects of the
+; home screen pages (host.c pages_*): the values of our page models (PhoneHome, PhoneTiles0..7: objects of the
 ; hint-widget class, two 8-byte ints at +8 / +0x18), applied when the host's generation PGREQ isn't PGDONE yet
 PGREQ  equ CTL+0x770         ; u32 the host's generation
 PGDONE equ CTL+0x774         ; u32 the generation applied in full
 PGTY   equ CTL+0x778         ; u64 the objects' class (each is checked against it before a write)
-PGENT  equ CTL+0x780         ; 5 x u64 handle-table entries (0: no object, skipped)
-PGVAL  equ CTL+0x7a8         ; 10 x u32: value 2i -> object i +8, 2i + 1 -> +0x18 (to 0x7d0)
-PG_NVAL equ 10
+PGENT  equ CTL+0x1c00        ; 9 x u64 handle-table entries (0: no object, skipped); past AP_CTL, in the same free mapping
+PGVAL  equ CTL+0x1c80        ; 18 x u32: value 2i -> object i +8, 2i + 1 -> +0x18 (to 0x1cc8)
+PG_NVAL equ 18
 %include "ntsyms.inc"
 %include "spring.inc"
 ORG G_BODY
