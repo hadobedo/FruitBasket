@@ -9,6 +9,7 @@
 
 - Emoji are taken out of the text your app sends to the game, since GTA VI's fonts draw them as boxes. Rebuild your app to get this, no code changes needed (#20, thanks rigid94)
 - `sdk/emoji.mk` (opt-in) draws emoji as pictures for `phone_picture` or over your own pictures, about 940 KB per app (#20, thanks rigid94)
+- `phone_claim("bluetooth")` lets apps take turns with things only one app can use at a time, like the PS5's Bluetooth. Another app gets told who has it (`phone_holder`), and a claim is let go by itself if the app exits or crashes
 - An empty `/data/fruitbasket/phoned/eight_apps` puts the limit back to 8. `more_apps` isn't needed any more
 
 ## 0.3.6
