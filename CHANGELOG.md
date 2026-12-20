@@ -2,7 +2,7 @@
 
 ## 0.3.7
 
-- **Up to 18 apps on your phone now, not 8!** Page 1 fits 2 next to the game's own apps, and the rest go on page 2. Apps that said **Waiting** should show up on their own once FruitBasket updates (#13, thanks rigid94)
+- **Up to 18 apps on your phone now, not 8!** Page 1 fits 2 next to the game's own apps, and the rest go on page 2. Apps that said **Waiting** should show up on their own once FruitBasket updates, with their own icons after a game restart (#13, thanks rigid94)
 - Fixed list rows sometimes showing their text in the wrong place after loading a save (#13, thanks rigid94)
 
 ### For developers
