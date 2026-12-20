@@ -1281,7 +1281,11 @@ static void rows_make(double t) {          // the row objects, one at a time, on
         if (r == 3) {
             uint64_t e = handle_entry(HSLOT3);
             if (e && ent_ok(e) && !w64(RENT + 8 * o, e)) { g_rst[o] = 4; if (o == RO_LIST) L("list rows: %d row models made", NRO); }
-            else { L("list rows: object %d's handle entry not live: lists off this game", o); g_rst[o] = 9; g_rfail = 1; }
+            else {   // (what the check saw: no entry, a dead one, or an object of another class; for the next time it happens)
+                uint64_t cur = e ? rq(e) : 0, p = cur & ((1ull << 56) - 1);
+                L("list rows: object %d's handle entry not live: lists off this game (slot %#x, entry %#llx = %#llx, object class %#llx, want %#llx)",
+                  o, rdw(HSLOT3), (unsigned long long)e, (unsigned long long)cur, (unsigned long long)(p && heap(p) ? rq(p) : 0), (unsigned long long)g_htype);
+                g_rst[o] = 9; g_rfail = 1; }
             g_rk = -1; w32(ASEL, 0); w32(AREQ, 9); return;
         }
         if (r == 4 || t - g_rt > 10) {     // 4: failed before its name was registered (retried); else stuck in the cave

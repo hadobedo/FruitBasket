@@ -393,11 +393,22 @@ static const char *host_where(void) {
     const char *p = strstr(j, "\"version\""); if (p && (p = strchr(p + 9, '"'))) { p++; size_t m = strcspn(p, "\""); if (m < sizeof v) { memcpy(v, p, m); v[m] = 0; } }
     return v[0] && APP_HOST_VERSION[0] && !ver_lt(v, APP_HOST_VERSION) ? "It's installed: restart the game to finish updating" : "Update FruitBasket in its Installed tab";
 }
+#ifndef APP_HOST_CAPS
+#define APP_HOST_CAPS PH_CAP_EXT   // the host caps requirement APP_REQ_HOST stands for (app_gen.h: | PH_CAP_ROWS with a list)
+#endif
+// the host is new enough but its list rows are off this game (phoned couldn't make the game's row objects: only a game
+// restart makes them again): every bit the app needs but PH_CAP_ROWS, and HOOKW, which came with list rows (0.2.9)
+static int host_rows_off(void) {
+    const uint32_t miss = APP_HOST_CAPS & ~g_caps;
+    return g_capsknown && miss == PH_CAP_ROWS && (g_caps & PH_CAP_HOOKW);
+}
 static void needs_text(char *b, size_t n) {   // the Needs screen's TEXT(0): only the missing requirements (app.py needs_text)
     size_t o = 0; b[0] = 0;
 #ifdef APP_HAS_REQS
     for (int i = 0; i < APP_NREQ && i < 32; i++) if (g_unmet & 1u << i) {
-        int k = snprintf(b + o, n - o, "%s%s~n~~COLOR_GRAY_MID~%s~s~", o ? "~n~~n~" : "", APP_REQS[i][0], i == APP_REQ_HOST ? host_where() : APP_REQS[i][1]);
+        const int off = i == APP_REQ_HOST && host_rows_off();
+        int k = snprintf(b + o, n - o, "%s%s~n~~COLOR_GRAY_MID~%s~s~", o ? "~n~~n~" : "", off ? "Lists didn't load this time" : APP_REQS[i][0],
+                         off ? "Restart the game to get them back" : i == APP_REQ_HOST ? host_where() : APP_REQS[i][1]);
         if (k < 0 || (size_t)k >= n - o) break; o += k;
     }
 #endif
@@ -420,8 +431,8 @@ static void screen_tick(double t) {   // the screen to register: Needs, else the
 }
 int phone_live(void) { return g_reg && g_live; }
 int phone_lists_supported(void) { return !!(g_caps & PH_CAP_ROWS); }
-#ifndef APP_HOST_CAPS
-#define APP_HOST_CAPS PH_CAP_EXT   // the host caps requirement APP_REQ_HOST stands for (app_gen.h: | PH_CAP_ROWS with a list)
+#ifndef APP_HOST_CAPS   // (also above host_rows_off: here too for the files that take this part alone, tests/live_client_test.py)
+#define APP_HOST_CAPS PH_CAP_EXT
 #endif
 #ifndef APP_HAS_LIST
 #define APP_HAS_LIST 0
