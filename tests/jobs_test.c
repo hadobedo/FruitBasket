@@ -160,7 +160,13 @@ static void test_chain(void) {   // done may start the next job, even when the t
     for (int i = 0; i < 2000 && chained == -100; i++) { jobs_deliver(1); sleep_ms(1); }
     assert(chained > 0);
     deliver_until(PHONE_JOBS_MAX + 1);
-    assert(done_n == PHONE_JOBS_MAX + 1 && done_ids[PHONE_JOBS_MAX] == 63);
+    assert(done_n == PHONE_JOBS_MAX + 1);
+#if PHONE_JOB_WORKERS > 1   // (another worker can finish the chained job before the last queued one: it's delivered, somewhere)
+    int seen = 0; for (int i = 0; i <= PHONE_JOBS_MAX; i++) seen += done_ids[i] == 63;
+    assert(seen == 1);
+#else                       // (one worker: queue order, so it's the last one)
+    assert(done_ids[PHONE_JOBS_MAX] == 63);
+#endif
     reset();
 }
 #if PHONE_JOB_WORKERS > 1

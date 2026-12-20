@@ -42,4 +42,5 @@ jobs:
         run: |   # the notes: CHANGELOG.md's section for this version (## 0.2.0 for v0.2.0)
           awk -v v="## ${GITHUB_REF_NAME#v}" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           test -s "$RUNNER_TEMP/notes.md" || { echo "CHANGELOG.md has no section ## ${GITHUB_REF_NAME#v}"; exit 1; }
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then echo "$GITHUB_REF_NAME is already released (made by hand): left as it is"; exit 0; fi
           gh release create "$GITHUB_REF_NAME" release/*.elf --title "FruitBasket $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
