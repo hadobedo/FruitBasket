@@ -12,6 +12,6 @@ if len(args) > 1:
     if j.get('kind') != 'payload' or not re.fullmatch(r'[a-z0-9_]{1,23}', j['slug']):
         raise ValueError('expected kind payload and a slug of 1..23 lowercase letters, digits or underscores')
     text = ('#define APP_PAYLOAD 1\n' if prefix == 'APP' else '') + ''.join(
-        '#define %s_%s %s\n' % (prefix, key.upper(), json.dumps(j[key])) for key in ('slug', 'name', 'version'))
+        '#define %s_%s %s\n' % (prefix, key.upper(), json.dumps(j[key])) for key in ('slug', 'name', 'version') + (('author',) if prefix == 'INC' and j.get('author') else ()))
 out = pathlib.Path(args[0])
 if not out.exists() or out.read_text() != text: out.write_text(text)

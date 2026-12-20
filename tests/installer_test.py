@@ -216,5 +216,12 @@ class InstallerTest(unittest.TestCase):
                     self.assertEqual((dest / 'apps' / slug / dst).read_bytes(), (p / src).read_bytes())
             self.assertFalse((dest / 'apps/radio/icon.bc7').exists())
             self.assertNotIn('Radio', (dest / 'apps/test/install.log').read_text())
+            # a payload by someone else ("author" in its app.json): the popup credits them
+            rj = json.loads(parts['INC_JSON']); rj['author'] = 'Someone'; (p / 'radio.json').write_text(json.dumps(rj))
+            subprocess.run([sys.executable, str(sdk / 'tools/payload.py'), '--prefix', 'INC', str(p / 'inc_gen.h'), str(p / 'radio.json')], check=True)
+            subprocess.run(['cc', '-Dsocket=fake_socket', '-DFB_ROOT="' + str(dest) + '"', '-I' + str(p), '-I' + str(sdk / 'runtime'),
+                            str(sdk / 'runtime/install.c'), str(p / 'stubs.c'), '-o', str(p / 'install')], check=True)
+            subprocess.run([str(p / 'install')], check=True)
+            self.assertIn(', with Radio 0.2 by Someone', (dest / 'apps/test/install.log').read_text().splitlines()[-1])
 
 if __name__ == '__main__': unittest.main()

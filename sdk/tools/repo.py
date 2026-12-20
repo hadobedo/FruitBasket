@@ -29,7 +29,7 @@ A value with lines continues on lines that start with a space (" ." for an empty
 FruitBasket before 0.2.7 shows only the first. Date is set when a version first enters the repo. Older builds' files are removed, but for the one before (lists
 fetched before a push still name it).
 mirrors.json: [{"slug", "name", "github": "owner/repo", "asset": "file.elf" ({version}: the release's version), "description", "start": "now" | "boot" | "game", "stop"?: "clean" | "kill", "running"?, "update"?: "takeover" | "live", "author"?}]:
-  a payload from the repo's latest GitHub release; {"slug", "github", "app": "x.elf"}: a phone app from it (the release
+  a payload from the repo's latest GitHub release (with "tag": "v1.0.0", that release only, until the tag changes); {"slug", "github", "app": "x.elf"}: a phone app from it (the release
   also carries its app.json and, if it has one, icon.bc7; name, version, description, changes and depends come from app.json).
   {"slug", "github", "install": "install-x.elf"}: an app or payload from its SDK installer (ELF, app.json and optional icon).
   Add "file": "~/path/install-x.elf" to an install entry to read a local build instead, without GitHub.
@@ -41,7 +41,7 @@ notes, its README is its README page (an app built here: README.md in its folder
 sent to the GitHub API (its limit without one is 60 requests an hour per address).
 make repo runs this with every app (and the repo's own mirrors.json, if it has one); FruitBasket-repo's workflow runs it
 with its mirrors.json alone, on a schedule."""
-import datetime, glob, hashlib, json, os, re, shutil, struct, sys, time, urllib.request
+import datetime, glob, hashlib, json, os, re, shutil, struct, sys, time, urllib.parse, urllib.request
 
 # Installer section v1 (docs/internals.md). Shared with embed.py; keep repo.py standalone for store workflows.
 INSTALL_SECTION = b'.fruitbasket'
@@ -298,7 +298,8 @@ def mirror(repo, pk, m):
         with open(os.path.expanduser(m['file']), 'rb') as f: b = f.read()
         return install(repo, pk, m, b)
     if 'file' in m: return local(repo, pk, m)
-    r = json.loads(fetch('https://api.github.com/repos/%s/releases/latest' % m['github'], 'application/vnd.github+json'))
+    rel = 'tags/' + urllib.parse.quote(m['tag']) if m.get('tag') else 'latest'   # "tag": stay on that release
+    r = json.loads(fetch('https://api.github.com/repos/%s/releases/%s' % (m['github'], rel), 'application/vnd.github+json'))
     m['_notes'] = notes(r.get('body'))   # (main: What's New from the release's notes, over the app's one line)
     assets = {x['name']: x['browser_download_url'] for x in r['assets']}
     if 'install' in m:
@@ -318,7 +319,7 @@ def mirror(repo, pk, m):
     assert asset in assets, '%s %s: no asset %s' % (m['github'], r['tag_name'], asset)
     if pk.get(m['slug'], {}).get('Version') == ver and os.path.exists(os.path.join(repo, pk[m['slug']].get('Filename', '-'))):
         pk[m['slug']].update({'Name': m['name'], 'Description': m.get('description', ''), 'Start': m.get('start', 'now'), 'Stop': m.get('stop', ''), 'Running': m.get('running', ''), 'Update': m.get('update', '')})
-        print('%-12s %-8s (latest release, already here)' % (m['slug'], ver)); return
+        print('%-12s %-8s (%s, already here)' % (m['slug'], ver, m.get('tag') or 'latest release')); return
     b = fetch(assets[asset]); assert b[:4] == b'\x7fELF', 'not an ELF'
     put(repo, pk, m['slug'], ver, b, {'Name': m['name'], 'Description': m.get('description', ''), 'Changes': r.get('name') or r['tag_name'], 'Author': m.get('author', ''),
                                       'Kind': 'payload', 'Start': m.get('start', 'now'), 'Stop': m.get('stop', ''), 'Running': m.get('running', ''), 'Update': m.get('update', ''), 'Homepage': 'https://github.com/%s' % m['github'],

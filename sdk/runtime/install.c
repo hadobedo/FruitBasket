@@ -61,6 +61,9 @@ int main(void) {
     int s = r ? -1 : start();
     snprintf(msg, sizeof msg, r ? "%s %s: install failed" : s ? "%s %s installed (not started: no ELF loader on 9021)" : "%s %s installed", APP_NAME, APP_VERSION);
 #endif
+#ifdef INC_AUTHOR   // a payload by someone else that it carries: their credit in the popup
+    if (!r) { size_t n = strlen(msg); snprintf(msg + n, sizeof msg - n, ", with %s %s by %s", INC_NAME, INC_VERSION, INC_AUTHOR); }
+#endif
     // the console's FruitBasket: the version phoned wrote at its start (its first word); FB_VERSION is only the SDK
     // this app was built with
     char have[24] = "not found"; FILE *vf = fopen(FB_ROOT "/phoned/version", "r");
