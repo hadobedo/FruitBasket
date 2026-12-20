@@ -281,6 +281,18 @@ static int toast_send(unsigned flags, const char *a, const char *b) {
     return st;
 }
 int phone_toast(const char *title, const char *body) { return toast_send(0, title, body); }
+
+// ---- claims (fbclaim.h): one app at a time for things only one program can drive ----
+#include "fbclaim.h"
+static struct fb_claims g_claims;
+static char g_holder[64];
+int phone_claim(const char *what) {
+    int r = fb_claim_take(&g_claims, FB_CLAIM_DIR, what, APP_SLUG, APP_NAME, g_holder, sizeof g_holder);
+    L("claim %s: %s%s", what ? what : "?", r == 0 ? "ours" : r == 1 ? "held by " : "error", r == 1 ? (g_holder[0] ? g_holder : "another app") : "");
+    return r;
+}
+const char *phone_holder(const char *what) { return fb_claim_who(&g_claims, FB_CLAIM_DIR, what, g_holder, sizeof g_holder) == 1 ? (g_holder[0] ? g_holder : "another app") : ""; }
+void phone_release(const char *what) { if (what) { fb_claim_give(&g_claims, what); L("claim %s: released", what); } }
 int phone_help_text(const char *text) { return text && *text ? toast_send(PH_TOAST_HELP, text, NULL) : PHONE_TOAST_BAD; }
 
 uint64_t phone_sym(const char *name) { return g_game ? fb_sym(g_game, name) : 0; }   // (fbgame.h; any thread)

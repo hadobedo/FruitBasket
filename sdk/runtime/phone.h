@@ -105,6 +105,12 @@ int phone_notify(const char *message);   // PS5 popup. 0 submitted, -2 rate limi
 #define PHONE_TOAST_NOGAME  (-5)   // no game, or its hooks aren't in
 #define PHONE_TOAST_BAD     (-6)   // no text
 #define PHONE_TOAST_NOHOST  (-7)   // phoned didn't answer
+// One app at a time (fbclaim.h): claim something only one program can drive, such as "bluetooth", before using it,
+// and release it when done. Any FruitBasket works: the claim is let go by itself if the app exits or crashes.
+int phone_claim(const char *what);         // 0: yours now (or already), 1: another app has it (phone_holder says which),
+                                           // -1: error (what: [a-z0-9_-], up to 31 characters; up to 4 claims per app)
+const char *phone_holder(const char *what);   // the app that has it now ("FruitDabs"), "" if nobody else does
+void phone_release(const char *what);
 int phone_toast(const char *title, const char *body);   // the game's top-right toast (either text may be empty, not both)
 int phone_help_text(const char *text);     // the game's help text box (top left)
 int phone_toasts_supported(void);          // 1: the host shows game toasts now (PH_CAP_TOAST)

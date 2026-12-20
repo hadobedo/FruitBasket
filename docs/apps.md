@@ -593,6 +593,30 @@ multiple clients, including older v7 clients. On an older v7 service there's
 only one stereo mix, so TV takes priority when the two outputs need different
 sound. See [Beep Test](../apps/beeptest/app.c) for a local example.
 
+### One app at a time
+
+Some things only one program can drive at once, like the PS5's Bluetooth chip. FruitBasket runs every installed app, so
+two apps that both talk to it would fight over it. Claim it before you use it, and release it when you're done:
+
+```c
+if (phone_claim("bluetooth") == 1) {
+    char b[96];
+    snprintf(b, sizeof b, "Bluetooth is in use by %s", phone_holder("bluetooth"));   // "... by FruitDabs"
+    phone_text(T_STATUS, b);
+    return;
+}
+// ... connect ...
+phone_release("bluetooth");   // when you disconnect
+```
+
+`phone_claim` gives 0 when it's yours (calling it again while you have it is fine), 1 when another app has it, and -1
+for a bad name. Names are `[a-z0-9_-]`, up to 31 characters, and up to 4 claims per app. Use `"bluetooth"` for the
+Bluetooth chip, so every app agrees on it. If your app exits or crashes, its claims are let go by themselves.
+`phone_holder(what)` says which app has it now (`""` if nobody else does), so you can try again when it's free.
+
+It works under any FruitBasket: the claim is between the apps (a locked file in `/data/fruitbasket/claims`), so it
+doesn't need a newer one on the console.
+
 ### The game's memory
 
 ```c
