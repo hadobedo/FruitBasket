@@ -2,7 +2,7 @@
 
 This is for developers. It covers the host side of the 0.3.0 capacity work: what limits how many apps run, where each one goes on the home screen, and what the store is told. The rules live in [capacity.h](../../sdk/runtime/capacity.h), which has no game memory, files or sockets. [host.c](../../sdk/runtime/host.c) drives it. [capacity_test.py](../../tests/capacity_test.py) checks it.
 
-**The default limit is 8.** An empty `phoned/more_apps` raises it to 18 on the two-page home screen: page 1's room after the game's own apps (2 next to GTA VI's 14) plus page 2's 16 tiles, never a fifth row. It is 16 until the game's app count is known, and 16 with a mixer that carries 16 audio slots (0.3.3 and older). The three-page trial ended in a confirmed kernel panic during game load, so that screen is never served and its old switch (`phoned/apps16`) is ignored. The three-page parts below document the experiment.
+**The default limit is 18 (0.3.7; 8 before).** It is 18 on the two-page home screen (an empty `phoned/eight_apps` puts it back to 8): page 1's room after the game's own apps (2 next to GTA VI's 14) plus page 2's 16 tiles, never a fifth row. It is 16 until the game's app count is known, and 16 with a mixer that carries 16 audio slots (0.3.3 and older). The three-page trial ended in a confirmed kernel panic during game load, so that screen is never served and its old switch (`phoned/apps16`) is ignored. The three-page parts below document the experiment.
 
 ## The limits, by name
 
@@ -11,7 +11,7 @@ This is for developers. It covers the host side of the 0.3.0 capacity work: what
 | Name | Value | What it bounds |
 |---|---|---|
 | `CAP_TABLE` | 18 | phoned's app table (`A[]`, staged registrations, list rows). host.c calls it `NAPPS`. |
-| `CAP_LEGACY` | 8 | Apps at once without the switch, the store included |
+| `CAP_LEGACY` | 8 | Apps at once with `phoned/eight_apps`, or until the home screen has its pages, the store included |
 | `CAP_GRID` | 8 | Page 1's table of our entries (`GTAB`, CTL+0x340). Past it are the card's handles. Never written past 8. |
 | `CAP_ICONS` | 18 | Painted icon slots (`ot_area` in owntex.c/.asm). One per app slot. An icon area a smaller host reserved keeps its count (8 or 16) for that game. |
 | `CAP_TILES` | 16 | Page 2's tiles (`HP_SLOTS`), 4 rows of 4. |
@@ -24,7 +24,7 @@ This is for developers. It covers the host side of the 0.3.0 capacity work: what
 
 `cap_limit()` gives more than 8 only when all of these hold. Otherwise it gives 8 and says why:
 
-1. `phoned/more_apps` exists (an empty file; the store has no switch for it). Reason word: `setting`.
+1. `phoned/eight_apps` doesn't exist (an empty file there puts it back to 8; the store has no switch for it). Reason word: `setting`.
 2. audiod reads state v5, per `audio_host_version()`. With v4 or no mixer heard: `audio`.
 3. Home screen pages are on and didn't fail this game: `pages`.
 4. This game has loaded its home screen with pages: `home` if it hasn't yet. (`layout` came from 0.3.1 and older.)

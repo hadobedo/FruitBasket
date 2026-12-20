@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.7
+
+- **Up to 18 apps on your phone now, not 8!** Page 1 fits 2 next to the game's own apps, and the rest go on page 2. Apps that said **Waiting** should show up on their own once FruitBasket updates (#13, thanks rigid94)
+- Fixed list rows sometimes showing their text in the wrong place after loading a save (#13, thanks rigid94)
+
+### For developers
+
+- Emoji are taken out of the text your app sends to the game, since GTA VI's fonts draw them as boxes. Rebuild your app to get this, no code changes needed (#20, thanks rigid94)
+- `sdk/emoji.mk` (opt-in) draws emoji as pictures for `phone_picture` or over your own pictures, about 940 KB per app (#20, thanks rigid94)
+- An empty `/data/fruitbasket/phoned/eight_apps` puts the limit back to 8. `more_apps` isn't needed any more
+
 ## 0.3.6
 
 - **New in the store: [FGNG](https://github.com/Swordpdf/ps5-fgng), Swordpdf's frame generation, with all its settings on your phone!** If you have ps5-mvfg, FGNG should show up as its update, and getting it swaps the old app and payload for FGNG's

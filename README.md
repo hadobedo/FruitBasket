@@ -16,7 +16,7 @@ Install, update and remove apps and payloads from the phone. Needs a jailbroken 
 
 Browse apps in the Apps tab. Updates, FruitBasket's own included, show up in Installed.
 
-You can install more than 8 apps! Up to 8 run at once, including FruitBasket. With an empty file `/data/fruitbasket/phoned/more_apps`, up to 18 run once the game's home screen is up: 2 next to the game's own apps on page 1 and 16 on page 2. If an app says **Waiting**, go to **Installed**, pick a running app and press **Stop**. Its icon disappears but its settings stay. To bring it back, pick it in **Installed** and press **Start**.
+You can install more than 8 apps! Up to 18 run at once, including FruitBasket: 2 next to the game's own apps on page 1 and 16 on page 2. If an app says **Waiting**, go to **Installed**, pick a running app and press **Stop**. Its icon disappears but its settings stay. To bring it back, pick it in **Installed** and press **Start**.
 
 Using LeonidaLoader? If GTA VI won't start again after you close it, that comes from LeonidaLoader and ps5debug, not FruitBasket. Restarting the console clears it.
 
@@ -69,7 +69,7 @@ README page too. Details, and payloads without a phone app, in [docs/store.md](d
 - saurik's [Cydia](https://github.com/autopear/Cydia), the inspiration
 - Sword_PDF for [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg)
 - [Bentley734](https://github.com/Bentley734) for fixes ([#1](https://github.com/hadobedo/FruitBasket/pull/1), [#2](https://github.com/hadobedo/FruitBasket/pull/2), [#4](https://github.com/hadobedo/FruitBasket/pull/4)), live pages with DualSense input ([#9](https://github.com/hadobedo/FruitBasket/pull/9)), and Digamma in the store plus the idea for keeping Circle in apps ([#11](https://github.com/hadobedo/FruitBasket/pull/11)), and the LeonidaLoader fix ([#10](https://github.com/hadobedo/FruitBasket/pull/10))
-- [rigid94](https://github.com/rigid94) for the save-load crash fix ([#14](https://github.com/hadobedo/FruitBasket/pull/14)), the home icon hang fix ([#13](https://github.com/hadobedo/FruitBasket/pull/13)), stopped apps keeping their icons ([#18](https://github.com/hadobedo/FruitBasket/pull/18)), toast popups at the TV ([#16](https://github.com/hadobedo/FruitBasket/pull/16)), the car-radio crash fix ([#19](https://github.com/hadobedo/FruitBasket/pull/19)) and the logo flash fix ([#17](https://github.com/hadobedo/FruitBasket/pull/17))
+- [rigid94](https://github.com/rigid94) for the save-load crash fix ([#14](https://github.com/hadobedo/FruitBasket/pull/14)), the home icon hang fix and up to 18 apps ([#13](https://github.com/hadobedo/FruitBasket/pull/13)), stopped apps keeping their icons ([#18](https://github.com/hadobedo/FruitBasket/pull/18)), toast popups at the TV ([#16](https://github.com/hadobedo/FruitBasket/pull/16)), the car-radio crash fix ([#19](https://github.com/hadobedo/FruitBasket/pull/19)) the logo flash fix ([#17](https://github.com/hadobedo/FruitBasket/pull/17)) and emoji ([#20](https://github.com/hadobedo/FruitBasket/pull/20))
 - [Simple Icons](https://simpleicons.org) (CC0), [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk)
 - The SDK uses [React Native](https://github.com/facebook/react-native), [Hermes](https://github.com/facebook/hermes), [Yoga](https://github.com/facebook/yoga) and [Mbed TLS](https://github.com/Mbed-TLS/mbedtls)
 - Made by [Nick's Works](https://x.com/Nicks_Works) (me!)

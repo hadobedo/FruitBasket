@@ -215,7 +215,7 @@ for fn in ('ot_picture', 'ot_icon_pending', 'ot_icon_coming'):
 assert 'k < CAP_ICONS && A[k].id == ICON_BASE' in host, 'page 2 / 3 tiles never index ICONS past the painted slots'
 # A stale experimental setting must never enable three pages: the switch is another file now, and the home screen
 # is only ever asked for with two pages.
-assert 'apps16' not in host.replace('(phoned/apps16)', '') and 'PDIR "/more_apps"' in host
+assert 'apps16' not in host.replace('(phoned/apps16)', '') and 'PDIR "/eight_apps"' in host and 'access(WIDEF, F_OK) != 0' in host
 want = host[host.index('static int pages_want(void) {'):]; want = want[:want.index('\n}')]
 assert 'return 2;' in want and 'return 3' not in want and 'apps' not in want, 'pages_want never asks for three pages'
 assert 'FB_APPS16' not in (root / 'apps/fruitbasket/layout.py').read_text()

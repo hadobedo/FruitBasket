@@ -28,7 +28,7 @@
 // as they are (the store reads them): keep them, add new ones at the end.
 enum cap_why {
     CAP_WHY_NONE,      // nothing holds it back
-    CAP_WHY_SETTING,   // the more-apps switch is off (phoned/more_apps missing)
+    CAP_WHY_SETTING,   // the more-apps switch is off (phoned/eight_apps exists)
     CAP_WHY_AUDIO,     // the app audio mixer doesn't read state v5 (it keeps eight slots), or reads only 16 of them
     CAP_WHY_PAGES,     // home screen pages are off, or couldn't be made this game
     CAP_WHY_LAYOUT,    // the home screen has two pages (0.3.1 and older; two pages carry 18 now, see cap_limit. Kept: the words stay in place)

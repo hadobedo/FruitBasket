@@ -660,15 +660,16 @@ static int ghost_keep(struct app *a, int k);   // (stopped apps' icons: after ap
 static char g_seenfull[24];   // the last app the full history turned away (said once)
 static int g_capdirty = 1;     // phoned/capacity to write again (capacity, below)
 #define APP_FB "fruitbasket"
-// Up to 16 apps while phoned/more_apps exists (an empty file; remove it to go back to 8: running
-// apps stay, new ones wait). Not the old switch (phoned/apps16), which also asked for the three-page home
-// screen: that trial panicked during game load, and pages_want() below never asks for three pages.
-#define WIDEF PDIR "/more_apps"
+// Up to 18 apps (0.3.7: by default) unless phoned/eight_apps exists (an empty file: back to 8; running apps stay,
+// new ones wait). phoned/more_apps (0.3.6's opt-in) is no longer needed. Not the old switch (phoned/apps16), which also
+// asked for the three-page home screen: that trial panicked during game load, and pages_want() below never asks for
+// three pages.
+#define WIDEF PDIR "/eight_apps"
 static int g_wide;
 static void wide_tick(double t) {   // checked once a second
     static double tw = -10; if (t - tw < 1 && t >= tw) return;
-    tw = t; int w = access(WIDEF, F_OK) == 0;
-    if (w != g_wide) { g_wide = w; g_capdirty = 1; L("capacity: more apps %s (%s)", w ? "on: up to " CAP_TABLE_S " once the game's home screen has its pages" : "off: 8", WIDEF); }
+    tw = t; int w = access(WIDEF, F_OK) != 0;
+    if (w != g_wide) { g_wide = w; g_capdirty = 1; L("capacity: more apps %s", w ? "on: up to " CAP_TABLE_S " once the game's home screen has its pages" : "off: 8 (" WIDEF " exists)"); }
 }
 static struct seen { char slug[24]; uint32_t build, ssize; int npages; uint32_t poff[PH_MAXPAGES], psz[PH_MAXPAGES]; uint8_t *screen; } g_seen[CAP_SEEN];   // (per distinct app this game: more than run at once)
 // phoned/seen: g_seen for this game session (SESSION in the control block), so a phoned that takes over mid-game keeps
@@ -1624,7 +1625,7 @@ static void pages_tick(double t) {
 }
 
 // ---- capacity (capacity.h): how many apps run at once, why not more, and what the store is told ----
-// Admission is 8 unless phoned/more_apps exists (wide_tick): then 16 on the two-page home screen (capacity.h cap_limit).
+// Admission is 18 on the two-page home screen unless phoned/eight_apps exists (wide_tick): then 8 (capacity.h cap_limit).
 // A lower limit never ends a running app: it only turns new ones away. phoned/capacity tells FruitBasket what happened to each one.
 #define CAPF   PDIR "/capacity"
 #define CAP_NOTE_S 6.0          // a refusal counts this long after the app's last try (it tries every second)
