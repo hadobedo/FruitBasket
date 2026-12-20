@@ -284,6 +284,9 @@ int phone_toast(const char *title, const char *body) { return toast_send(0, titl
 
 // ---- claims (fbclaim.h): one app at a time for things only one program can drive ----
 #include "fbclaim.h"
+#ifndef APP_NAME
+#define APP_NAME APP_SLUG   // (a client built without app_gen.h's name, as tests do)
+#endif
 static struct fb_claims g_claims;
 static char g_holder[64];
 int phone_claim(const char *what) {
