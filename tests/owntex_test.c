@@ -31,7 +31,7 @@
 #define READY CTL
 #define SESSION (CTL + 0x7f4)
 #define TOTAL 0x400
-#define APPAREA 0x100000
+#define APPAREA 0x200000   /* (room for 16 icon slots: about 1.05 MB) */
 #define OWNTEX_HEX ""
 enum { H_PP = 4 };
 static int fx_alive = 1, game_io, proc_reads, proc_writes;

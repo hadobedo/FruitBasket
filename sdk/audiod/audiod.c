@@ -139,8 +139,8 @@ static int mix(uint32_t now) {
     return audio_out_write(tv, pad);
 }
 
-// Every host takes this (token 4); v5 hosts read the slug as "state v5 too".
-static const struct ph_hdr ready = { .type = AUDIO_READY, .ver = PH_VER, .len = sizeof ready, .token = AUDIO_VERSION, .slug = AUDIO_READY_V5 };
+// Every host takes this (token 4); v5 hosts read the slug as "state v5 too", and 18-slot hosts read past its NUL: 18 slots.
+static const struct ph_hdr ready = { .type = AUDIO_READY, .ver = PH_VER, .len = sizeof ready, .token = AUDIO_VERSION, .slug = AUDIO_READY_18 };
 
 #ifndef AUDIO_DIR
 #define AUDIO_DIR "/data/fruitbasket/audiod"

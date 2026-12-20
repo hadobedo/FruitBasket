@@ -15,10 +15,11 @@ RMISS equ CTL+0x1108         ; u32 (cave) entries skipped (object not live)
 RDST  equ CTL+0x1110         ; 16 x {u32 object << 16 | field offset (0 = none), u32 int value / RTXT buffer}
 RENT  equ CTL+0x1190         ; 33 x u64 handle-table entries: rows 0..31, the list model 32
 RTXT  equ CTL+0x1300         ; 8 x 0x80 UTF-8 (a long text runs on into the next buffers: read to its NUL)
-PGENT equ CTL+0x780          ; (g.asm) the home screen pages' 5 objects: objects NROW..NROW+4 here (page 2's icon names)
+PGENT equ CTL+0x1c00         ; (g.asm) the home screen pages' 9 objects: objects NROW..NROW+8 here (page 2's icon names)
 ATYPE equ CTL+0xf88          ; (nt.asm) the models' class
 RAWTY equ 0xeab69a0          ; RawText script type (static; nt.asm)
 NROW  equ 33
+NPG   equ 9                  ; (host.c PG_NOBJ)
 %include "ntsyms.inc"        ; save, restore, notice (nt.asm)
 %include "spring.inc"
 ORG R_BODY
@@ -127,7 +128,7 @@ rcur:                        ; ecx = row object -> r12 = its current address; ZF
     cmp ecx, NROW
     jb .ent
     sub ecx, NROW            ; NROW + i: the pages' object i (PGENT)
-    cmp ecx, 5
+    cmp ecx, NPG
     jae .bad
     lea rax, [PGENT]
 .ent:

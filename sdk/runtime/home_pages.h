@@ -1,24 +1,26 @@
 // Home screen pages: the pure part (no game memory, no files). host.c drives it; tests/home_pages_test.py checks it.
 // Page 1 is the game's own app list (the game's apps, then as many of ours as fit). Our apps past that go to page 2:
-// eight fixed tiles of our own (framework.py _pages), each showing the icon of the app phoned puts in its slot.
+// sixteen fixed tiles of our own, 4 rows of 4 (framework.py _pages), each showing the icon of the app phoned puts in its slot.
 // GPL-3.0-or-later; see the repository LICENSE.
 #pragma once
 #include <stdint.h>
 #include <stdlib.h>
 
-#define HP_SLOTS 8           // page 2's tiles (PH_MAXAPPS: every app of ours fits on it)
+#define HP_SLOTS 16          // page 2's tiles, 4 rows of 4 (every app of ours fits on it; 0.3.1 and older: 8)
+#define HP_SLOTS3 8          // the three-page home screen's (never served), and a two-page one an 8-tile host served this game
 #define HP_CAP 16            // icons page 1 holds with the card showing: 4 rows of 4 (a 5th sat under the name pill and
                              // the page dots on the console, 0.2.9)
-#define HP_CAP_NOCARD 20     // without the card (about 1.5 icon rows tall): a 5th row fits
+#define HP_CAP_NOCARD 16     // without the card: the same 4 rows (0.3.1 and older: 20, a 5th row)
 #define HP_CAP_MIN 4
 #define HP_CAP_MAX 32
-#define HP_NVAL 10           // values: page, focus, then the 8 tiles' icons (PhoneHome, PhoneTiles0..3: two ints each)
+#define HP_NVAL 18           // values: page, focus, then the 16 tiles' icons (PhoneHome, PhoneTiles0..7: two ints each)
 #define HP_FOCUS_NONE 127    // the focus value at rest: every setFocus's index past its children (nothing to take)
 #define HP_FOCUS_P1 0        // after a page change (framework PG_F1 / PG_F2): the grid's focus to that page's panel, the
 #define HP_FOCUS_P2 64       // panel's to its icon idx (page 1: value idx, 0..63; page 2: 64 + idx)
 static inline int hp_focus_value(int page, int idx) {
     if (idx < 0) idx = 0;
-    if (page >= 2) return HP_FOCUS_P2 + (idx < HP_SLOTS ? idx : HP_SLOTS - 1);   // (page 3 reuses page 2's tiles)
+    int last = (page >= 3 ? HP_SLOTS3 : HP_SLOTS) - 1;
+    if (page >= 2) return HP_FOCUS_P2 + (idx < last ? idx : last);   // (page 3 reuses page 2's tiles)
     return HP_FOCUS_P1 + (idx < HP_FOCUS_P2 ? idx : HP_FOCUS_P2 - 1);
 }
 

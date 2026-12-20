@@ -50,7 +50,7 @@ static void foreground_pad_tick(void) {
     static int previous = -1, previous_game, armed;
     static uint32_t token;
     static double last_sample;
-    int index = !g_held && g_active >= 0 && g_active < PH_MAXAPPS && A[g_active].live_pad &&
+    int index = !g_held && g_active >= 0 && g_active < (int)(sizeof A / sizeof A[0]) && A[g_active].live_pad &&
                 live_page_visible(&A[g_active]) ? g_active : -1;
     if (index != previous || g_pid != previous_game || (index >= 0 && token != A[index].token)) {
         if (previous >= 0 && A[previous].used && A[previous].token == token)
