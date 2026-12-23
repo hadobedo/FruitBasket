@@ -216,7 +216,12 @@ static pid_t find_gta(void) {
 }
 // code (read-only pages too): through the game's page tables
 static pid_t g_pid = -1; static uint64_t g_dmap, g_cr3;
+// Rest Mode (store #19, found by bemfavivaEC807E52): the PS5 stops the game about 10 s before it sleeps and while it
+// wakes. Touching its memory then, or sending an ELF to the loader right after the wake, hangs the wake (a cold boot).
+static int g_gsusp;          // the game is stopped: no reads or writes of it (rest_tick)
+static double g_quiet;       // until then: nothing to the ELF loader (just woke, or the game just resumed)
 static uint64_t proc_cr3(pid_t pid) {
+    if (g_gsusp) return 0;
     intptr_t proc = kernel_get_proc(pid); if (!proc || !KERNEL_OFFSET_VMSPACE_VM_PMAP) return 0;
     uint64_t vms = (uint64_t)kernel_getlong(proc + KERNEL_OFFSET_PROC_P_VMSPACE), d[2];
     if (!vms || kernel_copyout((intptr_t)(vms + KERNEL_OFFSET_VMSPACE_VM_PMAP + 32), d, sizeof d)) return 0;
@@ -237,6 +242,7 @@ static uint64_t v2p(uint64_t va, uint64_t *lim) {
 }
 static int prw(uint64_t va, void *buf, size_t len, int w) {
     uintptr_t local = (uintptr_t)buf;
+    if (g_gsusp) return -1;
     if (!fb_copy_range_ok(va, local, len)) return -1;
     while (len) {
         uint64_t lim = 0, pa = v2p(va, &lim); if (pa == (uint64_t)-1) return -1;
@@ -256,6 +262,7 @@ static int prw(uint64_t va, void *buf, size_t len, int w) {
 // data (bss/heap): through the process first, which also pages in memory the game has not touched yet
 static int data_piece(uint64_t a, void *b, size_t n, void *context) {
     int w = *(const int *)context;
+    if (g_gsusp) return -1;
     int result = w ? kernel_proc_copyin(g_pid, b, (intptr_t)a, n) : kernel_proc_copyout(g_pid, (intptr_t)a, b, n);
     // Keep the existing fallback, limited to this one piece. A failed piece
     // never causes the complete logical transfer to be replayed.
@@ -268,8 +275,8 @@ static int dr(uint64_t a, void *b, size_t n) { int w = 0; return fb_copy_bounded
 // whole game pages (16 KB and up), and a pipe write of 8 KB or more waits for a reader that never comes. phoned hung there
 // for good (wait channel pipdwt) while it made a home icon, and the icons after it were never drawn. That fallback also
 // runs past the buffer's end on its last page. A piece (copy_bounds.h: 4 KB at most, within one page) does neither.
-static int dw_pixels(uint64_t a, const void *b, size_t n) { return mdbg_copyin(g_pid, b, (intptr_t)a, n) ? dw(a, b, n) : 0; }
-static int dr_pixels(uint64_t a, void *b, size_t n) { return mdbg_copyout(g_pid, (intptr_t)a, b, n) ? dr(a, b, n) : 0; }
+static int dw_pixels(uint64_t a, const void *b, size_t n) { if (g_gsusp) return -1; return mdbg_copyin(g_pid, b, (intptr_t)a, n) ? dw(a, b, n) : 0; }
+static int dr_pixels(uint64_t a, void *b, size_t n) { if (g_gsusp) return -1; return mdbg_copyout(g_pid, (intptr_t)a, b, n) ? dr(a, b, n) : 0; }
 static uint32_t rdw(uint64_t a) { uint32_t v = 0; dr(a, &v, 4); return v; }
 static uint64_t rq(uint64_t a) { uint64_t v = 0; dr(a, &v, 8); return v; }
 static int w32(uint64_t a, uint32_t v) { return dw(a, &v, 4); }
@@ -3944,6 +3951,7 @@ static void launch_note(const char *slug, int stopped) {
     if (stopped) launch_seen(l); else launch_unpin(l);   // (an install after this starts it again)
 }
 static int elf_send(const char *path) {    // to the ELF loader, as tools/send.py does
+    if (phone_now() < g_quiet) return -5;   // (Rest Mode: rest_tick)
     FILE *f = fopen(path, "rb"); if (!f) return -1;
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
     char *b = n > 0 && n < (64 << 20) ? malloc(n) : NULL; int ok = b && fread(b, 1, n, f) == (size_t)n; fclose(f);
@@ -4199,8 +4207,8 @@ static void apps_launch(double t) {
             struct cap_limit lim = cap_now(t); int why = cap_admit(apps_used(), app_find(APP_FB) != NULL, 0, &lim);
             if (why) { cap_note(e->d_name, "waiting", why, t); continue; }
         }
-        l->tries++; l->last = t; int r = elf_send(p); g_capdirty = 1;
-        L("app %s: %s (%d of %d)%s", e->d_name, r ? "launch failed" : "launched", l->tries, LAUNCH_TRIES, r == -3 ? ": no ELF loader on 9021" : "");
+        l->tries++; l->last = t; double ts = phone_now(); int r = elf_send(p); g_capdirty = 1;
+        L("app %s: %s (%d of %d, %.0f ms)%s", e->d_name, r ? "launch failed" : "launched", l->tries, LAUNCH_TRIES, (phone_now() - ts) * 1000, r == -3 ? ": no ELF loader on 9021" : "");
         if (l->tries == LAUNCH_TRIES) L("app %s: no more launches until phoned restarts", e->d_name);
     }
     closedir(d);
@@ -4410,6 +4418,33 @@ static void pending_apply(const char *why) {
 
 #include "owntex.c"
 
+// Each pass, first (store #19). A pass more than 8 s after the last one (the loop waits 20 ms at most, launches ~0.2 s an app) means the
+// PS5 slept: the apps slept too, so they keep their places instead of being dropped for a missed heartbeat, and nothing
+// goes to the ELF loader for 20 s while the system finishes waking. A stopped game (the PS5 about to sleep, or waking)
+// is left alone: the pass is skipped until it runs again, and then for 3 s more before its page tables are read again.
+// The apps register again by themselves if they went 4 s without an answer.
+static int rest_tick(double t) {
+    static double last, tchk, settle; static int need_cr3;
+    if (last && t - last > 8) {
+        g_quiet = t + 20; L("woke after %.0f s asleep: apps keep their places, nothing sent to the ELF loader for 20 s", t - last);
+        for (int k = 0; k < NAPPS; k++) { if (A[k].used) A[k].heard = t; if (g_stage[k].used) g_stage[k].heard = t; } }
+    last = t;
+    if (g_pid <= 0) { g_gsusp = 0; settle = 0; need_cr3 = 0; return 0; }
+    if (t - tchk >= 0.1 || t < tchk) { tchk = t;
+        int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)g_pid }; static uint8_t b[8192]; size_t len = sizeof b;
+        if (!sysctl(mib, 4, b, &len, NULL, 0) && len >= sizeof(struct kinfo_proc)) {
+            const struct kinfo_proc *k = (const struct kinfo_proc *)b;
+            int stopped = k->ki_stat == 4 || (k->ki_flag & 0x20000);   // (SSTOP, P_STOPPED_SIG: seen as stat 4, flag 0x10024080)
+            if (stopped && !g_gsusp) { g_gsusp = 1; L("game %d stopped (stat %d flag %#lx): left alone until it runs again", (int)g_pid, (int)k->ki_stat, (long)k->ki_flag); }
+            else if (!stopped && g_gsusp) { g_gsusp = 0; settle = t + 3; need_cr3 = 1; if (g_quiet < t + 20) g_quiet = t + 20;
+                L("game %d runs again: back in 3 s, nothing sent to the ELF loader for 20 s", (int)g_pid); } } }
+    if (g_gsusp || t < settle) {
+        for (int k = 0; k < NAPPS; k++) { if (A[k].used) A[k].heard = t; if (g_stage[k].used) g_stage[k].heard = t; }
+        usleep(100000); return 1; }
+    if (need_cr3) { need_cr3 = 0; uint64_t c = proc_cr3(g_pid); if (c && c != g_cr3) { L("game %d: its page tables moved while it was stopped", (int)g_pid); g_cr3 = c; } }
+    return 0;
+}
+
 // First run of a new version: test leftovers and the logs of apps that are gone. Once per FruitBasket version
 // (phoned/cleaned). Never an app's own data: an app folder goes only when it has no app.elf and nothing but the files a
 // run leaves (logs, owner, started, booted, triggers); temporary install files only once they're 10 minutes old.
@@ -4499,17 +4534,18 @@ int main(void) {
           else { struct pollfd pf = { g_sock, POLLIN, 0 }; poll(&pf, 1, (g_active >= 0 && A[g_active].flip) || (g_ncon && nq_busy()) || (g_pid > 0 && !g_fastoff && fo_fast(&g_ffast, phone_now(), FO_FAST_S)) ? 1 : state == 2 ? (g_inapp ? 4 : 20) : 5); } }   // 1 ms: VDONE while a flip is pending; the one-time setup moving (first_open.h)
         PROF_BEGIN(); g_passprev = g_passt; g_passt = g_pt;
         double t = phone_now();
+        if (rest_tick(t)) continue;   // (first: Rest Mode)
         if (g_active >= 0 && A[g_active].flip) commit_flip(&A[g_active], t);
         net_poll(t); if (g_ncon) nq_tick(t); apps_timeout(t); audio_tick(t); apps_write(); cap_write(t);
 #ifdef FB_OWNED_PORTRAIT
         owned_tick(t);
 #endif
         PROF(0);   // (native calls: as soon as one comes in)
-        if (t - t0 > 3 && t - tlaunch > 2) { tlaunch = t; launch_wake(); apps_launch(t); }   // (3 s: running apps register first)
-        host_tick(t); pending_live(t); PROF(1);
-        if (g_store_at && t >= g_store_at) { g_store_at = 0; store_ensure(); }
+        if (t - t0 > 3 && t - tlaunch > 2 && t >= g_quiet) { tlaunch = t; launch_wake(); apps_launch(t); }   // (3 s: running apps register first)
+        if (t >= g_quiet) { host_tick(t); pending_live(t); } PROF(1);
+        if (g_store_at && t >= g_store_at && t >= g_quiet) { g_store_at = 0; store_ensure(); }
         if (!ready && t - t0 > 4) { ready = 1;   // started, its apps and boot payloads launched: say so (the PS5's own notification)
-            notify(g_guard ? "FruitBasket: the game crashed last time - restart the PS5 before playing" : g_pid > 0 ? "FruitBasket is ready - open the phone" : "FruitBasket is ready - launch the game"); }
+            notify(g_guard ? "FruitBasket " FB_VERSION ": the game crashed last time - restart the PS5 before playing" : g_pid > 0 ? "FruitBasket " FB_VERSION " is ready - open the phone" : "FruitBasket " FB_VERSION " is ready - launch the game"); }
         if (t - towner > 1.0) { FILE *fm = fopen(PDIR "/flipms", "r"); double v = 0; if (fm) { if (fscanf(fm, "%lf", &v) != 1) v = 0; fclose(fm); }
             if (v != g_flipms) { L("rim flip offset %.1f ms (flipms)", v); g_flipms = v; } }
         if (t - towner > 1.0) area_tick();

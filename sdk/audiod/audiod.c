@@ -1,6 +1,7 @@
 // One loopback listener, one stream per phoned slot. Only audio_out knows the playback device.
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <sys/stat.h>
@@ -161,6 +162,16 @@ static void note(const char *message) {
     if (f) { fprintf(f, "[%u ms] %s\n", audio_ms(), message); fclose(f); }
 }
 
+// Rest Mode (store #19): attaching to ShellUI while the PS5 wakes can hang the wake. A pass more than 8 s after the
+// last (the wall clock jumps over a sleep) holds any reconnect for 20 s; a speaker that still works after it is kept.
+static double g_wlast, g_wquiet;
+static double wall_s(void) { struct timeval tv; gettimeofday(&tv, NULL); return tv.tv_sec + tv.tv_usec / 1e6; }
+static void wake_check(void) {
+    double w = wall_s();
+    if (g_wlast && w - g_wlast > 8) { g_wquiet = w + 20; note("The PS5 slept: no speaker reconnect for 20 s"); }
+    g_wlast = w;
+}
+
 int main(void) {
 #ifdef __FreeBSD__
     mkdir("/data/fruitbasket", 0755);
@@ -177,17 +188,21 @@ int main(void) {
     addr.sin_port = htons(PH_PORT);
     // Resident: a lost speaker service (ShellUI restarted, replaced) is reconnected; apps' sound is dropped meanwhile
     for (int said = 0;; ) {
+        wake_check();
+        if (wall_s() < g_wquiet) { receive_audio(fd, audio_ms()); usleep(20000); continue; }
         if (audio_out_open()) {
+            g_wlast = wall_s();
             if (stop_asked()) { note("Stopping (a new build)"); close(fd); return 0; }
             if (!said++) note("Speaker service unavailable, retrying");
-            for (uint32_t t = audio_ms(); audio_ms() - t < 2000; ) { receive_audio(fd, audio_ms()); usleep(20000); }
+            for (uint32_t t = audio_ms(); audio_ms() - t < 2000; ) { wake_check(); receive_audio(fd, audio_ms()); usleep(20000); }
             continue;
         }
-        said = 0;
+        said = 0; g_wlast = wall_s();   // (connecting takes seconds: not a sleep)
         note("Connected to speaker service");
         uint32_t last = audio_ms() - 250;
         uint32_t previous = last + 250;
         for (;;) {
+            wake_check();
             uint32_t now = audio_ms();
             if (now - previous > 32)   // backend stalled: no catch-up playback
                 for (int i = 0; i < AUDIO_MAXAPPS; i++) if (streams[i].active) flush(&streams[i]);
