@@ -1456,7 +1456,11 @@ static void pages_go(int d, int land, const char *why) {   // to the next (d +1)
     // the old Cross route, then give the destination a real index change.
     g_held = g_focus = 0; set_int(3, 0);
     int n = g_pgpage >= 2 ? pg_ntiles() : pg_list(NULL, 0);
+    // One icon (#22): through the empty tile next to it, as with two or more. Through the rest value instead (no other
+    // icon to step on), the grid went to the background and back to page 2 in one update, and after the phone was put
+    // away once the page's icon often never got the focus: Cross did nothing.
     if (n > 1) g_pgfocus = hp_focus_value(g_pgpage, land < 0 ? n - 2 : 1);
+    else if (n == 1 && g_pgpage >= 2) g_pgfocus = hp_focus_value(g_pgpage, 1);
     L("pages: %s -> page %d", why, g_pgpage);
 }
 static void pages_pad(double t) {
