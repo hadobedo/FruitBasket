@@ -41,7 +41,7 @@ notes, its README is its README page (an app built here: README.md in its folder
 sent to the GitHub API (its limit without one is 60 requests an hour per address).
 make repo runs this with every app (and the repo's own mirrors.json, if it has one); FruitBasket-repo's workflow runs it
 with its mirrors.json alone, on a schedule."""
-import datetime, glob, hashlib, json, os, re, shutil, struct, sys, time, urllib.parse, urllib.request
+import datetime, glob, hashlib, http.client, json, os, re, shutil, struct, sys, time, urllib.parse, urllib.request
 
 # Installer section v1 (docs/internals.md). Shared with embed.py; keep repo.py standalone for store workflows.
 INSTALL_SECTION = b'.fruitbasket'
@@ -230,7 +230,12 @@ def fetch(url, accept=None):
     h = {'User-Agent': 'FruitBasket-repo', **({'Accept': accept} if accept else {})}
     if url.startswith('https://api.github.com/') and os.environ.get('GITHUB_TOKEN'): h['Authorization'] = 'Bearer ' + os.environ['GITHUB_TOKEN']
     rq = urllib.request.Request(url, headers=h)
-    with urllib.request.urlopen(rq, timeout=60) as r: return r.read()
+    for wait in (2, 8, None):   # a dropped connection or a server's bad moment: twice more; "not found" and the like: at once
+        try:
+            with urllib.request.urlopen(rq, timeout=60) as r: return r.read()
+        except (OSError, http.client.HTTPException) as e:   # (URLError and HTTPError are OSErrors)
+            if wait is None or getattr(e, 'code', 500) < 500: raise
+            print('%s: %s, again in %d s' % (url, e, wait)); time.sleep(wait)
 
 def put(repo, pk, slug, ver, b, fields):
     """b (an ELF) into the repo as <slug>_<ver>.elf; the package's stanza from fields."""
@@ -341,7 +346,13 @@ def main():
         app(repo, pk, j, open(elf[0], 'rb').read(), open(ib, 'rb').read() if os.path.exists(ib) else None)
         local_readme(repo, pk.get(j['slug']), os.path.join(a, 'README.md'))   # (a link to the project's README works too)
     for m in mirrors:
-        mirror(repo, pk, m)
+        was = dict(pk[m['slug']]) if m['slug'] in pk else None
+        try: mirror(repo, pk, m)
+        except Exception as e:   # one app's trouble (no connection, a release without its installer): it keeps what the store has, the others update
+            if 'file' in m: raise   # (our own build)
+            if was is None: pk.pop(m['slug'], None)
+            else: pk[m['slug']] = was
+            print('::warning title=%s not updated::%s: %s' % (m['slug'], type(e).__name__, str(e).replace('\n', ' '))); continue
         d = pk.get(m['slug'])
         if not d: continue
         # the store's text with no extra work: the README's "## Description" (else, without the app's own depiction, its

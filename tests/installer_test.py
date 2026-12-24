@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """PC-only installer format validation and parity with loose app/payload mirrors."""
-import hashlib, json, pathlib, struct, subprocess, sys, tempfile, unittest
+import hashlib, json, pathlib, struct, subprocess, sys, tempfile, unittest, urllib.error
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'sdk/tools'))
@@ -63,6 +63,43 @@ class InstallerTest(unittest.TestCase):
             (b / 'install-test.elf').write_bytes(self.elf); (b / 'other.elf').write_bytes(b'\x7fELFanother payload')
             with patch.object(sys, 'argv', ['repo.py', str(store), str(b.parent)]): repo.main()
             self.assertEqual([p.read_bytes() for p in (store / 'apps/test').glob('*.elf')], [self.parts['APP_ELF']])
+
+    def test_one_apps_trouble_leaves_the_others_updating(self):
+        def app(slug, ver): return elf(repo.pack_installer(dict(self.parts, APP_JSON=json.dumps({'slug': slug, 'name': slug, 'version': ver}).encode()))[0])
+        def release(slug, asset): return json.dumps({'tag_name': 'v1', 'assets': [{'name': asset, 'browser_download_url': 'https://assets/' + slug}]}).encode()
+        ver, broken = {'one': '0.1', 'two': '0.1', 'new': '0.1'}, {'new'}
+        def fetch(url, accept=None):
+            slug = url.split('/')[5] if url.startswith('https://api.github.com/') else url.rsplit('/', 1)[-1]
+            if url.endswith('/readme') or '/releases/' not in url and url.startswith('https://api'): raise OSError('none')
+            if url.startswith('https://api'): return release(slug, 'other.elf' if slug in broken else 'install.elf')
+            return app(slug, ver[slug])
+        with tempfile.TemporaryDirectory() as d, patch.object(repo, 'fetch', side_effect=fetch):
+            store = pathlib.Path(d) / 'store'; m = pathlib.Path(d) / 'mirrors.json'
+            m.write_text(json.dumps([{'slug': s, 'github': 'you/' + s, 'install': 'install.elf'} for s in ver]))
+            def run():
+                with patch.object(sys, 'argv', ['repo.py', str(store), '--mirrors', str(m)]): repo.main()
+                pk = {x['Package']: x for x in repo.stanzas((store / 'Packages').read_text())}
+                for x in pk.values(): self.assertTrue((store / x['Filename']).exists())
+                return {k: v['Version'] for k, v in pk.items()}
+            self.assertEqual(run(), {'one': '0.1', 'two': '0.1'})        # a new app without its installer: not listed
+            ver.update(one='0.2', two='0.2'); broken.add('one')
+            self.assertEqual(run(), {'one': '0.1', 'two': '0.2'})        # one keeps its version, two updates
+            broken.clear()
+            self.assertEqual(run(), {'one': '0.2', 'two': '0.2', 'new': '0.1'})
+
+    def test_fetch_tries_again_after_a_dropped_connection(self):
+        class Answer:
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def read(self): return b'ok'
+        gone = urllib.error.HTTPError('u', 404, 'Not Found', {}, None); busy = urllib.error.HTTPError('u', 503, 'Busy', {}, None)
+        for answers, calls, good in (([ConnectionResetError(104, 'reset'), Answer()], 2, True), ([busy, busy, Answer()], 3, True),
+                                     ([gone, Answer()], 1, False), ([OSError('no')] * 4, 3, False)):
+            with patch.object(repo.urllib.request, 'urlopen', side_effect=answers) as u, patch.object(repo.time, 'sleep'):
+                if good: self.assertEqual(repo.fetch('https://x/y'), b'ok')
+                else:
+                    with self.assertRaises(OSError): repo.fetch('https://x/y')
+                self.assertEqual(u.call_count, calls)
 
     def test_invalid_elf(self):
         for b in (b'not an ELF', self.elf[:63], self.elf[:-1], self.elf.replace(b'.fruitbasket', b'.otherbasket')):
