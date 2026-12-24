@@ -258,6 +258,15 @@ int main(void) {
       held_slug = NULL; }
     run(9); assert(retires==1 && !ot.r[3].serial && ot_count()==7);
     add(3); run(9); assert(calls==9 && A[3].id==ICON_BASE+3 && g_abump==bump);
+    // the tile layout loaded, the phone never opened (no icon area yet), and a new phoned takes over (a sleep and wake)
+    setup(1); g_phoneseen = 0; run(5); ot_tile_loaded(1); assert(!calls && access(OT_FILE,F_OK));
+    handover(1); assert(g_icon_tile); g_phoneseen = 1; run(12); assert(calls==1 && ot.ready[0] && A[0].id==ICON_BASE);
+    setup(1); assert(!g_icon_tile); run(12); assert(ot.ready[0] && A[0].id==A[0].fallback);   // another game: not its layout
+    setup(1); g_phoneseen = 0; ot_tile_loaded(1); handover(0); assert(!g_icon_tile);          // icons switched off meanwhile
+    setup(1); g_phoneseen = 0; ot_tile_loaded(1); ot_tile_loaded(0); handover(1); assert(!g_icon_tile);   // the game's own layout came after
+    // back where the next cases start: eight apps, their icons shown
+    setup(1); for (int k = 1; k < 8; k++) add(k);
+    run(25); ot_tile_loaded(1); run(3); assert(ot_count()==8 && A[7].id==ICON_BASE+7); calls = 9; retires = 1;
     // Phone model changes alone don't throw away the gallery. Full teardown does.
     ot_recheck(); run(8); assert(calls==9 && A[0].id==ICON_BASE);
     companion = 0; manager = 1; run(4); assert(A[0].id == A[0].fallback);

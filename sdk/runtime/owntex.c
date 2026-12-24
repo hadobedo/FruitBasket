@@ -2,6 +2,7 @@
 // gallery manager. The host sees a locked snapshot and never maps the GPU pixels.
 #include <errno.h>
 #define OT_FILE PDIR "/home-icons"
+#define OT_TILE PDIR "/home-tile"   // "<session>": the game has loaded our icon layout (ot_tile_loaded)
 #define OT_LOG(fmt, ...) L("home icons: " fmt, ##__VA_ARGS__)
 #define OT_MANAGER 0xc4710b0
 #define OT_COMPANION 0xc71ecc0
@@ -243,8 +244,17 @@ static void ot_game_gone(void) {
 static void ot_handoff(void) {
     if (ot.id.at) OT_LOG("handover, leaving session %x to the new host", ot.id.session);
 }
+// The icon area's own word for this (ot_area.tile) comes with the area, when the phone is first opened. A phoned that takes
+// over before that (a sleep and wake with the phone never opened, an update) reads it here, or it shows glyphs until the
+// game restarts.
+static int ot_tile_known(void) {
+    char *b = fb_slurp(OT_TILE, 32, NULL); unsigned s = 0;
+    int ok = b && sscanf(b, "%x", &s) == 1 && s && s == g_session; free(b);
+    return ok;
+}
 static void ot_tile_loaded(int owned) {
     g_icon_edit = 0; g_icon_tile = owned;
+    if (owned) { char b[16]; fb_put(OT_TILE, b, (size_t)snprintf(b, sizeof b, "%08x\n", g_session)); } else unlink(OT_TILE);
     if (ot.id.at && ot_w32(ot.id.at + offsetof(struct ot_area, tile), owned)) return ot_block("tile receipt failed");
     if (owned) OT_LOG("home tile layout loaded");
     ot.next = 0;
@@ -257,6 +267,8 @@ static void ot_attach(void) {
     int missing = stat(OT_FILE, &st) && errno == ENOENT;
     if (missing && !g_icons) return;
     if (!g_build_known || !g_session || !(ot_proc = kernel_get_proc(g_pid))) return ot_block("game not confirmed");
+    g_icon_tile = g_icons && ot_tile_known();
+    if (g_icon_tile && missing) OT_LOG("home tile layout loaded before this start");
     if (missing) return;
     struct ot_id id, check;
     int fd = open(OT_FILE, O_RDONLY);
