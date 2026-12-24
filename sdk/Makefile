@@ -24,7 +24,7 @@ $(B)/spk_service.elf: audiod/service.c audiod/mix.h audiod/spk_proto.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -o $@ audiod/service.c -lSceAudioOut -lSceUserService
 
-$(B)/audiod.elf: audiod/audiod.c audiod/audio_out.c audiod/inject.c audiod/blob.S audiod/inject.h audiod/spk_proto.h audiod/audio_out.h $(RT)/audio_proto.h $(RT)/phone.h $(RT)/proto.h $(B)/spk_service.elf
+$(B)/audiod.elf: audiod/audiod.c audiod/audio_out.c audiod/inject.c audiod/inject_stub.S audiod/blob.S audiod/inject.h audiod/spk_proto.h audiod/audio_out.h $(RT)/audio_proto.h $(RT)/phone.h $(RT)/proto.h $(B)/spk_service.elf
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -DSPK_ELF='"$(B)/spk_service.elf"' -o $@ $(filter %.c %.S,$^) -lkernel_sys
 

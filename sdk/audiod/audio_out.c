@@ -117,8 +117,8 @@ fail:
 }
 
 #ifdef __FreeBSD__
-// Starting the speaker service (FruityMusic's, src/spk/spk.c ensure()): it is injected into SceShellUI, which pauses
-// ShellUI for a few seconds, so only while no game runs (a failure mid-game would take the game down). Mid-game we only
+// Starting the speaker service (FruityMusic's, src/spk/spk.c ensure()): it is injected into SceShellUI (inject.c: ShellUI
+// is held a few ms), only while no game runs (a failure mid-game would take the game down). Mid-game we only
 // connect. An older v7 service (single client) is replaced by v8 the same way, also only with no game running.
 extern const uint8_t spk_service_elf[];
 void kwrap_lock(void) {}     // audiod injects from its only thread
@@ -127,7 +127,7 @@ static void say(const char *fmt, ...) {
     FILE *f = fopen(AUDIO_DIR "/audiod.log", "a"); if (!f) return;
     va_list ap; va_start(ap, fmt); fprintf(f, "[%u ms] ", audio_ms()); vfprintf(f, fmt, ap); va_end(ap); fputc('\n', f); fclose(f);
 }
-static uint32_t g_injected; static int g_injects;   // each try pauses ShellUI for a few seconds: one per 30 s, 6 a run
+static uint32_t g_injected; static int g_injects;   // one try per 30 s, 6 a run
 // Only v8 is used: v7 (FruityMusic 0.2.3 and older start it) takes one client, and using it cut FruityMusic's own
 // music off (and FruityMusic cut ours). A v7 one is replaced once no game runs (a closing game stays listed a moment:
 // we retry); FruityMusic 0.2.3 is happy with v8 (it answers its legacy hello as v7 and mixes it with us).
