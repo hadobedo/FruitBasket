@@ -335,6 +335,7 @@ def main():
     for a in apps:
         j = json.load(open(os.path.join(a, 'build', 'app.json')))
         elf = [e for e in glob.glob(os.path.join(a, 'build', '*.elf')) if not os.path.basename(e).startswith('install-')]
+        if len(elf) > 1: elf = [e for e in elf if os.path.basename(e) == os.path.basename(os.path.abspath(a)) + '.elf']   # (its installer's extra payload is there too: FGNG's)
         assert len(elf) == 1, (a, elf)
         ib = os.path.join(a, 'build', 'icon.bc7')
         app(repo, pk, j, open(elf[0], 'rb').read(), open(ib, 'rb').read() if os.path.exists(ib) else None)

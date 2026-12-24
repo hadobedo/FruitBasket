@@ -56,6 +56,14 @@ class InstallerTest(unittest.TestCase):
         repo.INSTALL_ENTRY.pack_into(b, 16 + repo.INSTALL_ENTRY.size, 2, offset, size, digest)
         with self.assertRaisesRegex(ValueError, 'overlapping'): repo.extract_installer(elf(b))
 
+    def test_app_with_an_extra_payload_in_its_build_folder(self):   # (FGNG's: its installer carries ps5_fgng.elf too)
+        with tempfile.TemporaryDirectory() as d:
+            b = pathlib.Path(d) / 'apps/test/build'; b.mkdir(parents=True); store = pathlib.Path(d) / 'store'
+            (b / 'app.json').write_bytes(self.parts['APP_JSON']); (b / 'test.elf').write_bytes(self.parts['APP_ELF'])
+            (b / 'install-test.elf').write_bytes(self.elf); (b / 'other.elf').write_bytes(b'\x7fELFanother payload')
+            with patch.object(sys, 'argv', ['repo.py', str(store), str(b.parent)]): repo.main()
+            self.assertEqual([p.read_bytes() for p in (store / 'apps/test').glob('*.elf')], [self.parts['APP_ELF']])
+
     def test_invalid_elf(self):
         for b in (b'not an ELF', self.elf[:63], self.elf[:-1], self.elf.replace(b'.fruitbasket', b'.otherbasket')):
             with self.subTest(size=len(b)), self.assertRaises(ValueError): repo.extract_installer(b)
