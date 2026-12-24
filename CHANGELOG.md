@@ -3,9 +3,9 @@
 ## 0.3.8
 
 - Fixed a kernel panic (the PS5 crashing) that could happen on GTA's loading screen with FruitBasket running
-- Fixed the PS5 not waking from Rest Mode with FruitBasket running. FruitBasket and your apps now close before sleep and reopen about 15 seconds after waking ([store #19](https://github.com/hadobedo/FruitBasket-repo/issues/19), thanks bemfavivaEC807E52)
+- Fixed the PS5 not waking from Rest Mode with FruitBasket running. FruitBasket and your apps now close before sleep and reopen about 15 seconds after waking ([store #19](https://github.com/hadobedo/FruitBasket-repo/issues/19), thanks bemfavivaEC807E52 for finding the cause and the first fix)
 - After sleeping with the game open, [FGNG](https://github.com/Swordpdf/ps5-fgng) keeps running, but changes to its settings only work after you restart the game
-- Fixed an app not opening when it's the only one on page 2 ([#22](https://github.com/hadobedo/FruitBasket/issues/22), thanks ziernaht)
+- Fixed an app not opening when it's the only one on page 2 ([#22](https://github.com/hadobedo/FruitBasket/issues/22), thanks ziernaht for finding the cause)
 - Fixed the PS5's menus freezing for several seconds after FruitBasket starts
 - The "FruitBasket is ready" popup shows the version
 
