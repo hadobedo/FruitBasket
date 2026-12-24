@@ -635,6 +635,10 @@ They work from any thread. Every app links a lock around the payload SDK's kerne
 ([kwrap.c](../sdk/runtime/kwrap.c)), so your own `kernel_proc_copyout` / `copyin` calls are safe too. Without it, two
 threads reading the game at once have frozen the console. Rebuild older apps to get it.
 
+The game's graphics memory (`0x80000000000` to `0xF0000000000`) always gives `PHONE_GAME_FAULT`. While the game loads,
+parts of it are reserved but still empty, and reading or writing one of those with the kernel's debugger call panics the
+console. Don't call `mdbg_copyout` / `mdbg_copyin` on it yourself either: the lock doesn't cover those.
+
 Addresses change with every game update, so say which build yours are for: `App(game='01.002.001')`. On any other
 build the app shows its Needs screen ("GTA VI 1.2.1") and `phone_game_write` returns `PHONE_GAME_WRONG`. It does the
 same while the game's version can't be read. Reads still work.

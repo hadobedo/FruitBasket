@@ -141,7 +141,7 @@ static intptr_t ot_proc;    // the kernel's process for g_pid for this session
 static int ot_game_ok(void) { return ot_proc != 0 && g_pid > 0 && kernel_get_proc(g_pid) == ot_proc; }
 static int ot_piece(uint64_t a, void *b, size_t n, void *context) {
     int w = *(const int *)context;
-    if (!ot_game_ok()) return -1;
+    if (!ot_game_ok() || fb_gpu_range(a, n)) return -1;   // (the arena is in the game's heap, never in GPU memory)
     int result = w ? kernel_proc_copyin(g_pid, b, (intptr_t)a, n) : kernel_proc_copyout(g_pid, (intptr_t)a, b, n);
     return result || !ot_game_ok() ? -1 : 0;
 }
@@ -151,12 +151,12 @@ static int ot_dw(uint64_t a, const void *b, size_t n) { return ot_xfer(a, (void 
 // a picture's pixels in one go (as host.c's dw_pixels / dr_pixels: mdbg alone, the SDK's own fallback can hang phoned),
 // gated before and after; pieces if that fails
 static int ot_dw_pixels(uint64_t a, const void *b, size_t n) {
-    if (!ot_game_ok()) return -1;
+    if (!ot_game_ok() || fb_gpu_range(a, n)) return -1;
     if (mdbg_copyin(g_pid, b, (intptr_t)a, n)) return ot_dw(a, b, n);
     return ot_game_ok() ? 0 : -1;
 }
 static int ot_dr_pixels(uint64_t a, void *b, size_t n) {
-    if (!ot_game_ok()) return -1;
+    if (!ot_game_ok() || fb_gpu_range(a, n)) return -1;
     if (mdbg_copyout(g_pid, (intptr_t)a, b, n)) return ot_dr(a, b, n);
     return ot_game_ok() ? 0 : -1;
 }

@@ -40,8 +40,9 @@ int __wrap_kernel_copyout(intptr_t k, void *u, size_t n) { LOCK; int r = __real_
 // more, the SDK's copy can fall back to its pipe with whole game pages, which waits on a reader and runs past the
 // buffer's end on its last page (host.c, dw_pixels). FruityMusic's radio wrote whole audio chunks in one call: it
 // stalled 524 ms and GTA VI died in its stream decoder, whose decode jobs sit 14 bytes after the ring (FruitBasket#15).
-static int kw_proc_in(uint64_t a, void *b, size_t n, void *p) { return __real_kernel_proc_copyin(*(pid_t *)p, b, (intptr_t)a, n); }
-static int kw_proc_out(uint64_t a, void *b, size_t n, void *p) { return __real_kernel_proc_copyout(*(pid_t *)p, (intptr_t)a, b, n); }
+// GPU memory (copy_bounds.h fb_gpu_range) is refused: the SDK's copy there can bring down the whole console.
+static int kw_proc_in(uint64_t a, void *b, size_t n, void *p) { if (fb_gpu_range(a, n)) return -1; return __real_kernel_proc_copyin(*(pid_t *)p, b, (intptr_t)a, n); }
+static int kw_proc_out(uint64_t a, void *b, size_t n, void *p) { if (fb_gpu_range(a, n)) return -1; return __real_kernel_proc_copyout(*(pid_t *)p, (intptr_t)a, b, n); }
 int __wrap_kernel_proc_copyin(pid_t p, const void *b, intptr_t a, size_t n) { LOCK; int r = fb_copy_bounded((uint64_t)a, (void *)b, n, kw_proc_in, &p); UNLOCK; return r; }
 int __wrap_kernel_proc_copyout(pid_t p, intptr_t a, void *b, size_t n) { LOCK; int r = fb_copy_bounded((uint64_t)a, b, n, kw_proc_out, &p); UNLOCK; return r; }
 uint64_t __wrap_kernel_getlong(intptr_t a) { LOCK; uint64_t r = __real_kernel_getlong(a); UNLOCK; return r; }

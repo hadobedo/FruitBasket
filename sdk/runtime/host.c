@@ -231,11 +231,12 @@ static uint64_t proc_cr3(pid_t pid) {
     if (!vms || kernel_copyout((intptr_t)(vms + KERNEL_OFFSET_VMSPACE_VM_PMAP + 32), d, sizeof d)) return 0;
     g_dmap = d[0] - d[1]; return d[1];
 }
+static uint64_t g_noent;     // v2p: the last entry it found without memory
 static uint64_t v2p(uint64_t va, uint64_t *lim) {
     uint64_t e = g_cr3 & 0x000ffffffffff000ull;
     for (int sh = 39; sh >= 12; sh -= 9) {
         e = (uint64_t)kernel_getlong((intptr_t)(g_dmap + e + ((va >> sh) & 0x1ff) * 8));
-        if (!(e & 1)) return (uint64_t)-1;
+        if (!(e & 1)) { g_noent = e; return (uint64_t)-1; }
         if ((e & 0x80) || sh == 12) {
             e &= (1ull << 52) - (1ull << sh); e |= va & ((1ull << sh) - 1);
             if (lim) *lim = (e | ((1ull << sh) - 1)) + 1; return e;
@@ -263,24 +264,50 @@ static int prw(uint64_t va, void *buf, size_t len, int w) {
     }
     return 0;
 }
+// The game's GPU memory (its textures' pixels, copy_bounds.h fb_gpu_range): only ever through its page tables. The
+// debugger call works there too, until it meets a block the game has reserved but not filled: that stops the whole
+// console. A texture made while the game loads can point into one for a moment, and phoned painted its apps' pictures
+// right then: the kernel panics on the loading screen. Here such a page is not present, an error, and the picture's next
+// pass (0.5 s) tries again. A game on its way out is left alone: its page tables go away under it.
+static int game_leaving(void) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)g_pid}; static uint8_t b[8192]; size_t len = sizeof b;
+    if (sysctl(mib, 4, b, &len, NULL, 0) || len < sizeof(struct kinfo_proc)) return 1;
+    const struct kinfo_proc *k = (const struct kinfo_proc *)b;
+    return k->ki_pid != g_pid || k->ki_stat == 5 || (k->ki_flag & 0x2000);   // (SZOMB, P_WEXIT)
+}
+static int gpu_copy(uint64_t a, void *b, size_t n, int w) {
+    static pid_t said; static unsigned nskip;
+    for (size_t o = 0; o < n; ) {
+        size_t c = n - o < 0x4000 ? n - o : 0x4000;
+        if (g_gsusp || game_leaving()) return -1;
+        if (prw(a + o, (uint8_t *)b + o, c, w)) {
+            if (said != g_pid) { said = g_pid; nskip = 0; }
+            if (++nskip <= 5) L("gpu memory %lx: not there yet (entry %lx), left for the next pass", (unsigned long)(a + o), (unsigned long)g_noent);
+            return -1; }
+        o += c;
+    }
+    return 0;
+}
 // data (bss/heap): through the process first, which also pages in memory the game has not touched yet
 static int data_piece(uint64_t a, void *b, size_t n, void *context) {
     int w = *(const int *)context;
     if (g_gsusp) return -1;
+    if (fb_gpu_range(a, n)) return gpu_copy(a, b, n, w);
     int result = w ? kernel_proc_copyin(g_pid, b, (intptr_t)a, n) : kernel_proc_copyout(g_pid, (intptr_t)a, b, n);
     // Keep the existing fallback, limited to this one piece. A failed piece
     // never causes the complete logical transfer to be replayed.
     return result ? prw(a, b, n, w) : 0;
 }
-static int dw(uint64_t a, const void *b, size_t n) { int w = 1; return fb_copy_bounded(a, (void *)b, n, data_piece, &w); }
-static int dr(uint64_t a, void *b, size_t n) { int w = 0; return fb_copy_bounded(a, b, n, data_piece, &w); }
-// a picture's pixels in one go (~8 ms for 64 KB; 4 KB pieces took ~40), pieces only if that fails.
+static int dw(uint64_t a, const void *b, size_t n) { int w = 1; if (fb_gpu_range(a, n)) return gpu_copy(a, (void *)b, n, 1); return fb_copy_bounded(a, (void *)b, n, data_piece, &w); }
+static int dr(uint64_t a, void *b, size_t n) { int w = 0; if (fb_gpu_range(a, n)) return gpu_copy(a, b, n, 0); return fb_copy_bounded(a, b, n, data_piece, &w); }
+// a picture's pixels. In the game's GPU memory: gpu_copy. In ours (gm_get: plain memory of the game's) in one go (~8 ms
+// for 64 KB; 4 KB pieces took ~40), pieces only if that fails.
 // The one go is mdbg's alone, never kernel_proc_copyin / copyout: when mdbg fails those fall back to the SDK's pipe with
 // whole game pages (16 KB and up), and a pipe write of 8 KB or more waits for a reader that never comes. phoned hung there
 // for good (wait channel pipdwt) while it made a home icon, and the icons after it were never drawn. That fallback also
 // runs past the buffer's end on its last page. A piece (copy_bounds.h: 4 KB at most, within one page) does neither.
-static int dw_pixels(uint64_t a, const void *b, size_t n) { if (g_gsusp) return -1; return mdbg_copyin(g_pid, b, (intptr_t)a, n) ? dw(a, b, n) : 0; }
-static int dr_pixels(uint64_t a, void *b, size_t n) { if (g_gsusp) return -1; return mdbg_copyout(g_pid, (intptr_t)a, b, n) ? dr(a, b, n) : 0; }
+static int dw_pixels(uint64_t a, const void *b, size_t n) { if (g_gsusp) return -1; return fb_gpu_range(a, n) || mdbg_copyin(g_pid, b, (intptr_t)a, n) ? dw(a, b, n) : 0; }
+static int dr_pixels(uint64_t a, void *b, size_t n) { if (g_gsusp) return -1; return fb_gpu_range(a, n) || mdbg_copyout(g_pid, (intptr_t)a, b, n) ? dr(a, b, n) : 0; }
 static uint32_t rdw(uint64_t a) { uint32_t v = 0; dr(a, &v, 4); return v; }
 static uint64_t rq(uint64_t a) { uint64_t v = 0; dr(a, &v, 8); return v; }
 static int w32(uint64_t a, uint32_t v) { return dw(a, &v, 4); }

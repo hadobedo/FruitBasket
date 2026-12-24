@@ -2,6 +2,7 @@
 
 ## 0.3.8
 
+- Fixed a kernel panic (the PS5 crashing) that could happen on GTA's loading screen with FruitBasket running
 - Fixed the PS5 not waking from Rest Mode with FruitBasket running. FruitBasket and your apps now close before sleep and reopen about 15 seconds after waking ([store #19](https://github.com/hadobedo/FruitBasket-repo/issues/19), thanks bemfavivaEC807E52)
 - After sleeping with the game open, [FGNG](https://github.com/Swordpdf/ps5-fgng) keeps running, but changes to its settings only work after you restart the game
 - Fixed an app not opening when it's the only one on page 2 ([#22](https://github.com/hadobedo/FruitBasket/issues/22), thanks ziernaht)
@@ -12,6 +13,7 @@
 
 - Apps are closed before Rest Mode and started again after waking. Save data as it changes
 - Payloads with `stop` and `running` are also stopped and restarted. With the game open, `stop: kill` ones are ended without their stop file, so their code in the game has to keep working alone. A `boot` payload then restarts when the game closes, or right away with `update: live`
+- `phone_game_read` and `phone_game_write` return `PHONE_GAME_FAULT` for the game's graphics memory (`0x80000000000` to `0xF0000000000`). Touching it with a debugger call (`mdbg_copyout` / `mdbg_copyin`) while the game loads can panic the console. Rebuild your app to get this
 - Apps that use `list_view` now say to restart the game when their lists don't load, instead of asking for a newer FruitBasket. Rebuild your app to get this
 
 ## 0.3.7

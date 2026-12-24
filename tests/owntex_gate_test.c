@@ -76,6 +76,13 @@ int mdbg_copyin(pid_t pid, const void *buf, intptr_t addr, size_t len) {
 }
 int mdbg_copyout(pid_t pid, intptr_t addr, void *buf, size_t len) { return mdbg_copyin(pid, buf, addr, len); }
 
+// (gpu_copy, the game's GPU memory: gpu_mem_test.py; nothing here has an address there)
+#define L(...) assert(0)
+struct kinfo_proc { int ki_pid, ki_stat; long ki_flag; };
+enum { CTL_KERN, KERN_PROC, KERN_PROC_PID };
+static int sysctl(const int *mib, unsigned n, void *b, size_t *len, const void *x, size_t y) {
+    (void)mib; (void)n; (void)b; (void)len; (void)x; (void)y; assert(0); return -1; }
+
 #include "gate_block.h"    // host.c, 0.2.5: g_pid .. dr_pixels
 #include "owntex_block.h"  // owntex.c: ot_proc .. ot_w64
 

@@ -46,6 +46,10 @@ int main(void) {
     // a failing piece stops the copy and says so
     calls = 0; fail_at = 2;
     assert(__wrap_kernel_proc_copyin(1, src, (intptr_t)(BASE + 0x8000), 16384) == -1 && calls == 3);
+    // the game's GPU memory (copy_bounds.h): refused, the SDK's copy is never asked
+    calls = 0; fail_at = -1;
+    assert(__wrap_kernel_proc_copyout(1, (intptr_t)0x804309b8000, dst, 16) == -1);
+    assert(__wrap_kernel_proc_copyin(1, src, (intptr_t)0x804309b8000, 16384) == -1 && !calls);
     puts("kwrap bounds: passed");
     return 0;
 }
