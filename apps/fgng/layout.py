@@ -33,8 +33,8 @@ FGNG_ABOUT = dict(by='FGNG by Swordpdf', also='App + FruitBasket SDK by Nicks_Wo
 CREDITS2 = [['FGNG by', ('x', '@Sword_PDF')], ['FruitBasket by', ('x', '@Nicks_Works'), ('github', 'hadobedo')]]
 HERE = os.path.dirname(os.path.abspath(__file__))
 ICON = os.path.join(HERE, '../mvfg/icon.png')
-app = App(author=AUTHOR, name='FGNG', slug='fgng', glyph='APP_ICON_CAMERA_SMALL', icon=ICON, about=FGNG_ABOUT, credits=CREDITS2, version='1.0.0',
-          changes='First release, for FGNG 1.0', requires=[('FGNG', 'github.com/Swordpdf/ps5-fgng')], depends=['ps5_fgng'], replaces=['mvfg'],
+app = App(author=AUTHOR, name='FGNG', slug='fgng', glyph='APP_ICON_CAMERA_SMALL', icon=ICON, about=FGNG_ABOUT, credits=CREDITS2, version='1.0.1',
+          changes='Says when settings are paused after Rest Mode', requires=[('FGNG', 'github.com/Swordpdf/ps5-fgng')], depends=['ps5_fgng'], replaces=['mvfg'],
           description="FGNG's frame generation settings on the phone", close_on_exit=True, no_credits=(0,), tab_hotkey=len(TABS), tab_keys=True,
           **dict(look.app_args(), header_bg=NIGHT, background=NIGHT, credits_color=DIM, footer_height=look.TAB_H))
 

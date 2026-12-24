@@ -177,6 +177,8 @@ int main(void) {
     // FGNG's page gone (web=0, or FGNG closed): says so, and finds it again
     shutdown(g_lfd, SHUT_RDWR); close(g_lfd); pthread_join(th, NULL); desktop_advance(1100);
     CHECK(strstr(T(0), "ISN'T RUNNING") && NROWS() == 0, "no page: %s", T(0));
+    { char rp[300]; snprintf(rp, sizeof rp, "%s/rested", dir); FILE *f = fopen(rp, "w"); fclose(f);   // ended for Rest Mode in mid-game
+      desktop_advance(1100); CHECK(strstr(T(0), "PAUSED AFTER REST MODE"), "rested: %s", T(0)); unlink(rp); }
     { char sp[300]; snprintf(sp, sizeof sp, "%s/settings.txt", dir); FILE *f = fopen(sp, "w"); fputs("fps = 60\nweb_port = 8111\nweb = 0\n", f); fclose(f);
       desktop_advance(1100); CHECK(strstr(T(0), "NO ANSWER"), "web=0: %s", T(0)); unlink(sp); }
     CHECK(g_bad_key == 0, "a request without the key");

@@ -14,6 +14,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 #include "phone.h"
 #include "app_gen.h"
 #include "ngweb.h"
@@ -96,7 +97,10 @@ static int connect_page(void) {
 static int load_table(void) {
     char *body; size_t bl;
     int st = ng_http(g_port, "GET", "/", g_buf, sizeof g_buf, &body, &bl, g_unz, sizeof g_unz);
-    if (st != 200 || ng_table_parse(body, &g_t)) { phone_log("page: status %d, no settings table in it", st); return -1; }
+    if (st != 200 || ng_table_parse(body, &g_t)) {
+        static double said; if (g_now - said > 30 || !said) { said = g_now + 0.001; phone_log("page: status %d, no settings table in it", st); }
+        return -1;
+    }
     phone_log("page: %d settings in %d sections", g_t.nr, g_t.ns);
     return 0;
 }
@@ -191,6 +195,15 @@ static int mvfg_on(void) {   // ps5-mvfg still runs: FGNG leaves the game alone 
     if (g_now - t0 >= 2) { t0 = g_now; on = fb_running("name auto-ps5-mvfg.elf; name ps5-mvfg.elf; lock /data/ps5-fg/state/auto.pid"); }
     return on;
 }
+// FruitBasket ended FGNG's loader (it serves the page) for Rest Mode with the game open: its part in the game runs on, and
+// the loader is started again, and this file removed, once the game closes (sdk/runtime/host.c rest_leave, payload_once)
+static int rested(void) {
+#ifdef __linux__
+    char p[160]; snprintf(p, sizeof p, "%s/rested", ng_dir()); return !access(p, F_OK);
+#else
+    return !access("/data/fruitbasket/apps/ps5_fgng/rested", F_OK);
+#endif
+}
 static void show(void) {
     #define LB "~COLOR_PURPLE~"
     char live[240], t[64];
@@ -198,6 +211,7 @@ static void show(void) {
     if (stat(ng_dir(), &st)) snprintf(live, sizeof live, "~COLOR_VALUE_NEGATIVE~FGNG ISN'T ON THIS CONSOLE~s~~n~" LB "Send FGNG's .elf to port 9021, then start the game~s~");
     else if (!g_ok && g_st.auth < 0) snprintf(live, sizeof live, "~COLOR_VALUE_NEGATIVE~LOCKED FOR A MINUTE~s~~n~" LB "FGNG's page took too many wrong keys~s~");
     else if (!g_ok && web_off()) snprintf(live, sizeof live, "~COLOR_VALUE_NEGATIVE~NO ANSWER~s~~n~" LB "Turn on FGNG's settings page: web=1 in %s/settings.txt~s~", ng_dir());
+    else if (!g_ok && rested()) snprintf(live, sizeof live, "~COLOR_VALUE_WARNING~SETTINGS PAUSED AFTER REST MODE~s~~n~" LB "Restart the game to change them~s~");
     else if (!g_ok) snprintf(live, sizeof live, "~COLOR_VALUE_NEGATIVE~FGNG ISN'T RUNNING~s~~n~" LB "Send FGNG's .elf to port 9021 to start it again~s~");
     else if (strcmp(g_st.game, "running") && mvfg_on())
         snprintf(live, sizeof live, "~COLOR_VALUE_NEGATIVE~PS5-MVFG IS STILL ON~s~~n~" LB "FGNG won't start with it. Turn it off in FruitBasket > Installed~s~");
