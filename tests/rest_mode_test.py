@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """phoned and Rest Mode (host.c rest_tick, store #19): a jump in the clock (the PS5 slept) keeps every app and holds the
-ELF loader for 20 s; a stopped game is left alone (the pass skipped, no reads) until it runs again, then 3 s more,
-with the loader held 20 s. rest_due: phoned leaves on the way to Rest Mode, never at start or when the state can't be read;
+ELF loader for 20 s; a stopped game is left alone (the pass skipped, no reads) until it runs again, then 3 s more
+after a stop of 1 s or more, with the loader held 20 s after one of 5 s or more, for that game only. rest_due: phoned leaves on the way to Rest Mode, never at start or when the state can't be read;
 rest_leave ends the running apps and payloads and starts the waker. Run from the repo root: python3 tests/rest_mode_test.py (clang)"""
 import os, subprocess
 out = os.path.abspath('tests/build'); os.makedirs(out, exist_ok=True)
@@ -74,16 +74,24 @@ int main(void) {
     CHECK(rest_tick(200) == 0 && !g_gsusp);                    /* the game runs */
     g_stat = 4; g_flag = 0x10024080;
     CHECK(rest_tick(200.2) == 1 && g_gsusp && A[0].heard == 200.2);   /* stopped: skipped, apps kept */
-    CHECK(rest_tick(202) == 1 && g_gsusp && g_reads == 0);
+    CHECK(rest_tick(206) == 1 && g_gsusp && g_reads == 0);
     g_stat = 2; g_flag = 0x10014080;
-    CHECK(rest_tick(202.2) == 1 && !g_gsusp && g_quiet == 222.2);     /* runs again: 3 s more */
-    CHECK(rest_tick(205.1) == 1);
-    CHECK(rest_tick(205.3) == 0 && g_reads == 1 && g_cr3 == 0x2000);   /* back, page tables read again */
-    CHECK(rest_tick(205.4) == 0 && g_reads == 1);
+    CHECK(rest_tick(206.2) == 1 && !g_gsusp && g_quiet == 226.2);     /* runs again after a long stop: 3 s more, the loader held */
+    CHECK(rest_tick(209.1) == 1);
+    CHECK(rest_tick(209.3) == 0 && g_reads == 1 && g_cr3 == 0x2000);   /* back, page tables read again */
+    CHECK(rest_tick(209.4) == 0 && g_reads == 1);
     g_flag = 0x10024080;                                       /* P_STOPPED_SIG alone counts */
-    CHECK(rest_tick(205.6) == 1 && g_gsusp);
+    CHECK(rest_tick(209.6) == 1 && g_gsusp);
     g_pid = -1;
-    CHECK(rest_tick(205.7) == 0 && !g_gsusp);                  /* the game gone: nothing held */
+    CHECK(rest_tick(209.7) == 0 && !g_gsusp && g_quiet == 0);  /* the game gone: nothing held for the next one */
+    g_pid = 78; g_flag = 0x10014080; CHECK(rest_tick(212) == 0);
+    g_flag = 0x10024000; CHECK(rest_tick(212.2) == 1);         /* FGNG's stop at a start: some ms */
+    g_flag = 0x10014080; CHECK(rest_tick(212.4) == 0 && !g_gsusp && g_quiet == 0 && g_reads == 2);   /* back at once, the loader not held */
+    g_flag = 0x10024080; CHECK(rest_tick(214) == 1);           /* closing: 2 s */
+    CHECK(rest_tick(216) == 1);
+    g_flag = 0x10014080; CHECK(rest_tick(216.2) == 1 && !g_gsusp && g_quiet == 0);
+    g_pid = -1; CHECK(rest_tick(217) == 0 && g_quiet == 0);
+    CHECK(rest_tick(300) == 0 && g_quiet == 320 && rest_tick(301) == 0 && g_quiet == 320);   /* a real sleep, no game: held to its end */
     printf("rest mode: ok\n"); return 0;
 }
 ''' % sec

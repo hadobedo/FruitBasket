@@ -1608,6 +1608,35 @@ static void pages_texts(double t) {
     if (dw(RDST, dst, sizeof dst) || w32(RREQ, 1)) return;
     g_pgtpend = 1;
 }
+// Are our texts still in the game? Seen 2026-12-24 (one game start of two): each text object still in its place, its text
+// record gone, so page 2's icons and most app texts were blank, and nothing sent them again (phoned only sends changes).
+// Every text that went in is looked up about twice a second, 4 a pass (a look is 0.3 ms); one found without its text on
+// two looks in a row is sent again.
+#define RAWTEXT_TY 0xeab69a0ull            // (nt.asm RAWTY) +0x18: its text record, 0 = no text
+static int text_lost(uint64_t e, uint32_t off) {   // 1: the object at handle entry e holds no text at off
+    uint64_t m = (1ull << 56) - 1, o = e ? rq(e) & m : 0; if (!heap(o) || !g_htype || rq(o) != g_htype) return 0;   // (no object: the models' own checks)
+    uint64_t x = rq(o + off) & m; return !heap(x) || rq(x) != RAWTEXT_TY || !rq(x + 0x18);
+}
+static void texts_check(double t) {
+    enum { N = HP_SLOTS + NV + 2 * NRO }; static double tc, tl; static uint8_t was[N]; static pid_t pid; static unsigned lost; static int at;
+    if (pid != g_pid) { pid = g_pid; memset(was, 0, sizeof was); lost = 0; at = 0; }
+    if ((!at && t - tc < 0.5 && t >= tc) || !live() || g_gbusy || g_pgtpend || g_rpend || rdw(TREQ) || rdw(RREQ)) return;
+    if (!at) tc = t;
+    int n = 0, looks = 0; char first[40] = "";
+    for (; at < N && looks < 4; at++) {
+        int k = at;
+        int i = k, bad = 0; const char *s = "";
+        if (i < HP_SLOTS) { if (g_pgst == 6 && g_pgtxok[i] && *(s = g_pgtx[i])) looks++, bad = text_lost(g_pgent[1 + i / 2], i & 1 ? 0x20 : 0x10); }
+        else if ((i -= HP_SLOTS) < NV) { if (g_tset[i] && g_tsent[i] && *(s = g_tv[i]) && mready(VMOD(i))) looks++, bad = text_lost(rq(ment(VMOD(i))), TOFF(i)); }
+        else { i -= NV; int o = i >> 1, j = i & 1; if (g_rblk == 1 && g_rst[o] == 4 && g_rtset[o][j] && g_rtsent[o][j] == 2 && *(s = g_rtv[o][j])) looks++, bad = text_lost(rq(RENT + 8 * o), j ? 0x20 : 0x10); }
+        if (!bad || !was[k]) { was[k] = (uint8_t)bad; continue; }
+        was[k] = 0; if (!n++) snprintf(first, sizeof first, "%s", s);
+        if (k < HP_SLOTS) g_pgtxok[k] = 0; else if (k < HP_SLOTS + NV) g_tsent[i] = 0; else g_rtsent[i >> 1][i & 1] = 0;
+    }
+    if (at == N) at = 0;
+    if (!n) return;
+    lost += (unsigned)n; if (!tl || t - tl > 10 || t < tl) { tl = t; L("texts: %d of ours went blank in the game (first: \"%s\"), sent again; %u so far", n, first, lost); }
+}
 static void pages_sync(void) {     // the values, when they changed: one generation for the G cave
     int icon[HP_SLOTS]; uint32_t v[HP_NVAL];
     const int *tiles = pg_tiles();
@@ -4521,22 +4550,26 @@ static void rest_leave(void) {
 // PS5 slept: the apps slept too, so they keep their places instead of being dropped for a missed heartbeat, and nothing
 // goes to the ELF loader for 20 s while the system finishes waking. A stopped game (the PS5 about to sleep, or waking)
 // is left alone: the pass is skipped until it runs again, and then for 3 s more before its page tables are read again.
+// Only a stop of 5 s or more holds the ELF loader: FGNG stops the game for some ms at each start and closing stops it
+// for 2-4 s. Held then too, the next game got its payloads 20 s late, in the middle of its loading (FruityMusic's radio
+// was the last thing sent before a kernel panic, 2026-12-24), or started before FGNG's loader was back.
 // The apps register again by themselves if they went 4 s without an answer.
 static int rest_tick(double t) {
-    static double last, tchk, settle; static int need_cr3;
+    static double last, tchk, settle, tstop; static int need_cr3, held;
     if (last && t - last > 8) {
-        g_quiet = t + 20; L("woke after %.0f s asleep: apps keep their places, nothing sent to the ELF loader for 20 s", t - last);
+        g_quiet = t + 20; held = 0; L("woke after %.0f s asleep: apps keep their places, nothing sent to the ELF loader for 20 s", t - last);
         for (int k = 0; k < NAPPS; k++) { if (A[k].used) A[k].heard = t; if (g_stage[k].used) g_stage[k].heard = t; } }
     last = t;
-    if (g_pid <= 0) { g_gsusp = 0; settle = 0; need_cr3 = 0; return 0; }
+    if (g_pid <= 0) { g_gsusp = 0; settle = 0; need_cr3 = 0; if (held) { held = 0; g_quiet = 0; } return 0; }   // (held for that game only)
     if (t - tchk >= 0.1 || t < tchk) { tchk = t;
         int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)g_pid }; static uint8_t b[8192]; size_t len = sizeof b;
         if (!sysctl(mib, 4, b, &len, NULL, 0) && len >= sizeof(struct kinfo_proc)) {
             const struct kinfo_proc *k = (const struct kinfo_proc *)b;
             int stopped = k->ki_stat == 4 || (k->ki_flag & 0x20000);   // (SSTOP, P_STOPPED_SIG: seen as stat 4, flag 0x10024080)
-            if (stopped && !g_gsusp) { g_gsusp = 1; L("game %d stopped (stat %d flag %#lx): left alone until it runs again", (int)g_pid, (int)k->ki_stat, (long)k->ki_flag); }
-            else if (!stopped && g_gsusp) { g_gsusp = 0; settle = t + 3; need_cr3 = 1; if (g_quiet < t + 20) g_quiet = t + 20;
-                L("game %d runs again: back in 3 s, nothing sent to the ELF loader for 20 s", (int)g_pid); } } }
+            if (stopped && !g_gsusp) { g_gsusp = 1; tstop = t; L("game %d stopped (stat %d flag %#lx): left alone until it runs again", (int)g_pid, (int)k->ki_stat, (long)k->ki_flag); }
+            else if (!stopped && g_gsusp) { double d = t - tstop; g_gsusp = 0; settle = d >= 1 ? t + 3 : t; need_cr3 = 1;
+                if (d >= 5 && g_quiet < t + 20) { g_quiet = t + 20; held = 1; }
+                L("game %d runs again after %.1f s%s%s", (int)g_pid, d, d >= 1 ? ": back in 3 s" : "", d >= 5 ? ", nothing sent to the ELF loader for 20 s" : ""); } } }
     if (g_gsusp || t < settle) {
         for (int k = 0; k < NAPPS; k++) { if (A[k].used) A[k].heard = t; if (g_stage[k].used) g_stage[k].heard = t; }
         usleep(100000); return 1; }
@@ -4786,7 +4819,7 @@ int main(void) {
         shown_tick(); idle_tick(t); ghost_tick(t); foreground_pad_tick(); live_tick(t); PROF(9);
         if (g_active >= 0) screen_switch(g_active);   // no-op while TAB[3] already holds the active app's page
         if (g_active >= 0 && A[g_active].waiting) commit_submit(&A[g_active], phone_now());
-        values_sync();
+        values_sync(); texts_check(t);
         if (g_active >= 0 && A[g_active].flip) commit_flip(&A[g_active], phone_now());
         PROF(10); prof_report(t);
     }
