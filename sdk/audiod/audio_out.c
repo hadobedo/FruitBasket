@@ -131,6 +131,8 @@ static uint32_t g_injected; static int g_injects;   // each try pauses ShellUI f
 // Only v8 is used: v7 (FruityMusic 0.2.3 and older start it) takes one client, and using it cut FruityMusic's own
 // music off (and FruityMusic cut ours). A v7 one is replaced once no game runs (a closing game stays listed a moment:
 // we retry); FruityMusic 0.2.3 is happy with v8 (it answers its legacy hello as v7 and mixes it with us).
+uint32_t audio_out_inject_after;
+int audio_out_midgame;
 int audio_out_open(void) {
     int game = inj_find("eboot.bin") > 0;
     if (!speaker_connect()) {
@@ -142,12 +144,22 @@ int audio_out_open(void) {
             command(SPK_QUIT, 0); close(speaker); speaker = -1; usleep(300000);
         }
     }
-    if (game || g_injects >= 6 || (g_injects && audio_ms() - g_injected < 30000)) return -1;
+    if ((game && !audio_out_midgame) || g_injects >= 6 || (g_injects && audio_ms() - g_injected < 30000)) return -1;
     pid_t pid = inj_find("SceShellUI");
     if (pid <= 0) { say("SceShellUI not found"); return -1; }
+    // Once per ShellUI (store #19): a speaker service we started is still in it when its connection drops, as when the
+    // PS5 goes into Rest Mode. Attaching to ShellUI then (the log: "Speaker disconnected", then at once "no attach
+    // stop") left the PS5 unable to wake. A new ShellUI (a new pid) gets a new service; this one is only reconnected to.
+    static pid_t injected_pid;
+    if (pid == injected_pid) return -1;
+    // Rest Mode restarts ShellUI on its way down: a service started in the new one 2 s after the speaker dropped left
+    // ShellUI stopped mid-attach when the PS5 slept, and it woke with no picture. Held a minute after a drop (audiod.c).
+    if (audio_out_inject_after && (int32_t)(audio_ms() - audio_out_inject_after) < 0) return -1;
+    if (game) { audio_out_midgame = 0; say("after Rest Mode: one try with the game open"); }
     g_injects++; g_injected = audio_ms();
     say("starting the speaker service in SceShellUI (pid %d)", (int)pid);
     if (inj_run(pid, spk_service_elf, say)) { say("could not start the speaker service"); return -1; }
+    injected_pid = pid;
     for (int i = 0; i < 30; i++) { usleep(100000); if (!speaker_connect() && version >= 8) return 0; }
     say("the speaker service did not come up");
     return -1;

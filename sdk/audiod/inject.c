@@ -10,6 +10,7 @@
 // back before detaching. Nothing is single-stepped and no fault is used to end a call.
 #include <elf.h>
 #include <errno.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -75,6 +76,23 @@ static int wait_stop(pid_t pid, int *st, int ms) {
     }
     return -1;
 }
+// The time an injection may hold ShellUI (4-14 s is normal): once in 38 a step never came back, and the PS5's menus hung for
+// 3 minutes until the system restarted ShellUI (2026-12-23). Past it, the thread gets its registers back and we let go.
+#define INJ_LIMIT_MS 20000
+static long g_until; static int g_over, g_other, g_sig;   // over: past the limit; the last call's other threads' stops, their last signal
+static long mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+// the stop after a single step: 0 stopped, -1 gone or past the limit (then the target is stopped again here)
+static int step_stop(pid_t pid, int *st) {
+    for (unsigned i = 0;; i++) {
+        pid_t r = waitpid(pid, st, WNOHANG);
+        if (r == pid) return WIFSTOPPED(*st) ? 0 : -1;
+        if (r < 0) return -1;
+        if ((i & 63) == 63 && mono_ms() > g_until) break;
+        if (i < 2000) sched_yield(); else usleep(100);   // (a step is over in microseconds: a sleep each made it 10 s)
+    }
+    g_over = 1; kill(pid, SIGSTOP); wait_stop(pid, st, 2000);
+    return -1;
+}
 static int pt_copyin(pid_t pid, const void *buf, intptr_t addr, size_t len) {
     struct ptrace_io_desc iod = { .piod_op = PIOD_WRITE_D, .piod_offs = (void *)addr, .piod_addr = (void *)buf, .piod_len = len };
     return sys_ptrace(PT_IO, pid, (caddr_t)&iod, 0);
@@ -91,7 +109,8 @@ static int pt_getint(pid_t pid, intptr_t a) {
 // a short call in the target: rip -> addr, single-step until it returns (elfldr's pt_call / pt_syscall)
 static long pt_run(pid_t pid, intptr_t rip, long rax, const long a[6], int is_syscall) {
     struct reg j, b;
-    if (pt_getregs(pid, &b)) return -1;
+    if (g_over || pt_getregs(pid, &b)) return -1;
+    g_other = 0;
     memcpy(&j, &b, sizeof j);
     j.r_rip = rip; j.r_rax = rax;
     j.r_rdi = a[0]; j.r_rsi = a[1]; j.r_rdx = a[2];
@@ -100,9 +119,13 @@ static long pt_run(pid_t pid, intptr_t rip, long rax, const long a[6], int is_sy
     if (pt_setregs(pid, &j)) return -1;
     for (int n = 0; j.r_rsp <= b.r_rsp; n++) {
         int st = 0;
-        // a single step always stops again: wait for it directly (polling cost >= 1 ms a step: ShellUI near-frozen ~10 s)
-        if (n > 200000 || sys_ptrace(PT_STEP, g_tid, (caddr_t)1, 0) || waitpid(pid, &st, 0) != pid || !WIFSTOPPED(st)) { pt_setregs(pid, &b); return -1; }
-        if (stopped_lwp(pid) != g_tid) { n--; continue; }   // another thread's stop: ours hasn't moved
+        if (n > 200000 || sys_ptrace(PT_STEP, g_tid, (caddr_t)1, 0) || step_stop(pid, &st)) {
+            if (g_over) L("spk: a step didn't come back (step %d, %d stops by other threads): letting go", n, g_other);
+            pt_setregs(pid, &b); return -1; }
+        if (stopped_lwp(pid) != g_tid) {   // another thread's stop: ours hasn't moved
+            g_sig = WSTOPSIG(st); g_other++; n--;
+            if (!(g_other & 63) && mono_ms() > g_until) { g_over = 1; L("spk: %d stops by other threads (signal %d), ours never moved: letting go", g_other, g_sig); pt_setregs(pid, &b); return -1; }
+            continue; }
         if (pt_getregs(pid, &j)) { pt_setregs(pid, &b); return -1; }
     }
     if (pt_setregs(pid, &b)) return -1;
@@ -231,11 +254,13 @@ int inj_run(pid_t pid, const uint8_t *elf, void (*log)(const char *fmt, ...)) {
     if (sys_ptrace(PT_ATTACH, pid, 0, 0) == -1) { L("spk: attach to %d failed (%d)", (int)pid, errno); goto out; }
     int st0 = 0;
     if (wait_stop(pid, &st0, 3000) || (g_tid = stopped_lwp(pid)) <= 0) { L("spk: no attach stop"); sys_ptrace(PT_DETACH, pid, 0, 0); goto out; }
+    g_over = 0; g_until = mono_ms() + INJ_LIMIT_MS;
     L("spk: attached, borrowing thread %d", (int)g_tid);
     intptr_t entry = load(pid, elf), args = entry ? payload_args(pid) : 0;
     if (!args) L("spk: preparing the target failed");
     else rc = start_thread(pid, entry, args);
     if (sys_ptrace(PT_DETACH, pid, 0, 0) == -1) L("spk: detach failed (%d)", errno);
+    if (g_over) kill(pid, SIGCONT);   // (our SIGSTOP may still be waiting)
 out:
     if (g_dbg) { g_dbg = 0; kernel_set_ucred_authid(getpid(), my_authid); }   // every path, including the failed ones
     kwrap_unlock();

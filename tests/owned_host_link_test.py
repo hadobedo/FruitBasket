@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory() as temp:   # (tempfile honours $TMPDIR)
     # ---- 4. cross builds ----
     sdk = os.environ.get('PS5_PAYLOAD_SDK') or next((p for p in (Path.home() / '.local/opt/ps5-payload-sdk', Path('/opt/ps5-payload-sdk')) if p.exists()), None)
     gen = ROOT / 'sdk/build'
-    need = ['files.h', 'caves.h', 'store.h', 'gamesyms.h']
+    need = ['files.h', 'caves.h', 'store.h', 'rest.h', 'gamesyms.h']
     if not sdk or not all((gen / n).exists() for n in need):
         print('owned_host_link: no PS5 payload SDK or generated headers (sdk/build), cross builds skipped')
     else:

@@ -32,12 +32,25 @@ $(B)/audiod.elf: audiod/audiod.c audiod/audio_out.c audiod/inject.c audiod/blob.
 # from an older running one. A test build keeps the version: one of the same version takes over by its build stamp
 # (FB_STAMP, the newest input's time), so the version shown is never a timestamp
 FB_VER := $(shell sed -n 's/^\#define FB_VERSION *"\([^"]*\)".*/\1/p' $(RT)/proto.h $(RT)/audio_proto.h)
-PHONED_SRC := $(RT)/host.c $(RT)/fbnotify.h $(RT)/fblog.h $(RT)/audio_settings.h $(RT)/audio_proto.h $(RT)/audio_host.h $(RT)/owntex.c $(RT)/edit.c $(RT)/proto.h $(RT)/fbutil.h $(RT)/sha256.h $(RT)/copy_bounds.h $(RT)/foreground_pad.h $(RT)/home_pages.h $(RT)/capacity.h $(RT)/fbgame.h
+PHONED_SRC := $(RT)/host.c $(RT)/fbnotify.h $(RT)/fblog.h $(RT)/audio_settings.h $(RT)/audio_proto.h $(RT)/audio_host.h $(RT)/owntex.c $(RT)/edit.c $(RT)/proto.h $(RT)/fbutil.h $(RT)/sha256.h $(RT)/copy_bounds.h $(RT)/foreground_pad.h $(RT)/home_pages.h $(RT)/capacity.h $(RT)/fbgame.h $(RT)/power_state.h
 PHONED_GEN := $(B)/files.h $(B)/caves.h $(B)/store.h $(B)/gamesyms.h
-$(B)/phoned.elf: $(PHONED_SRC) $(PHONED_GEN)
+# (the same stamp in phoned and its slim copy: neither takes over from the other)
+PHONED_STAMP = '"PHSTAMP:$(shell cat $(PHONED_SRC) $(PHONED_GEN) | sha1sum | cut -c1-16):$(shell stat -c %Y $(PHONED_SRC) $(PHONED_GEN) | sort -n | tail -1)"'
+$(B)/phoned.elf: $(PHONED_SRC) $(PHONED_GEN) $(B)/rest.h
 	$(eval PV := $(FB_VER))
-	$(CC) $(CFLAGS) -DPHONED_VERSION='"$(PV)"' -DFB_STAMP='"PHSTAMP:$(shell cat $^ | sha1sum | cut -c1-16):$(shell stat -c %Y $^ | sort -n | tail -1)"' -o $@ $(RT)/host.c -lkernel_sys -lpthread
+	$(CC) $(CFLAGS) -DPHONED_VERSION='"$(PV)"' -DFB_STAMP=$(PHONED_STAMP) -o $@ $(RT)/host.c -lkernel_sys -lpthread
 	echo $(PV) > $(B)/phoned.version
+
+# Rest Mode (host.c rest_leave): phoned leaves before the PS5 sleeps; waker.elf brings back wake.elf, the same phoned
+# without the packages it installs. phoned carries both and writes them to the drive.
+$(B)/wake.elf: $(PHONED_SRC) $(PHONED_GEN)
+	$(CC) $(CFLAGS) -DFB_WAKE_COPY -DPHONED_VERSION='"$(FB_VER)"' -DFB_STAMP=$(PHONED_STAMP) -o $@ $(RT)/host.c -lkernel_sys -lpthread
+$(B)/waker.elf: $(RT)/waker.c $(RT)/power_state.h
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) -o $@ $(RT)/waker.c -lkernel_sys
+$(B)/rest.h: $(B)/wake.elf $(B)/waker.elf tools/embed.py
+	python3 tools/embed.py $@ WAKE_ELF=$(B)/wake.elf WAKER_ELF=$(B)/waker.elf
+	@touch $@
 
 # experimental, opt-in: phoned with owned portrait snapshots (host.c FB_OWNED_PORTRAIT, sdk/runtime/owned_surface.h),
 # built on its own (build/phoned-owned.elf; phoned.elf never has it). OWNED_PORTRAIT_PROVIDER=path/provider.h: the
@@ -46,7 +59,7 @@ $(B)/phoned.elf: $(PHONED_SRC) $(PHONED_GEN)
 # Send it like phoned.elf: make send-owned PS5=<console ip>
 OWNED_PORTRAIT_PROVIDER ?=
 OWNED_DEFS := -DFB_OWNED_PORTRAIT $(if $(OWNED_PORTRAIT_PROVIDER),'-DFB_OWNED_PORTRAIT_PROVIDER="$(abspath $(OWNED_PORTRAIT_PROVIDER))"')
-$(B)/phoned-owned.elf: $(PHONED_SRC) $(RT)/owned_surface.h $(RT)/owned_surface_host.h $(RT)/owned_gallery.h $(B)/owned-mode $(PHONED_GEN) $(OWNED_PORTRAIT_PROVIDER)
+$(B)/phoned-owned.elf: $(B)/rest.h $(PHONED_SRC) $(RT)/owned_surface.h $(RT)/owned_surface_host.h $(RT)/owned_gallery.h $(B)/owned-mode $(PHONED_GEN) $(OWNED_PORTRAIT_PROVIDER)
 	$(eval PV := $(FB_VER))
 	$(CC) $(CFLAGS) $(OWNED_DEFS) -DPHONED_VERSION='"$(PV)"' -DFB_STAMP='"PHSTAMP:$(shell cat $^ | sha1sum | cut -c1-16):$(shell stat -c %Y $^ | sort -n | tail -1)"' -o $@ $(RT)/host.c -lkernel_sys -lpthread
 $(B)/owned-mode: FORCE

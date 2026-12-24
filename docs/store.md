@@ -92,6 +92,10 @@ app needs in its installer (`INCLUDE_ELF` / `INCLUDE_JSON` above), or send its o
 | `replaces` | Slugs of packages this one takes the place of (a renamed app, a payload's successor). FruitBasket 0.3.6 shows it as their update; installing it removes them and their payloads. Take the old ones out of your repo, or their own entries win. Apps set it with `App(replaces=['old'])` |
 | `host` | The FruitBasket version the app needs (set by the build in app.json, copied to Packages as `Host:`). FruitBasket 0.3.6+ installs that FruitBasket first when it's older, and says so; you don't set it by hand |
 
+Before Rest Mode, FruitBasket (0.3.8) ends its apps and the payloads it can (`stop: clean` or `kill`, with a `running`
+check), then itself, and starts them again after the wake. With a game open, a `boot` payload comes back once the game
+closes, or right away if it is `update: live`. A payload with no `stop` stays loaded over the sleep.
+
 Give a payload a single-instance check of its own and declare it in `running`.
 
 ## Testing without GitHub

@@ -147,6 +147,7 @@ static const struct ph_hdr ready = { .type = AUDIO_READY, .ver = PH_VER, .len = 
 #define AUDIO_DIR "/data/fruitbasket/audiod"
 #endif
 #define AUDIO_STOP "/data/fruitbasket/apps/audiod/stop"   // phoned's "stop": "clean" (a new build replacing this one)
+#define AUDIO_RESTED "/data/fruitbasket/apps/audiod/rested"   // phoned ended the last run for Rest Mode (host.c rest_leave)
 static int stop_asked(void) {
 #ifdef __FreeBSD__
     if (!access(AUDIO_STOP, F_OK)) { unlink(AUDIO_STOP); return 1; }
@@ -168,7 +169,7 @@ static double g_wlast, g_wquiet;
 static double wall_s(void) { struct timeval tv; gettimeofday(&tv, NULL); return tv.tv_sec + tv.tv_usec / 1e6; }
 static void wake_check(void) {
     double w = wall_s();
-    if (g_wlast && w - g_wlast > 8) { g_wquiet = w + 20; note("The PS5 slept: no speaker reconnect for 20 s"); }
+    if (g_wlast && w - g_wlast > 8) { g_wquiet = w + 20; audio_out_inject_after = audio_ms() + 30000; note("The PS5 slept: no speaker reconnect for 20 s, no new speaker service for 30 s"); }
     g_wlast = w;
 }
 
@@ -186,6 +187,9 @@ int main(void) {
         return 1;
     }
     addr.sin_port = htons(PH_PORT);
+#ifdef __FreeBSD__
+    if (!unlink(AUDIO_RESTED)) audio_out_midgame = 1;
+#endif
     // Resident: a lost speaker service (ShellUI restarted, replaced) is reconnected; apps' sound is dropped meanwhile
     for (int said = 0;; ) {
         wake_check();
@@ -216,6 +220,7 @@ int main(void) {
             if (mix(now)) break;
         }
         for (int i = 0; i < AUDIO_MAXAPPS; i++) if (streams[i].active) flush(&streams[i]);
-        note("Speaker disconnected or stalled, reconnecting");
+        audio_out_inject_after = audio_ms() + 60000;   // (Rest Mode: audio_out.h)
+        note("Speaker disconnected or stalled, reconnecting (a new speaker service only after a minute)");
     }
 }

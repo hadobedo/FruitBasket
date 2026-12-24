@@ -51,7 +51,10 @@
 #define NAPPS CAP_TABLE        // the app table (PH_MAXAPPS stays 8: older apps, hosts and mixers)
 #include "files.h"           // framework edit programs (launcher, home, tile) + the needles the load cave finds files by
 #include "caves.h"
+#ifndef FB_WAKE_COPY
 #include "store.h"           // the FruitBasket app (STORE_ELF, STORE_JSON): phoned installs / repairs it
+#include "rest.h"            // waker.c and the slim phoned it brings back after Rest Mode (WAKER_ELF, WAKE_ELF)
+#endif
 #include "sha256.h"
 #include "fbutil.h"
 #define FB_GAME_NO_KERNEL     // (fbgame.h: ps5/kernel.h declares the kernel calls)
@@ -179,6 +182,7 @@ static int heap(uint64_t p) { return p >= HEAP_LO && p < HEAP_HI; }
 int sceKernelGetAppInfo(int pid, void *info);
 #define FB_LOG_PATH PDIR "/phoned.log"
 #include "fblog.h"
+#include "power_state.h"
 static double phone_now(void) { struct timeval tv; gettimeofday(&tv, NULL); return tv.tv_sec + tv.tv_usec / 1e6; }
 static void phone_log(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt); log_line(fmt, ap); va_end(ap);
@@ -4139,11 +4143,13 @@ static int payload_once(const char *slug, const char *elf, struct launch *l) {
         if (g_pid <= 0 || l->game == g_pid || g_guard || wait) return 1;
         l->game = g_pid; l->want = 0;
         if (busy) { L("payload %s: already running (%s): not sent again", slug, run); return 1; }
+        snprintf(p, sizeof p, FB_APPS "/%s/stop", slug); unlink(p);   // (left for an older copy)
         int r = elf_send(elf); L("payload %s: %s for game %d", slug, r ? "launch failed" : "started", (int)g_pid); if (!r) { payload_started(slug, elf); l->cm = 0; } return 1;
     }
     if (wait || (l->tries && !l->want)) return 1;
-    if (!strcmp(start, "boot") && g_pid > 0) { if (!l->parked) L("payload %s: the game is running, starts once it closes", slug); l->parked = 1; return 1; }   // (before the next game: not mid-game)
-    l->parked = 0;
+    char rest[256]; snprintf(rest, sizeof rest, FB_APPS "/%s/rested", slug);   // (ended for Rest Mode in mid-game: a "live" one comes back in it)
+    if (!strcmp(start, "boot") && g_pid > 0 && (strcmp(upd, "live") || access(rest, F_OK))) { if (!l->parked) L("payload %s: the game is running, starts once it closes", slug); l->parked = 1; return 1; }   // (before the next game: not mid-game)
+    l->parked = 0; if (strcmp(upd, "live")) unlink(rest);   // (a "live" one takes it itself: audiod.c)
     snprintf(p, sizeof p, FB_APPS "/%s/booted", slug); char *b = fb_slurp(p, 32, NULL); long was = b ? atol(b) : 0; free(b);
     long now = fb_boot_time(); l->tries = 1;
     if (was && labs(was - now) < 30 && !l->want) { L("payload %s: already started this boot", slug); return 1; }
@@ -4315,6 +4321,7 @@ static void store_ensure(void) {
 #ifdef FB_OWNED_PORTRAIT
     owned_pkg_leave("FruitBasket app", "fruitbasket", STORE_JSON, STORE_ELF, STORE_ELF_SIZE); return;
 #endif
+#ifndef FB_WAKE_COPY   // (the copy started after Rest Mode installs nothing)
     char ver[16], have[16] = "", want[65] = "", sha[65], bsha[65], why[48] = "";
     fb_json_str((const char *)STORE_JSON, "version", ver, sizeof ver);
     mkdir(FB_APPS "/fruitbasket", 0777);
@@ -4336,6 +4343,7 @@ static void store_ensure(void) {
     int r = fb_put(FB_APPS "/fruitbasket/app.elf", STORE_ELF, STORE_ELF_SIZE) || (jl > 0 ? fb_put(FB_APPS "/fruitbasket/app.json", js, (size_t)jl) : fb_put(FB_APPS "/fruitbasket/app.json", STORE_JSON, STORE_JSON_SIZE));
     L("FruitBasket app %s: %s", why, r ? "install failed" : "installed");
     if (!r) fb_put(FB_APPS "/fruitbasket/pending", "", 0);   // a running older copy is replaced as its own update is (pending_live / pending_apply)
+#endif
 }
 
 // App audio's mixer (sdk/audiod), built into phoned like the FruitBasket app: installed as the payload "audiod" (started
@@ -4346,6 +4354,7 @@ static void audiod_ensure(void) {
 #ifdef FB_OWNED_PORTRAIT
     owned_pkg_leave("app audio", "audiod", AUDIOD_JSON, AUDIOD_ELF, AUDIOD_ELF_SIZE); return;
 #endif
+#ifndef FB_WAKE_COPY   // (the copy started after Rest Mode installs nothing)
     char ver[16], have[16] = "", sha[65] = "", bsha[65];
     fb_json_str((const char *)AUDIOD_JSON, "version", ver, sizeof ver);
     mkdir(FB_APPS "/audiod", 0777);
@@ -4366,6 +4375,7 @@ static void audiod_ensure(void) {
     int jl = snprintf(js, sizeof js, "%.*s,\n \"sha256\": \"%s\"\n}\n", (int)jn, (const char *)AUDIOD_JSON, bsha);
     int r = (!same && fb_put(FB_APPS "/audiod/app.elf", AUDIOD_ELF, AUDIOD_ELF_SIZE)) || fb_put(FB_APPS "/audiod/app.json", js, (size_t)jl);
     L("app audio %s -> %s: %s", have[0] ? have : "missing", ver, r ? (same ? "label update failed" : "install failed") : same ? "same build, label updated" : "installed");
+#endif
 }
 
 // Until phone dismissal is verified, only count a visible app as proof the phone is up.
@@ -4422,6 +4432,59 @@ static void pending_apply(const char *why) {
 
 #include "owntex.c"
 
+// Leaving before Rest Mode (store #19). With phoned loaded, even one that only sleeps, the PS5 (4.51, kstuff-ng) hangs at
+// the start of the wake; without it the same boot wakes. Why isn't known: it stops before anything logs. So once the
+// PS5's power state leaves "awake" (about 18 s before it sleeps) phoned ends the apps and payloads it started, sends
+// waker.elf and exits; the waker sends REST_WAKE (this phoned without the packages it installs) once it's awake again.
+#define REST_WAKE  PDIR "/wake.elf"
+#define REST_WAKER PDIR "/waker.elf"
+static void rest_files(void) {
+#ifndef FB_WAKE_COPY
+    const struct { const char *p; const uint8_t *b; size_t n; } F[] = {{REST_WAKE, WAKE_ELF, WAKE_ELF_SIZE}, {REST_WAKER, WAKER_ELF, WAKER_ELF_SIZE}};
+    for (int i = 0; i < 2; i++) {
+        size_t n = 0; char *h = fb_slurp(F[i].p, 64 << 20, &n); int same = h && n == F[i].n && !memcmp(h, F[i].b, n); free(h);
+        if (!same && fb_put(F[i].p, F[i].b, F[i].n)) L("Rest Mode: could not write %s", F[i].p);
+    }
+#endif
+}
+static int rest_due(double t) {   // 1: the PS5 is going to Rest Mode (seen awake first; an unreadable state never counts)
+    static double chk; static int awake;
+    if (t - chk < 0.5 && t >= chk) return 0;
+    chk = t; int s = power_state();
+    if (s == POWER_AWAKE) awake = 1;
+    return awake && s > 0 && s <= POWER_STANDBY;
+}
+static void rest_leave(void) {
+    struct { char slug[24], run[256]; int clean; } P[32]; int np = 0, na = 0; char p[256]; struct dirent *e;
+    DIR *d = opendir(FB_APPS);
+    while (d && (e = readdir(d))) {
+        if (e->d_name[0] == '.' || strlen(e->d_name) > 23 || !strcmp(e->d_name, "phoned")) continue;
+        char kind[16] = "", run[256] = "", stop[8] = ""; snprintf(p, sizeof p, FB_APPS "/%s/app.json", e->d_name);
+        char *j = fb_slurp(p, 8192, NULL); fb_json_str(j, "kind", kind, sizeof kind); fb_json_str(j, "running", run, sizeof run); fb_json_str(j, "stop", stop, sizeof stop); free(j);
+        if (strcmp(kind, "payload")) {   // an app: a new owner token ends it within a second (client.c)
+            if (app_run(e->d_name)) { snprintf(p, sizeof p, FB_APPS "/%s/owner", e->d_name); fb_put(p, "rest-mode", 9); na++; }
+            continue;
+        }
+        if (!run[0] || !fb_running(run) || np == 32) continue;
+        int clean = !strcmp(stop, "clean");
+        if (!clean && strcmp(stop, "kill")) { L("Rest Mode: %s can't be stopped (no \"stop\" in its app.json)", e->d_name); continue; }
+        if (clean) { snprintf(p, sizeof p, FB_APPS "/%s/stop", e->d_name); fb_put(p, "", 0); } else fb_kill(run);
+        snprintf(p, sizeof p, FB_APPS "/%s/booted", e->d_name); unlink(p);   // (once a boot: this one starts again after the wake)
+        snprintf(p, sizeof p, FB_APPS "/%s/rested", e->d_name); fb_put(p, "", 0);
+        snprintf(P[np].slug, sizeof P[np].slug, "%s", e->d_name); snprintf(P[np].run, sizeof P[np].run, "%s", run); P[np++].clean = clean;
+    }
+    if (d) closedir(d);
+    int left = np;
+    for (int i = 0; i < 16 && (left || i < 4); i++) { usleep(500000); left = 0; for (int k = 0; k < np; k++) left += fb_running(P[k].run); }
+    for (int k = 0; k < np; k++) {
+        if (fb_running(P[k].run)) L("Rest Mode: %s still runs", P[k].slug);
+        else if (P[k].clean) { snprintf(p, sizeof p, FB_APPS "/%s/stop", P[k].slug); unlink(p); }
+    }
+    fb_put(OWNER, "rest-mode", 9);   // (the waker sends nothing if another phoned came since)
+    g_quiet = 0; int r = elf_send(REST_WAKER);
+    L("---- Rest Mode is coming: %d app%s and %d payload%s ended, back after the wake%s", na, na == 1 ? "" : "s", np - left, np - left == 1 ? "" : "s", r ? " (the waker didn't start: send FruitBasket again)" : "");
+}
+
 // Each pass, first (store #19). A pass more than 8 s after the last one (the loop waits 20 ms at most, launches ~0.2 s an app) means the
 // PS5 slept: the apps slept too, so they keep their places instead of being dropped for a missed heartbeat, and nothing
 // goes to the ELF loader for 20 s while the system finishes waking. A stopped game (the PS5 about to sleep, or waking)
@@ -4454,7 +4517,7 @@ static int rest_tick(double t) {
 // run leaves (logs, owner, started, booted, triggers); temporary install files only once they're 10 minutes old.
 #define CLEANED PDIR "/cleaned"
 static int clean_byproduct(const char *slug, const char *n) {
-    static const char *const K[] = {"owner", "started", "booted", "stop", "disabled", "install.log", "install.log.1"};
+    static const char *const K[] = {"owner", "started", "booted", "stop", "rested", "disabled", "install.log", "install.log.1"};
     for (size_t i = 0; i < sizeof K / sizeof *K; i++) if (!strcmp(n, K[i])) return 1;
     size_t l = strlen(slug);
     return !strncmp(n, slug, l) && (!strcmp(n + l, ".log") || !strcmp(n + l, ".log.1"));
@@ -4515,7 +4578,7 @@ int main(void) {
     L("game toasts: %s", !access(NOTOASTS, F_OK) ? "off (" NOTOASTS ")" : "on");
     ids_load(); keep_load(phone_now());
     { struct stat hs; if (!stat(HOSTPKG "/app.elf", &hs) && time(NULL) - hs.st_mtime < 30) { g_store_at = phone_now() + STORE_WAIT; L("just installed: checking the FruitBasket app in %.0f s", STORE_WAIT); } else store_ensure(); audiod_ensure(); }
-    guard_load();
+    guard_load(); rest_files();
     char tok[48]; snprintf(tok, sizeof tok, "phoned %d-%.6f", (int)getpid(), phone_now());
     snprintf(ot_owner, sizeof ot_owner, "%s", tok);
     L("home icons: host %s, %s", tok, fb_stamp);
@@ -4538,6 +4601,14 @@ int main(void) {
           else { struct pollfd pf = { g_sock, POLLIN, 0 }; poll(&pf, 1, (g_active >= 0 && A[g_active].flip) || (g_ncon && nq_busy()) || (g_pid > 0 && !g_fastoff && fo_fast(&g_ffast, phone_now(), FO_FAST_S)) ? 1 : state == 2 ? (g_inapp ? 4 : 20) : 5); } }   // 1 ms: VDONE while a flip is pending; the one-time setup moving (first_open.h)
         PROF_BEGIN(); g_passprev = g_passt; g_passt = g_pt;
         double t = phone_now();
+        if (rest_due(t)) {
+            if (!g_gsusp) {   // (a stopped game is left alone: the phoned after the wake takes it from there)
+                options_release(); ot_handoff(); live_end_all("Rest Mode");
+#ifdef FB_OWNED_PORTRAIT
+                owned_drop_all("Rest Mode");
+#endif
+            }
+            rest_leave(); log_close(); return 0; }
         if (rest_tick(t)) continue;   // (first: Rest Mode)
         if (g_active >= 0 && A[g_active].flip) commit_flip(&A[g_active], t);
         net_poll(t); if (g_ncon) nq_tick(t); apps_timeout(t); audio_tick(t); apps_write(); cap_write(t);

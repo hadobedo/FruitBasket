@@ -15,6 +15,8 @@ static unsigned host_port, audio_port;
 #include "audio_host.h"
 
 static int16_t tv[2 * AUDIO_BLOCK], pad[AUDIO_BLOCK];
+uint32_t audio_out_inject_after;
+int audio_out_midgame;
 int audio_out_open(void) { assert(0 && "no speaker in this test"); return -1; }
 void audio_out_close(void) {}
 int audio_out_write(const int16_t stereo[2 * AUDIO_BLOCK], const int16_t mono[AUDIO_BLOCK]) {
