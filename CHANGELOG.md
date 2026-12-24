@@ -3,7 +3,7 @@
 ## 0.3.8
 
 - Fixed the PS5 not waking from Rest Mode with FruitBasket running. FruitBasket and your apps now close before sleep and reopen about 15 seconds after waking ([store #19](https://github.com/hadobedo/FruitBasket-repo/issues/19), thanks bemfavivaEC807E52)
-- After sleeping with the game open, [FGNG](https://github.com/Swordpdf/ps5-fgng) stays off until you restart the game
+- After sleeping with the game open, [FGNG](https://github.com/Swordpdf/ps5-fgng) keeps running, but changes to its settings only work after you restart the game
 - Fixed an app not opening when it's the only one on page 2 ([#22](https://github.com/hadobedo/FruitBasket/issues/22), thanks ziernaht)
 - Fixed the PS5's menus freezing for several seconds after FruitBasket starts
 - The "FruitBasket is ready" popup shows the version
@@ -11,7 +11,7 @@
 ### For developers
 
 - Apps are closed before Rest Mode and started again after waking. Save data as it changes
-- Payloads with `stop` and `running` are also stopped and restarted. With the game open, a `boot` payload restarts when the game closes, or right away with `update: live`. Payloads without `stop` stay loaded
+- Payloads with `stop` and `running` are also stopped and restarted. With the game open, `stop: kill` ones are ended without their stop file, so their code in the game has to keep working alone. A `boot` payload then restarts when the game closes, or right away with `update: live`
 - Apps that use `list_view` now say to restart the game when their lists don't load, instead of asking for a newer FruitBasket. Rebuild your app to get this
 
 ## 0.3.7

@@ -40,8 +40,9 @@ static char *fb_slurp(const char *p, size_t max, size_t *n) { FILE *f = fopen(p,
 static int fb_put(const char *p, const void *b, size_t n) { FILE *f = fopen(p, "w"); if (!f) return -1; fwrite(b, 1, n, f); return fclose(f); }
 static void fb_json_str(const char *j, const char *k, char *o, size_t n) { char q[40]; snprintf(q, sizeof q, "\"%%s\":\"", k); o[0] = 0; const char *a = j ? strstr(j, q) : NULL; if (!a) return; a += strlen(q); size_t l = strcspn(a, "\""); if (l < n) { memcpy(o, a, l); o[l] = 0; } }
 static void *app_run(const char *s) { return !strcmp(s, "app1") ? &A[0] : NULL; }
-static int fb_running(const char *r) { return !strcmp(r, "stuck") || (!strcmp(r, "udp 1") && access(FB_APPS "/pay/stop", F_OK)) || (!strcmp(r, "name k") && g_run); }
-static int fb_kill(const char *r) { (void)r; g_run = 0; return 1; }
+static int fb_running(const char *r) { return !strcmp(r, "stuck") || (!strcmp(r, "udp 1") && access(FB_APPS "/pay/stop", F_OK)) || (!strncmp(r, "name k", 6) && g_run); }
+static char g_killed[64];
+static int fb_kill(const char *r) { snprintf(g_killed, sizeof g_killed, "%%s", r); g_run = 0; return 1; }
 static int elf_send(const char *p) { if (g_quiet || strcmp(p, REST_WAKER)) return -5; g_sent++; return 0; }
 static int is(const char *p, const char *w) { char *b = fb_slurp(p, 64, NULL); int r = b && !strcmp(b, w); free(b); return r; }
 %s
@@ -51,8 +52,12 @@ int main(void) {
     g_state = -1; CHECK(!rest_due(11)); g_state = 0; CHECK(!rest_due(12));
     g_state = 1000; CHECK(!rest_due(13)); g_state = -1; CHECK(!rest_due(14));
     g_state = 500; CHECK(!rest_due(14.2)); CHECK(rest_due(14.6)); g_state = 300; CHECK(rest_due(16));
+    g_pid = 77; g_quiet = 30; rest_leave();                    /* a game open: the "kill" one's process ended, its stop file not made */
+    CHECK(g_sent == 1 && !g_run && !strcmp(g_killed, "name k; lock x; ") && access(FB_APPS "/kill/booted", F_OK));
+    fb_put(FB_APPS "/pay/booted", "1", 1); fb_put(FB_APPS "/kill/booted", "1", 1); g_pid = -1; g_sent = 0; g_run = 1;
     g_quiet = 30; rest_leave();
     CHECK(g_sent == 1 && is(OWNER, "rest-mode"));
+    CHECK(!strcmp(g_killed, "name k; lock x; stop /y"));         /* no game: asked by its stop file */
     CHECK(is(FB_APPS "/app1/owner", "rest-mode") && access(FB_APPS "/idle/owner", F_OK));
     CHECK(access(FB_APPS "/kill/booted", F_OK) && !access(FB_APPS "/kill/rested", F_OK) && !g_run);
     CHECK(access(FB_APPS "/pay/booted", F_OK) && !access(FB_APPS "/pay/rested", F_OK));
@@ -85,7 +90,7 @@ int main(void) {
 import shutil
 apps = out + '/rest_apps'; shutil.rmtree(apps, ignore_errors=True)
 for n, j in {'app1': '"kind":"app"', 'idle': '"kind":"app"', 'pay': '"kind":"payload","running":"udp 1","stop":"clean"',
-             'kill': '"kind":"payload","running":"name k","stop":"kill"', 'nostop': '"kind":"payload","running":"stuck"'}.items():
+             'kill': '"kind":"payload","running":"name k; lock x; stop /y","stop":"kill"', 'nostop': '"kind":"payload","running":"stuck"'}.items():
     os.makedirs(apps + '/' + n); open(apps + '/' + n + '/app.json', 'w').write('{%s}' % j); open(apps + '/' + n + '/booted', 'w').write('1')
 open(out + '/rest_mode_test.c', 'w').write(c)
 subprocess.run(['clang', '-O1', '-Wall', '-Werror', '-Wno-unused-function', '-o', out + '/rest_mode_test', out + '/rest_mode_test.c'], check=True)

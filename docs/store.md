@@ -93,8 +93,10 @@ app needs in its installer (`INCLUDE_ELF` / `INCLUDE_JSON` above), or send its o
 | `host` | The FruitBasket version the app needs (set by the build in app.json, copied to Packages as `Host:`). FruitBasket 0.3.6+ installs that FruitBasket first when it's older, and says so; you don't set it by hand |
 
 Before Rest Mode, FruitBasket (0.3.8) ends its apps and the payloads it can (`stop: clean` or `kill`, with a `running`
-check), then itself, and starts them again after the wake. With a game open, a `boot` payload comes back once the game
-closes, or right away if it is `update: live`. A payload with no `stop` stays loaded over the sleep.
+check), then itself, and starts them again after the wake. With a game open, a `stop: kill` payload's
+process is ended without its stop file: the game is frozen, so code of its own in there can't leave, and must run on
+without it. A `boot` payload comes back once the game closes, or right away if it is `update: live`. A payload with no
+`stop` stays loaded over the sleep.
 
 Give a payload a single-instance check of its own and declare it in `running`.
 

@@ -4468,6 +4468,11 @@ static void rest_leave(void) {
         if (!run[0] || !fb_running(run) || np == 32) continue;
         int clean = !strcmp(stop, "clean");
         if (!clean && strcmp(stop, "kill")) { L("Rest Mode: %s can't be stopped (no \"stop\" in its app.json)", e->d_name); continue; }
+        // With a game open the process alone is ended, never asked by its own stop file: the game is frozen by now, and FGNG,
+        // asked to leave it, got no answer in 3 s and cleared its blocks anyway (the game jumped to 0 after the wake). Left
+        // running it stopped the wake, as phoned did. Its code in the game runs on; its loader is back once the game closes.
+        if (!clean && g_pid > 0) for (char *c; (c = strstr(run, "stop ")) && (c == run || c[-1] == ' ' || c[-1] == ';'); ) {
+            char *q = strchr(c, ';'); memmove(c, q ? q + 1 : c + strlen(c), strlen(q ? q + 1 : c + strlen(c)) + 1); }
         if (clean) { snprintf(p, sizeof p, FB_APPS "/%s/stop", e->d_name); fb_put(p, "", 0); } else fb_kill(run);
         snprintf(p, sizeof p, FB_APPS "/%s/booted", e->d_name); unlink(p);   // (once a boot: this one starts again after the wake)
         snprintf(p, sizeof p, FB_APPS "/%s/rested", e->d_name); fb_put(p, "", 0);
