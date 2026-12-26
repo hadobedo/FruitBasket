@@ -31,6 +31,15 @@ jobs:
           unzip -q sdk.zip
           echo "PS5_PAYLOAD_SDK=$RUNNER_TEMP/ps5-payload-sdk" >> "$GITHUB_ENV"
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Compiler versions, for the cache key
+        id: tools
+        run: echo "key=$( (c++ --version; clang --version; cmake --version; ninja --version; node --version; dpkg-query -W libicu-dev) | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      # Hermes, mbedTLS and the JS packages, as bootstrap.sh left them. bootstrap.sh still runs: with the cache it only
+      # checks that everything is up to date. Any change to it, the toolchain folder or the compilers builds them again.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/rnps5
+          key: rnps5-${{ runner.os }}-sdk0.50-${{ steps.tools.outputs.key }}-${{ hashFiles('sdk/react-native/bootstrap.sh', 'sdk/react-native/setup-tls.sh', 'sdk/react-native/toolchain/**') }}
       - name: Build Hermes and install JS dependencies
         run: bash sdk/react-native/bootstrap.sh
       - name: Test and package the example
