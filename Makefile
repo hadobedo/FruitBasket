@@ -5,6 +5,7 @@
 # make repo REPO=<dir>               update the store except Hello World (see repo-hello)
 # make repo-hello REPO=<dir>         add the two-tab Hello World build to the store
 # make test                          run the tests on this PC (tests/*_test.py; needs clang, numpy, Pillow)
+# make test T=<name> [JOBS=n]        only the tests with <name> in their file name; n at a time (tests/run.py)
 # make layout|preview|test APP=<app>  build layout, render a preview, or run an app's desktop fixture
 # make check [APP=<app>] [REPO=<dir>] before a release: each served app's (or one app's) slug, version, icon and
 #                                    app.json (no PS5 SDK needed); REPO: also against that repo's versions
@@ -53,8 +54,8 @@ repo: $(APPS)
 
 ifeq ($(strip $(APP)),)
 test:
-	@for app in $(dir $(wildcard apps/*/test.c)); do $(MAKE) -C $$app test || exit 1; done
-	@for t in tests/*_test.py; do echo "== $$t"; PYTHONPATH=sdk/layout python3 $$t > /dev/null || { echo "FAILED: $$t"; exit 1; }; done; echo "all tests passed"
+	@$(if $(T),,for app in $(dir $(wildcard apps/*/test.c)); do $(MAKE) -C $$app test || exit 1; done)
+	@JOBS=$(JOBS) python3 tests/run.py $(T)
 
 check:
 	@python3 sdk/tools/check_app.py --make "$(MAKE)" $(if $(REPO),--repo $(REPO)) $(addprefix apps/,$(filter-out $(if $(REPO),hello) $(NOT_SERVED),$(APPS)))
