@@ -561,8 +561,13 @@ mapped at `0x801a0000`: its code ends at `0x805ac04e` (phoned checks its last 16
 - `PH_CODE` (tag, len, near) → `PH_CODEACK` (address, status); no registration, any process.
 - Blocks are 64-aligned with 64 bytes between them, and only where the game's bytes are 0 / CC. A new block holds ud2
   until its owner writes it.
-- The same tag in the same game process gets the same block back. The ledger is `<phoned>/code` (`pid`, then
-  `address length tag`), so a phoned taking over keeps it. Nothing is freed until the game closes.
+- The same tag in the same game process gets the same block back. The ledger is `<phoned>/code` (`pid` and `session`,
+  then `address length tag`), so a phoned taking over keeps it. Nothing is freed until the game closes.
+- "The same game process" is the pid and SESSION (control block). Never the pid alone: after a console restart GTA often
+  gets the pid it had before, and up to 0.3.8 phoned then kept the last boot's addresses, wrote data into memory the new
+  game used, and GTA crashed. A ledger without a session (0.3.8 and older, or a game that was never hooked) counts only
+  if every block in it is filled in this game. When the ledger isn't this game's, `cp_session` also deletes
+  `phoned/hooks`, `phoned/rodata` and `phoned/gpumem`, which are only read after it.
 - Code there is execute-only: data goes in writable game memory, not in the block.
 - `PH_CODEW` (tag, offset, bytes, optional old bytes) → `PH_CODEACK`: phoned writes into the block of that tag in
   this game process, through its own page tables of the game (found again for each game: an app's kept page-table

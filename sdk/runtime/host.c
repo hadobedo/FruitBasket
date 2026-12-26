@@ -338,6 +338,9 @@ static void jmp_at(uint8_t j[8], const uint8_t orig[8], uint64_t site, uint64_t 
 #define CP_HI  0x805ae000ull   // (above: phoned's own code, spring.inc: 0x805ae000..0x805b0000)
 #define CP_N   64
 #define CODEF  PDIR "/code"
+#define HKF    PDIR "/hooks"     // per game process, like CODEF: only read after cp_session, which removes an earlier game's
+#define ROF    PDIR "/rodata"
+#define GMF    PDIR "/gpumem"
 #define CP_SETTLE 15.0   // seconds a code space mismatch must stay before it counts (cp_module)
 static const uint8_t CP_SIG[16] = {0x48,0x83,0x3d,0xc2,0xe0,0x18,0x00,0x00,0x75,0xac,0xeb,0xb6,0x31,0xdb,0xeb,0xe7};   // its last code bytes
 static int cp_module(void) {   // 1 the module is the known build, 0 another, -1 not loaded yet (unreadable, or still zero)
@@ -2500,17 +2503,27 @@ static void pic_chunk(struct app *a, const struct ph_pic *mp, ssize_t n) {   // 
 // (its code ends at 0x805ac04e, its code mapping at 0x805b0000) has 16 KB of zeros no mod uses; rel32 reaches it from
 // eboot code above 0x5b0000. Blocks: 64-aligned, 64 apart, ud2 until their owner writes them, a ledger per game process
 // (<PDIR>/code, so a phoned taking over keeps it). Nothing is freed until the game closes; the same tag gets its block back.
+// "This game process" is its pid and its SESSION, never the pid alone: after a console restart GTA often gets the pid it
+// had before. A ledger from before the restart then passed for this game's, phoned handed out "our" data blocks at the
+// old addresses, in memory the new game used for its own objects, and GTA crashed minutes in (0.2.0 - 0.3.8).
+// Every other per-game file (hooks, rodata, gpumem) is only read once cp_session has settled whose the ledger is.
 static struct { char tag[32]; uint64_t at; uint32_t len; } g_cp[CP_N];
 static int g_cpn, g_cpok; static pid_t g_cppid = -1;
 static uint8_t g_cpimg[CP_HI - CP_LO], g_cpknown[CP_HI - CP_LO];   // cp_write: what phoned last wrote there for this game (lost when phoned restarts: old bytes then)
 #define DP_SIZE 0x10000u
 static struct { char tag[32]; uint64_t at; uint32_t len; } g_dp[CP_N];
 static int g_dpn; static uint64_t g_dpbase; static pid_t g_dppid = -1;
+static uint32_t g_cpses;   // the game's SESSION as the ledger has it (0: not hooked yet, or not at all)
 static void dp_load(void);
+static int game_session(uint32_t *s) {   // SESSION (0: phoned hasn't hooked this game); -1: the game can't be read now
+    uint32_t app; if (dr(APPID, &app, 4) || dr(SESSION, s, 4)) return -1;
+    if (app != HOST_ID) *s = 0;
+    return 0;
+}
 static void cp_save(void) {
     if (g_cppid == g_pid && g_dppid != g_pid) dp_load();   // keep unread data entries before replacing the ledger
     FILE *f = fopen(CODEF ".new", "w"); if (!f) return;
-    fprintf(f, "pid %d\n", (int)g_cppid); for (int i = 0; i < g_cpn; i++) fprintf(f, "%lx %u %s\n", (unsigned long)g_cp[i].at, g_cp[i].len, g_cp[i].tag);
+    fprintf(f, "pid %d session %x\n", (int)g_cppid, g_cpses); for (int i = 0; i < g_cpn; i++) fprintf(f, "%lx %u %s\n", (unsigned long)g_cp[i].at, g_cp[i].len, g_cp[i].tag);
     if (g_dppid == g_cppid) {   // the data space's (dp_*), when it belongs to this game
         if (g_dpbase) fprintf(f, "D %lx %u\n", (unsigned long)g_dpbase, DP_SIZE);
         for (int i = 0; i < g_dpn; i++) fprintf(f, "d %lx %u %s\n", (unsigned long)g_dp[i].at, g_dp[i].len, g_dp[i].tag);
@@ -2518,21 +2531,39 @@ static void cp_save(void) {
     fclose(f); rename(CODEF ".new", CODEF);
 }
 static int cp_used(uint64_t a, uint64_t b) { for (int i = 0; i < g_cpn; i++) if (a < g_cp[i].at + g_cp[i].len + 64 && g_cp[i].at < b + 64) return 1; return 0; }
+// Is the ledger just read (g_cp) this game's? 1 yes, 0 no, -1 can't tell now. By its SESSION; a ledger without one (0.3.8
+// and older, or a game phoned never hooked) by the game itself: a block is filled when it is handed out (cp_alloc), so
+// one that is still empty was handed out in another process.
+static int cp_mine(uint32_t fses, uint32_t ses) {
+    if (fses) return fses == ses;
+    for (int i = 0; i < g_cpn; i++) { uint8_t b[2]; if (dr(g_cp[i].at, b, 2)) return -1; if (!b[0] && !b[1]) return 0; }
+    return g_cpn > 0;
+}
 static int cp_session(void) {   // the ledger of this game process: 1 = the pool can be used
     if (g_cppid == g_pid) return g_cpok;
     int mod = cp_module(); if (mod < 0) return 0;   // (not loaded yet: asked again)
-    g_cppid = g_pid; g_cpn = 0; g_cpok = 0; memset(g_cpknown, 0, sizeof g_cpknown);
-    if (!mod) { L("code space: the game module's code isn't the known build: none to hand out"); return 0; }
-    g_cpok = 1;
-    char *b = fb_slurp(CODEF, 16384, NULL); int pid = -1;
-    if (b && sscanf(b, "pid %d", &pid) == 1 && pid == (int)g_pid)   // (a phoned taking over: the blocks so far)
+    uint32_t ses = 0, fses = 0; if (mod && game_session(&ses)) return 0;   // (stopped, or still starting: asked again)
+    g_cpn = 0; g_cpok = 0; memset(g_cpknown, 0, sizeof g_cpknown);
+    if (!mod) { g_cppid = g_pid; L("code space: the game module's code isn't the known build: none to hand out"); return 0; }
+    char *b = fb_slurp(CODEF, 16384, NULL); int pid = -1, mine = 0;
+    if (b && sscanf(b, "pid %d session %x", &pid, &fses) >= 1 && pid == (int)g_pid) {   // (a phoned taking over: the blocks so far)
         for (char *l = strchr(b, '\n'); l && g_cpn < CP_N; l = strchr(l, '\n')) {
             l++; unsigned long at; unsigned len; char tag[32];
             if (sscanf(l, "%lx %u %31s", &at, &len, tag) != 3 || at < CP_LO || at + len > CP_HI) continue;
             g_cp[g_cpn].at = at; g_cp[g_cpn].len = len; snprintf(g_cp[g_cpn].tag, sizeof g_cp[g_cpn].tag, "%s", tag); g_cpn++;
         }
-    free(b); if (g_cpn) L("code space: %d blocks of this game kept", g_cpn); else cp_save();
-    return 1;
+        if ((mine = cp_mine(fses, ses)) < 0) { free(b); g_cpn = 0; return 0; }
+        if (!mine && g_cpn) L("code space: %d blocks are from an earlier game that had this one's process number: not used", g_cpn);
+    }
+    free(b); g_cppid = g_pid; g_cpok = 1; g_cpses = ses;
+    if (mine) { L("code space: %d blocks of this game kept", g_cpn); if (fses != ses) cp_save(); return 1; }
+    g_cpn = 0; g_dppid = g_pid; g_dpn = 0; g_dpbase = 0;   // (its data blocks too: before cp_save, which would read them back)
+    unlink(HKF); unlink(ROF); unlink(GMF);                 // that game's hooks, patches and GPU memory went with it
+    cp_save(); return 1;
+}
+static void cp_hooked(void) {   // after install: a ledger begun before the game had its SESSION gets it
+    uint32_t s; if (g_cppid != g_pid || !g_cpok || game_session(&s) || s == g_cpses) return;
+    g_cpses = s; cp_save();
 }
 static int cp_reach(uint64_t near, uint64_t a, uint32_t n) {
     if (!near) return 1;
@@ -2819,7 +2850,6 @@ static int dp_alloc(const char *tag, uint32_t len, uint64_t *out) {
 // the game's run), and one entry of the game's texture record pool (0xE7BEC30), taken under the pool's own lock as the
 // game does (0x1082613). Kept in phoned/gpumem for the game process, so a newer phoned takes them over.
 #define GM_SIZE 0x80000
-#define GMF PDIR "/gpumem"
 static struct { int pid; uint64_t va, entry[LIVE_MAX]; } g_gm;   // entry k: ring k's record
 static const uint8_t GM_ALLOC[] = {   // a[0] len, a[1] align, a[2] type, a[3] prot, a[4] near -> a[5] phys, a[6] va, a[7] alloc rc, a[8] map rc
     0x53,0x41,0x54,0x41,0x55,0x48,0x89,0xfb,0x4c,0x8b,0x27,0xb8,0x00,0x6a,0x36,0x09,0xff,0xd0,0x31,0xff,0x48,0x89,0xc6,0x49,0x8b,0x14,0x24,
@@ -2867,7 +2897,7 @@ static void gm_save(void) {   // "pid va entry0 entry1 ..."
 }
 static void gm_entry_lost(int k) { if (g_gm.entry[k]) { L("gpu memory: record %lx given up (the game rebuilt the texture)", (unsigned long)g_gm.entry[k]); g_gm.entry[k] = 0; gm_save(); } }
 static int gm_prepare(int k) {   // our 512 KB and record k, for this game process: 0 ready, 1 in progress
-    if (g_pid <= 0 || !g_cr3) return -1;
+    if (g_pid <= 0 || !g_cr3 || !cp_session()) return -1;
     if (g_gm.pid != (int)g_pid) {
         memset(&g_gm, 0, sizeof g_gm); g_gm.pid = (int)g_pid;
         char *b = fb_slurp(GMF, 256, NULL); int pid = -1; unsigned long x = 0, y[LIVE_MAX] = {0};
@@ -2876,7 +2906,6 @@ static int gm_prepare(int k) {   // our 512 KB and record k, for this game proce
             L("gpu memory: %lx and records %lx %lx %lx %lx from before", x, y[0], y[1], y[2], y[3]); }
         free(b);
     }
-    if (!cp_session()) return -1;
     uint64_t a[16], ret = 0; int rc;
     if (!g_gm.va) {
         uint64_t fn = g_warm.fn ? g_warm.fn : gm_thunk("fb.gpumem", GM_ALLOC, sizeof GM_ALLOC); if (!fn) return -1;
@@ -2942,7 +2971,6 @@ static int cp_write(const char *tag, uint32_t off, const uint8_t *nw, const uint
 #define RO1_HI 0xa2c8ec0ull
 #define RO2_LO 0xa2cc000ull
 #define RO2_HI 0xa7f0000ull
-#define ROF PDIR "/rodata"
 #define RO_N 64
 static struct { char tag[32]; uint64_t at; uint32_t n; uint8_t orig[PH_RODATA_MAX]; } g_ro[RO_N];
 static int g_ron; static pid_t g_ropid = -1;
@@ -3002,7 +3030,6 @@ static int ro_write(const char *tag, uint64_t a, const uint8_t *nw, const uint8_
 // ledger: a phoned taking over keeps it); writing the original bytes back ends it.
 #define TX_LO 0x400000ull
 #define TX_HI 0x93692dcull
-#define HKF PDIR "/hooks"
 #define HK_N 64
 static struct { char tag[32]; uint64_t at; uint32_t n; uint8_t orig[PH_HOOKW_MAX]; } g_hk[HK_N];
 static int g_hkn; static pid_t g_hkpid = -1;
@@ -3014,7 +3041,8 @@ static void hk_save(void) {
 }
 static void hk_load(void) {
     if (g_hkpid == g_pid) return;
-    g_hkpid = g_pid; g_hkn = 0;
+    g_hkn = 0; if (!cp_session()) return;   // (sym_check asks early: whose the file is isn't settled yet)
+    g_hkpid = g_pid;
     char *b = fb_slurp(HKF, 16384, NULL); int pid = -1;
     if (b && sscanf(b, "pid %d", &pid) == 1 && pid == (int)g_pid)
         for (char *l = strchr(b, '\n'); l && g_hkn < HK_N; l = strchr(l, '\n')) {
@@ -4757,7 +4785,7 @@ int main(void) {
         if (g_pid < 0) continue;
         if (state == 0) {
             int r = install();
-            if (r == 0) { state = 1; eseen = rdw(EIDX); wseen = 0; memset(hits, 0, sizeof hits); seen_load(); onscr_match(); ot_attach(); }
+            if (r == 0) { state = 1; cp_hooked(); eseen = rdw(EIDX); wseen = 0; memset(hits, 0, sizeof hits); seen_load(); onscr_match(); ot_attach(); }
             else if (r == -2) state = 4;
             continue;
         }

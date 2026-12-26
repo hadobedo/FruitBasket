@@ -5,6 +5,7 @@ import os, subprocess, sys
 s = open('sdk/runtime/host.c').read()
 defs = s[s.index('// ---- eboot sites / caves'):s.index('static const uint8_t ORIG')]
 defs += s[s.index('// The code space (fbcode.h, cp_*)'):s.index('static int cp_module')]
+defs += ''.join(l + '\n' for l in s.splitlines() if l.startswith(('#define HOST_ID ', '#define APPID ', '#define SESSION ')))
 mod = s[s.index('static int cp_module'):]; mod = mod[:mod.index('\n}\n') + 3]
 body = defs + mod + s[s.index('// ---- code space for payloads'):s.index('// ---- GPU memory of our own')] + s[s.index('// CODEW (fbcode.h'):s.index('static void dp_tick')]
 os.makedirs('tests/build', exist_ok=True)

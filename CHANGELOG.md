@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.9
+
+- Fixed GTA sometimes crashing a few minutes in after you restart the PS5, mostly with FruityMusic running
+
 ## 0.3.8
 
 - Fixed a kernel panic (the PS5 crashing) that could happen on GTA's loading screen with FruitBasket running
