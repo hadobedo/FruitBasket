@@ -55,10 +55,17 @@ $(B)/app.hbc: $(B)/app.js
 	$(RNPS5)/build/host/bin/hermesc -Xes6-block-scoping -O -emit-binary -out $@ $<
 $(B)/bytecode.h: $(B)/app.hbc
 	cd $(B) && xxd -i app.hbc | sed '1s/^/alignas(16) static const /' > bytecode.h
-$(B)/yoga-%.a: $(wildcard $(YOGA)/yoga/*/*.cpp $(YOGA)/yoga/*.cpp)
-	mkdir -p $(B)/yoga-$*
-	cd $(B)/yoga-$* && $(if $(filter host,$*),c++,$(PS5_PAYLOAD_SDK)/bin/prospero-clang++) -I$(YOGA) -std=c++20 -O2 -DNDEBUG -c $^
-	ar rcs $@ $(B)/yoga-$*/*.o
+# Yoga is built once for each compiler, in RNPS5, and copied into every build folder. (Built in a folder of its own and
+# then moved, so two builds at once don't mix.)
+YOGA_CXX = $(if $(filter host,$(1)),c++,$(PS5_PAYLOAD_SDK)/bin/prospero-clang++)
+YOGA_KEY = $(shell { $(call YOGA_CXX,$(1)) --version; echo '$(PS5_PAYLOAD_SDK)'; } 2>&1 | cksum | cut -d' ' -f1)
+YOGA_SRC := $(wildcard $(YOGA)/yoga/*/*.cpp $(YOGA)/yoga/*.cpp)
+$(B)/yoga-%.a: $(YOGA_SRC)
+	@mkdir -p $(B) $(RNPS5)/yoga
+	@lib=$(RNPS5)/yoga/$*-$(call YOGA_KEY,$*).a; stale=; for s in $^; do [ "$$lib" -nt "$$s" ] || stale=1; done; \
+	if [ -n "$$stale" ]; then echo "Yoga ($*): building $$lib"; d=$$(mktemp -d $(RNPS5)/yoga/build.XXXXXX) && \
+	  (cd $$d && $(call YOGA_CXX,$*) -I$(YOGA) -std=c++20 -O2 -DNDEBUG -c $^ && ar rcs lib.a *.o) && mv $$d/lib.a $$lib; r=$$?; rm -rf $$d; [ $$r = 0 ] || exit 1; fi; \
+	cp $$lib $@
 RN_DEPS := $(RN)/runtime.cpp $(B)/app_gen.h $(wildcard $(RN)/*.h) $(B)/assets.h $(B)/bytecode.h
 $(B)/runtime.o: $(RN_DEPS)
 	$(PS5_PAYLOAD_SDK)/bin/prospero-clang++ $(RN_FLAGS) -c $< -o $@

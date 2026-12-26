@@ -35,6 +35,12 @@ cmake --build build/host -j "$jobs" --target hermesc hermesvmlean_a jsi
   -DIMPORT_HOST_COMPILERS="$PWD/build/host/ImportHostCompilers.cmake" \
   -DHERMES_UNICODE_LITE=ON -DICU_FOUND=1 -DHERMES_ALLOW_BOOST_CONTEXT=0 -DHERMES_ENABLE_TOOLS=OFF -DHERMES_ENABLE_TEST_SUITE=OFF
 cmake --build build/ps5 -j "$jobs" --target hermesvmlean_a jsi
-cp "$here"/toolchain/package{,-lock}.json codegen/
-(cd codegen && npm ci --ignore-scripts --no-audit --no-fund)
+# (npm ci installs everything again and makes the files new, so only when the packages changed)
+lock="$(node --version) $(cat "$here"/toolchain/package{,-lock}.json | sha256sum | cut -d' ' -f1)"
+if [[ ! -d codegen/node_modules || $(cat codegen/.installed 2>/dev/null) != "$lock" ]]; then
+  rm -f codegen/.installed
+  cp "$here"/toolchain/package{,-lock}.json codegen/
+  (cd codegen && npm ci --ignore-scripts --no-audit --no-fund)
+  echo "$lock" > codegen/.installed
+fi
 bash "$here/setup-tls.sh"
