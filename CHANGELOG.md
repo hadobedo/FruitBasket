@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.10
+
+- Fixed a random GTA crash that could happen when a text on the phone changes, like when an app shows something new
+
 ## 0.3.9
 
 - Fixed GTA sometimes crashing a few minutes in after you restart the PS5, mostly with FruityMusic running

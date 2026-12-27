@@ -471,8 +471,8 @@ rawset:                          ; rsi = utf8, edx = field offset from the objec
     mov byte [rax], 1
 .rs_nb:
     mov rax, rdi
-    call notice
-.rs_x:
+    jmp notice                   ; (a jump, not a call: rsp is 8 mod 16 here, as at a function's entry. One call deeper it
+.rs_x:                           ; was off by 8, and the game crashed whenever this notice made it save an xmm register)
     ret
 
 cur:                             ; ecx = model 0..6 -> r12 = its current address; ZF = 1 when it is a live
