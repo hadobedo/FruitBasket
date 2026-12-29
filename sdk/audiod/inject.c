@@ -155,8 +155,11 @@ static int helper_start(pid_t pid) {
     if (page == -1 || !page || (page & (PAGE_SIZE - 1))) { L("spk: mmap in the target failed (%lx)", page); return -1; }
     struct rpc q = { .sys = g_sys, .ts = { 0, 1000000 } };
     g_rpc = page;
-    if (kernel_mprotect(pid, page, 2 * PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC) || put(pid, page, &q, sizeof q) ||
-        put(pid, page + PAGE_SIZE, inj_rpc, (size_t)(inj_rpc_end - inj_rpc))) { L("spk: the helper can't be written"); return -1; }
+    const char *step = "protection"; errno = 0;   // (which one: it failed on every try on one 13.60 PS5)
+    int bad = kernel_mprotect(pid, page, 2 * PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC);
+    if (!bad) { step = "data"; bad = put(pid, page, &q, sizeof q); }
+    if (!bad) { step = "code"; bad = put(pid, page + PAGE_SIZE, inj_rpc, (size_t)(inj_rpc_end - inj_rpc)); }
+    if (bad) { L("spk: the helper can't be written (%s, errno %d)", step, errno); return -1; }
     long c[6] = { page + 0x800, 0, page + PAGE_SIZE, page, 0, 0 };
     if (borrow(pid, create, 0, c, &rc)) return -1;
     if (rc) { L("spk: pthread_create in the target: %ld", rc); return -1; }
@@ -228,7 +231,7 @@ static intptr_t payload_args(pid_t pid) {
     return args;
 }
 
-pid_t inj_find(const char *comm) {
+static pid_t find(const char *comm, long *flags) {
     int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0 };
     size_t sz = 0;
     if (sysctl(mib, 4, NULL, &sz, NULL, 0)) return -1;
@@ -240,11 +243,16 @@ pid_t inj_find(const char *comm) {
             struct kinfo_proc *k = (struct kinfo_proc *)p;
             if (k->ki_structsize <= 0) break;
             p += k->ki_structsize;
-            if (k->ki_pid > 0 && !strcmp(k->ki_comm, comm)) { found = k->ki_pid; break; }
+            if (k->ki_pid > 0 && !strcmp(k->ki_comm, comm)) { found = k->ki_pid; if (flags) *flags = k->ki_flag; break; }
         }
     free(buf);
     return found;
 }
+pid_t inj_find(const char *comm) { return find(comm, NULL); }
+#ifndef P_TRACED
+#define P_TRACED 0x800                 // (sys/proc.h)
+#endif
+int inj_traced(const char *comm) { long f = 0; return find(comm, &f) > 0 && (f & P_TRACED); }
 
 void kwrap_lock(void);
 void kwrap_unlock(void);

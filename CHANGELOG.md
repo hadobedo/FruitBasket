@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed the PS5's home screen freezing when you close GTA, with FruityMusic installed. FruitBasket and FruityMusic could both load their sound into the home screen at the same moment; now they take turns, and FruitBasket waits 20 seconds after a game closes. Update FruityMusic as well
+
 ## 0.3.10
 
 - Fixed a random GTA crash that could happen when a text on the phone changes, like when an app shows something new

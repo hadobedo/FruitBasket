@@ -10,10 +10,11 @@
 #ifndef AUDIO_DIR
 #define AUDIO_DIR "/data/fruitbasket/audiod"
 #endif
-#ifdef __FreeBSD__
+#if defined(__FreeBSD__) || defined(AUDIO_INJECT)   // (AUDIO_INJECT: tests/shellui_turn_test.py)
 #include <stdarg.h>
 #include <stdio.h>
 #include "inject.h"
+#include "shellui_turn.h"
 #endif
 
 static int speaker = -1;
@@ -116,7 +117,7 @@ fail:
     return -1;
 }
 
-#ifdef __FreeBSD__
+#if defined(__FreeBSD__) || defined(AUDIO_INJECT)
 // Starting the speaker service (FruityMusic's, src/spk/spk.c ensure()): it is injected into SceShellUI (inject.c: ShellUI
 // is held a few ms), only while no game runs (a failure mid-game would take the game down). Mid-game we only
 // connect. An older v7 service (single client) is replaced by v8 the same way, also only with no game running.
@@ -127,6 +128,9 @@ static void say(const char *fmt, ...) {
     FILE *f = fopen(AUDIO_DIR "/audiod.log", "a"); if (!f) return;
     va_list ap; va_start(ap, fmt); fprintf(f, "[%u ms] ", audio_ms()); vfprintf(f, fmt, ap); va_end(ap); fputc('\n', f); fclose(f);
 }
+// ShellUI is left alone this long after a game closes. It is busy then, and FruityMusic's radio, which ends with the game,
+// loads the service on its way out: both at once froze the home screen for good.
+#define GAME_CLOSED_MS 20000
 static uint32_t g_injected; static int g_injects;   // one try per 30 s, 6 a run
 // Only v8 is used: v7 (FruityMusic 0.2.3 and older start it) takes one client, and using it cut FruityMusic's own
 // music off (and FruityMusic cut ours). A v7 one is replaced once no game runs (a closing game stays listed a moment:
@@ -135,6 +139,8 @@ uint32_t audio_out_inject_after;
 int audio_out_midgame;
 int audio_out_open(void) {
     int game = inj_find("eboot.bin") > 0;
+    static uint32_t game_seen; static int games, said_busy;
+    if (game) { games = 1; game_seen = audio_ms(); }
     if (!speaker_connect()) {
         if (version >= 8) return 0;
         close(speaker); speaker = -1;
@@ -155,12 +161,24 @@ int audio_out_open(void) {
     // Rest Mode restarts ShellUI on its way down: a service started in the new one 2 s after the speaker dropped left
     // ShellUI stopped mid-attach when the PS5 slept, and it woke with no picture. Held a minute after a drop (audiod.c).
     if (audio_out_inject_after && (int32_t)(audio_ms() - audio_out_inject_after) < 0) return -1;
+    if (!game && games && audio_ms() - game_seen < GAME_CLOSED_MS) return -1;
+    // one load at a time (shellui_turn.h); an older FruityMusic doesn't take turns, but shows as attached to ShellUI.
+    // Neither uses up one of our tries: we're back in 2 s, and connect to the service if theirs came up
+    int turn = shellui_turn_take();
+    if (turn < 0 || inj_traced("SceShellUI")) {
+        shellui_turn_leave(turn);
+        if (!said_busy++) say("another program is in SceShellUI: waiting for it");
+        return -1;
+    }
+    said_busy = 0;
+    if (!speaker_connect()) { if (version >= 8) { shellui_turn_leave(turn); return 0; } close(speaker); speaker = -1; }   // (up since we looked)
     if (game) { audio_out_midgame = 0; say("after Rest Mode: one try with the game open"); }
     g_injects++; g_injected = audio_ms();
     say("starting the speaker service in SceShellUI (pid %d)", (int)pid);
-    if (inj_run(pid, spk_service_elf, say)) { say("could not start the speaker service"); return -1; }
+    if (inj_run(pid, spk_service_elf, say)) { say("could not start the speaker service"); shellui_turn_leave(turn); return -1; }
     injected_pid = pid;
-    for (int i = 0; i < 30; i++) { usleep(100000); if (!speaker_connect() && version >= 8) return 0; }
+    for (int i = 0; i < 30; i++) { usleep(100000); if (!speaker_connect() && version >= 8) { shellui_turn_leave(turn); return 0; } }
+    shellui_turn_leave(turn);
     say("the speaker service did not come up");
     return -1;
 }
