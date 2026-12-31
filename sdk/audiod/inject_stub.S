@@ -95,5 +95,17 @@ inj_rpc:
     popq %rbx
     xorl %eax, %eax
     retq
+// touch(rdi = address, rsi = length): writes a zero into every 4 KB, so new memory has pages (inject.c put)
+    .balign 16
+    .globl inj_touch
+inj_touch:
+    addq %rdi, %rsi
+5:  cmpq %rsi, %rdi
+    jae 6f
+    movb $0, (%rdi)
+    addq $4096, %rdi
+    jmp 5b
+6:  xorl %eax, %eax
+    retq
 inj_rpc_end:
     .section .note.GNU-stack,"",@progbits

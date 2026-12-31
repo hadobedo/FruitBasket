@@ -118,7 +118,10 @@ static void check_pages(const int *owners, int n2, int n3) {
 
 int main(void) {
     const int full[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, STORE};
-    check_limit(1.0, 0, 8, CAP_WHY_AUDIO);
+    check_limit(1.0, 0, 8, CAP_WHY_HOME);
+    inputs.layout = 2;
+    check_limit(1.0, 0, 18, CAP_WHY_NONE);   /* no mixer heard: every app */
+    inputs.layout = 0;
     ready(1, 1.0);
     check_limit(1.0, 5, 8, CAP_WHY_HOME);
     inputs.layout = 2;

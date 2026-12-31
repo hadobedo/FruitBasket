@@ -29,7 +29,7 @@
 enum cap_why {
     CAP_WHY_NONE,      // nothing holds it back
     CAP_WHY_SETTING,   // the more-apps switch is off (phoned/eight_apps exists)
-    CAP_WHY_AUDIO,     // the app audio mixer doesn't read state v5 (it keeps eight slots), or reads only 16 of them
+    CAP_WHY_AUDIO,     // the app audio mixer heard doesn't read state v5 (it keeps eight slots), or reads only 16 of them
     CAP_WHY_PAGES,     // home screen pages are off, or couldn't be made this game
     CAP_WHY_LAYOUT,    // the home screen has two pages (0.3.1 and older; two pages carry 18 now, see cap_limit. Kept: the words stay in place)
     CAP_WHY_HOME,      // no game home screen yet: more than 8 once the game has loaded it with three pages
@@ -53,7 +53,9 @@ struct cap_limit { int limit, why; };
 static inline struct cap_limit cap_limit(const struct cap_in *in) {
     struct cap_limit r = {CAP_LEGACY, CAP_WHY_NONE};
     if (!in->wide) r.why = CAP_WHY_SETTING;
-    else if (in->audio != 5) r.why = CAP_WHY_AUDIO;   // (v4, or no mixer yet: slots 8.. would get no audio)
+    // (v4: slots 8.. would get no audio. No mixer heard is no reason to hold apps back: it can be minutes late, or never
+    // start, and 8 of 16 apps were missing until GTA was closed once, 2026-12-31. They play once a v5 one is heard)
+    else if (in->audio && in->audio != 5) r.why = CAP_WHY_AUDIO;
     else if (!in->pages_on || in->pages_failed) r.why = CAP_WHY_PAGES;
     else if (in->layout == 0) r.why = CAP_WHY_HOME;
     // 18 on the two-page home screen, the console-tested one (16 seen on a console 2026-12-17). (The three-page trial ended in a kernel panic while the
@@ -61,7 +63,7 @@ static inline struct cap_limit cap_limit(const struct cap_in *in) {
     // Page 1 takes what fits in its 4 rows after the game's own apps, page 2 the rest: its 16 tiles hold every one, so
     // neither page gets a fifth row. (A home screen an 8-tile host served this game: past 8 they go on page 1.)
     // A v5 mixer that carries only 16 slots (0.3.3 and older, until the new one takes over): 16, slots 16.. would get no audio
-    else if (in->audio_slots < CAP_TABLE) { r.limit = in->audio_slots < CAP_AUDIO16 ? CAP_LEGACY : CAP_AUDIO16; r.why = CAP_WHY_AUDIO; }
+    else if (in->audio && in->audio_slots < CAP_TABLE) { r.limit = in->audio_slots < CAP_AUDIO16 ? CAP_LEGACY : CAP_AUDIO16; r.why = CAP_WHY_AUDIO; }
     else {   // page 2's 16 tiles + what page 1 has left after the game's apps (14 of them: 2), never a fifth row. Until the
              // count is known: 16 (page 2 alone)
         int fit = CAP_TILES, room = in->game > 0 ? in->cap - in->game : 0;

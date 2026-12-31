@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """audiod's code that runs inside ShellUI (sdk/audiod/inject_stub.S), on this PC: a busy thread is sent through inj_borrow
 20000 times and must find every register, the flags, its red zone and its stack pointer as they were; the helper thread
-(inj_rpc) makes the calls it is given, turns into the entry point on state 3. Run from the repo root (clang, x86-64)"""
+(inj_rpc) makes the calls it is given, turns into the entry point on state 3; inj_touch puts pages in what it is given, and no further. Run from the repo root (clang, x86-64)"""
 import os, platform, subprocess, sys
 if platform.machine() != 'x86_64': sys.exit(print('inject_stub: skipped (not x86-64)'))
 out = os.path.abspath('tests/build'); os.makedirs(out, exist_ok=True)
@@ -16,7 +16,7 @@ c = r'''
 #include <sys/syscall.h>
 #include <ucontext.h>
 #include <unistd.h>
-extern const uint8_t inj_borrow[], inj_borrow_data[], inj_borrow_end[], inj_rpc[], inj_rpc_end[];
+extern const uint8_t inj_borrow[], inj_borrow_data[], inj_borrow_end[], inj_rpc[], inj_touch[], inj_rpc_end[];
 struct borrow { long fn, no, a[6], ret; int done, pad; long rip, rsp; };
 struct rpc { int state, pad; long fn, no, a[6], ret, sys, ts[2]; };
 long sysgate(void); long spin(volatile int *stop);
@@ -53,6 +53,9 @@ int main(void) {
     pthread_create(&t, 0, (void *(*)(void *))(h + 4096), h);
     for (int n = 0; n < 50; n++) { q->fn = (long)dirty; q->a[0] = n; q->a[3] = 10; q->a[5] = 1; q->state = 1; for (int i = 0; i < 5000 && q->state != 2; i++) usleep(100); CHECK(q->state == 2 && q->ret == n + 46); }
     q->fn = (long)sysgate; q->no = SYS_getpid; q->state = 1; for (int i = 0; i < 5000 && q->state != 2; i++) usleep(100); CHECK(q->ret == getpid() && !g_bad);
+    uint8_t *m = mmap(0, 9 * 4096, 3, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); unsigned char in[9]; memset(m + 8 * 4096, 0xaa, 4096); munmap(m, 4096);
+    q->fn = (long)(h + 4096 + (inj_touch - inj_rpc)); q->a[0] = (long)m + 4096; q->a[1] = 7 * 4096; q->ret = 1; q->state = 1; for (int i = 0; i < 5000 && q->state != 2; i++) usleep(100);
+    CHECK(q->state == 2 && !q->ret && !mincore(m + 4096, 8 * 4096, in) && m[8 * 4096] == 0xaa); for (int i = 0; i < 7; i++) CHECK(in[i] & 1);   /* exactly the pages it was given */
     q->fn = (long)entry; q->a[0] = 0x1234; q->state = 3; pthread_join(t, &r); CHECK(g_entered && g_arg == (void *)0x1234 && r == (void *)7);
     printf("inject_stub: %d borrowed calls, every register back; the helper thread: ok\n", g_went); return 0; }
 '''
