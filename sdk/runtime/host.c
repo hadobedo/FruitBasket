@@ -1130,6 +1130,13 @@ static int g_gstate; static double g_gt; static uint64_t g_gsavety; static uint3
 static int ot_icon_coming(int k);
 static int ot_icon_pending(int k);         // owntex.c: app k's home icon isn't in yet (game toasts wait for it)          // owntex.c: app k's painted icon is on its way (its tile id changes when it's in)
 static int pages_pending(void);            // page 2 is wanted this game but its objects or the game's count aren't there yet
+static struct cap_place pages_split(int no, int soon);   // how `no` apps spread over the home screen's pages (soon: as if page 2 were there)
+static int grid_order(int *ord) {          // the apps that are up, in the grid's order
+    int no = 0;
+    for (int k = 0; k < NAPPS; k++) if (A[k].used && A[k].ready) ord[no++] = k;
+    for (int i = 1; i < no; i++) for (int j = i; j > 0 && grid_before(ord[j], ord[j - 1]); j--) { int x = ord[j]; ord[j] = ord[j - 1]; ord[j - 1] = x; }
+    return no;
+}
 static int grid_publish(const uint64_t *tab, int n) {
     if (n < 0 || n > CAP_GRID) return -1;
     // Rebuilding an unchanged first page resets the game's selection to WhatUp
@@ -1176,14 +1183,26 @@ static void grid_tick(double t) {          // make the objects apps still lack (
     // the game's first list waits (FO_HOLD_MAX at most) for page 2 and for icons on their way: one list with the final
     // split and the painted icons, not one per step; an app whose icon is coming gets no objects for its glyph's id
     // meanwhile. Once a list is in, every change is listed at once as before (an app that left goes at once).
+    // The first list only needs page 1's apps: only their icons are waited for and only their objects are made before
+    // it (page 2's tiles are models of their own); the others' objects follow, for when an app moves to page 1. With 17
+    // apps making all of them first took 4.5 s, and a phone closed before that showed none of ours.
     int first = !g_fastoff && !g_gshown, icons = 0, pages = first && pages_pending();
-    for (int k = 0; k < NAPPS && first; k++) icons |= A[k].used && A[k].ready && ot_icon_coming(k);
+    int ord[CAP_TABLE], no = grid_order(ord); uint8_t p1[NAPPS] = {0};
+    int keep = first ? pages_split(no, pages).keep : no;   // (page 2 too late: these go in at once, then the rest beside them)
+    for (int i = 0; i < no && i < keep; i++) p1[ord[i]] = 1;
+    for (int k = 0; k < NAPPS && first; k++) icons |= p1[k] && ot_icon_coming(k);
     int hold = !g_fastoff && fo_hold(&g_ghold, icons || pages, t, FO_HOLD_MAX);
     if (hold && !g_gheld) { g_gheld = 1; L("grid: the list waits for%s%s", pages ? " page 2" : "", icons ? pages ? " and icons" : " icons" : ""); }
     if (!hold && g_gheld && g_ghold.expired) { g_gheld = 0; L("grid: stopped waiting after %.0f s (%s%s%s): shown as it is", FO_HOLD_MAX, pages ? "page 2" : "", pages && icons ? ", " : "", icons ? "icons" : ""); }
     else if (!hold) g_gheld = 0;
+    if (g_gpend && !g_inapp) {
+        uint32_t generation = 0;
+        if (dr(GGEN, &generation, sizeof generation) || w32(GGEN, generation + 1)) return;
+        g_gpend = 0; L("grid: the home screen's list updated");
+    }
     for (int k = 0; k < NAPPS; k++) {
         if (!A[k].used || !A[k].ready || gobj_of(A[k].id)) continue;
+        if (first && !p1[k]) continue;   // (after the first list)
         if (hold && ot_icon_coming(k)) continue;   // (its icon's id gets the objects)
         if (g_ngo >= CAP_GOBJ) {   // (made objects are never freed: the open home screen may still list them)
             if (!g_gofull) { g_gofull = 1; L("grid: %d entries made this game, the most it keeps: %s gets no tile until the game restarts", CAP_GOBJ, A[k].slug); }
@@ -1198,18 +1217,13 @@ static void grid_tick(double t) {          // make the objects apps still lack (
             w64(ATYPE, g_gsavety); g_gbusy = 0; g_gstate = 9; g_gfail = t; return; }
         w32(AREQ, 1); g_gstate = 1; g_gt = t; return;
     }
-    if (g_gpend && !g_inapp) {
-        uint32_t generation = 0;
-        if (dr(GGEN, &generation, sizeof generation) || w32(GGEN, generation + 1)) return;
-        g_gpend = 0; L("grid: the home screen's list updated");
-    }
     if (!g_gdirty || hold) return;
-    uint64_t tab[CAP_GRID * 2]; int n = 0, ord[CAP_TABLE], no = 0;
-    for (int k = 0; k < NAPPS; k++) if (A[k].used && A[k].ready && gobj_of(A[k].id)) ord[no++] = k;
-    for (int i = 1; i < no; i++) for (int j = i; j > 0 && grid_before(ord[j], ord[j - 1]); j--) { int x = ord[j]; ord[j] = ord[j - 1]; ord[j - 1] = x; }
+    uint64_t tab[CAP_GRID * 2]; int n = 0, m = 0;
+    for (int i = 0; i < no; i++) if (gobj_of(A[ord[i]].id) || (first && !p1[ord[i]])) ord[m++] = ord[i];   // (no objects: no tile, or not yet)
+    no = m;
     no = pages_take(ord, no);   // (home screen pages: the rest go to pages 2 and 3)
     if (no > CAP_GRID) no = CAP_GRID;   // (GTAB holds CAP_GRID: past it are the card's handles)
-    for (int i = 0; i < no; i++) { struct gobj *g = gobj_of(A[ord[i]].id); tab[n * 2] = g->item_e; tab[n * 2 + 1] = g->box_e; n++; }
+    for (int i = 0; i < no; i++) { struct gobj *g = gobj_of(A[ord[i]].id); if (!g) continue; tab[n * 2] = g->item_e; tab[n * 2 + 1] = g->box_e; n++; }
     if (grid_publish(tab, n) > 0) {
         L("grid: %d app%s", n, n == 1 ? "" : "s");
         if (!g_gshown && no) { g_gshown = 1; if (g_open_t > 0) L("grid: the first list of this game, %.2f s after the phone opened", t - g_open_t); }
@@ -1551,9 +1565,9 @@ static void pages_lost(int game) { // the models went (a loading change), or the
     else if (g_pglayout) pages_save();
 }
 static int pages_take(const int *ord, int no) {   // grid_tick: how many of the ordered apps stay on page 1 (capacity.h cap_place)
-    int game = g_pggame ? g_pggame : g_fastoff ? 0 : g_glgame;   // (the G cave's count; before our first list, the one phoned read)
-    int pages = g_pgst == 6 && g_pgrun ? (g_pglayout == 3 ? 3 : 2) : 1, was = g_pgn2, was3 = g_pgn3;
-    struct cap_place pl = cap_place_tiles(no, game, g_pgcap, pages, g_pglayout == 4 ? CAP_TILES : CAP_TILES3);   // (the tiles this game's home screen has)
+    int ready = g_pgst == 6 && g_pgrun, pages = ready ? (g_pglayout == 3 ? 3 : 2) : 1, was = g_pgn2, was3 = g_pgn3;
+    int game = g_pggame ? g_pggame : g_fastoff ? 0 : g_glgame;
+    struct cap_place pl = pages_split(no, 0);
     g_pgn2 = g_pgn3 = 0; for (int i = 0; i < HP_SLOTS; i++) g_pgslot[i] = g_pgslot3[i] = -1;
     for (int i = 0; i < pl.n2; i++) g_pgslot[g_pgn2++] = ord[pl.keep + i];
     for (int i = 0; i < pl.n3; i++) g_pgslot3[g_pgn3++] = ord[pl.keep + pl.n2 + i];
@@ -1563,6 +1577,10 @@ static int pages_take(const int *ord, int no) {   // grid_tick: how many of the 
     if (g_pgpage > pg_count()) g_pgpage = 1;
     if (g_pgn2 != was || g_pgn3 != was3) L("pages: %d app%s on page 2, %d on page 3 (%d game apps, page 1 holds %d)", g_pgn2, g_pgn2 == 1 ? "" : "s", g_pgn3, game, g_pgcap);
     return pl.keep;
+}
+static struct cap_place pages_split(int no, int soon) {
+    int game = g_pggame ? g_pggame : g_fastoff ? 0 : g_glgame;   // (the G cave's count; before our first list, the one phoned read)
+    return cap_place_tiles(no, game, g_pgcap, soon || (g_pgst == 6 && g_pgrun) ? (g_pglayout == 3 ? 3 : 2) : 1, g_pglayout == 4 ? CAP_TILES : CAP_TILES3);   // (the tiles this game's home screen has)
 }
 static int pages_pending(void) {   // grid_tick: hold the first list for page 2 (the split is only right with it)
     return g_pglayout && g_pgrun && g_pgst != 9 && (g_pgst != 6 || !(g_pggame ? g_pggame : g_glgame));

@@ -6,6 +6,7 @@
 - Fixed only 8 apps showing until you closed GTA once, on some PS5s. Every app now shows the first time, even when FruitBasket's sound isn't ready
 - Fixed FruitBasket's sound not starting by itself on those PS5s
 - Fixed the second home page or the lists missing for a whole game now and then: FruitBasket looks at a new object again before giving up on it
+- The first phone open of a game shows FruitBasket's apps sooner with many apps installed: page 1's go in first, the rest is made after
 
 ## 0.3.10
 

@@ -108,9 +108,10 @@ harness += grid + pages
 harness += r'''
 static int ot_icon_coming(int k) { return icon_coming[k] && A[k].id != ICON_BASE + (uint32_t)k; }
 // ---- the notify cave: takes an allocation request on its next run ----
-static uint32_t handles;
+static uint32_t handles; static double slow, now, asked;   // slow: s a request takes
 static void cave(void) {
-    if (rdw(AREQ) != 1) return;
+    if (rdw(AREQ) != 1) { asked = now; return; }
+    if (now - asked < slow) return;
     uint32_t sel = rdw(ASEL); assert(sel == 2 || sel == 3);
     assert(rq(ATYPE) == (sel == 2 ? 0x80000001000ull : 0x80000002000ull));   // (the item's type, then the box's)
     w32(HSLOT3 + (sel == 3 ? 8 : 0), (++handles) << 4); w32(AREQ, 3);
@@ -128,7 +129,7 @@ static void reset(int napps, int pagesl) {
         snprintf(A[k].slug, sizeof A[k].slug, "app%d", k); snprintf(A[k].name, sizeof A[k].name, "App %02d", k); }
 }
 static void step(double t) {
-    cave();
+    now = t; cave();
     uint32_t gen = rdw(GGEN), was = rdw(GREQ); int nl = nlog;
     grid_tick(t);
     for (int i = nl; i < nlog; i++) { int n; if (sscanf(logs[i], "grid: %d app", &n) == 1) { publishes++; last_n = n; } }
@@ -180,14 +181,26 @@ int main(void) {
     assert(logged("the list waits for page 2 and icons") && !logged("stopped waiting"));
     assert(rdw(GN) == 2 && rdw(GREQ) == 1);
 
-    // 3. page 2 never comes: as before after FO_HOLD_MAX (all 7 on page 1), then the split once it does come
+    // 3. page 2 never comes: after FO_HOLD_MAX the two that are made at once, then all 7 on page 1, then the split once it does come
     reset(7, 1); g_glgame = 14;
     for (t = 0; t < FO_HOLD_MAX - 0.1; t += 0.01) step(t);
-    assert(publishes == 0 && g_ngo == 7);
+    assert(publishes == 0 && g_ngo == 2);   // (page 1's two, if page 2 comes)
     for (; t < FO_HOLD_MAX + 0.5; t += 0.01) step(t);
-    assert(publishes == 1 && last_n == 7 && logged("stopped waiting after 3 s (page 2)"));
+    assert(publishes == 2 && last_n == 7 && logged("stopped waiting after 3 s (page 2)"));
     g_pgst = 6; g_gdirty = 1; step(t += 0.01);
-    assert(publishes == 2 && last_n == 2 && g_pgn2 == 5);
+    assert(publishes == 3 && last_n == 2 && g_pgn2 == 5);
+
+    // 3b. 17 apps, every request taking 0.1 s, page 2 there after 1.5 s: page 1's two apps show then, not after all 17's
+    // objects; an icon still on its way for a page 2 app isn't waited for; the rest is made after, with no second list
+    reset(17, 4); g_glgame = 14; icon_coming[9] = 1; slow = 0.1; double shown = 0;
+    for (t = 0; t < 8; t += 0.01) {
+        if (t >= 1.5 && g_pgst != 6) { g_pgst = 6; g_gdirty = 1; }
+        if (t >= 3 && icon_coming[9]) { A[9].id = ICON_BASE + 9; icon_coming[9] = 0; g_gdirty = 1; }
+        step(t); if (publishes && !shown) { shown = t; assert(last_n == 2 && g_ngo == 2 && g_pgn2 == 15 && rdw(GN) == 2); }
+        if (shown && t > shown + 0.05) assert(rdw(GGEN) == 1 && g_pgn2 == 15);   // (the open phone's list is told at once)
+    }
+    slow = 0; assert(shown < 1.6 && publishes == 1 && g_pgslot[14] == 16 && has_obj(ICON_BASE + 9) && !logged("stopped waiting"));
+    for (int k = 0; k < 17; k++) assert(has_obj(A[k].id) && !A[k].hidden);
 
     // 4. an icon that fails (owntex gives up on it): its glyph's objects then, still one list
     reset(3, 0);

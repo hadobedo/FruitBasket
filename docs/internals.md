@@ -303,7 +303,9 @@ What phoned does instead (`first_open.h`, `tests/first_open_test.py`), host-only
   aren't there, or an app's painted icon is on its way (`ot_icon_coming`). Such an app gets no grid objects for its
   glyph's id meanwhile (they were made, then made again for the icon's id). So the first list goes in once, with
   the final split and the icons: before, it went 7 -> 7 -> 2 apps, each a visible rebuild of the list.
-- After 3 s it lists what there is, as before ("grid: stopped waiting after 3 s (...)"), and a later change lists
+- Only page 1's apps are waited for and get their objects before the first list; page 2's tiles need none. The
+  others' objects are made after it, for when an app moves to page 1 (17 apps: all of them first took 4.5 s).
+- After 3 s it lists page 1's apps, then the rest beside them if page 2 still isn't there ("grid: stopped waiting after 3 s (...)"), and a later change lists
   again. Only the game's first list (and the first after the game freed the models) waits: after that every change
   is listed at once, as before (an app that left goes at once). phoned logs "grid: the first list of this game, N s after the phone opened".
 - `phoned/no_fast_setup` (checked every second): none of the above, the lazy path as before.

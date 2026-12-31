@@ -172,11 +172,11 @@ int main(void) {
     takeover(7, 0, 1); g_open = 301;
     g_noclass = 1;
     for (t = 300; t < 306; t += 0.01) step(t);
-    assert(publishes == 1 && last_n == 7 && logged("stopped waiting after 3 s (page 2)") && !logged("adopted the page models"));
+    assert(publishes == 2 && last_n == 7 && logged("stopped waiting after 3 s (page 2)") && !logged("adopted the page models"));
     g_noclass = 0; g_htype = CLS;   // (wk_poll: a hint text)
     for (; t < 308; t += 0.01) step(t);
     assert(logged("pages: adopted the page models") && g_pgst == 6);
-    assert(publishes == 2 && last_n == 2 && g_pgn2 == 5);
+    assert(publishes == 3 && last_n == 2 && g_pgn2 == 5);
 
     // 4. a stale ATYPE (an earlier phoned stopped mid grid allocation): not our model, not adopted, no class learnt
     takeover(1, 0, 1); w64(ATYPE, 0x80000001000ull);
