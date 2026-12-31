@@ -40,6 +40,7 @@ pgdecl = cut('#define PG_ON ', 'static void pages_focus_seen(')
 pgfile = cut('static void pages_save(void)', 'static int pages_want(')
 pgfn = cut('static int pages_take(const int *ord, int no) {', 'static char g_pgtx[')
 pgtick = cut('static void pages_tick(double t)', '// ---- capacity')
+texts = cut('static char g_pgtx[', '// Are our texts still in the game?')
 fb = fbutil[fbutil.index('static char *fb_slurp('):fbutil.index('// the console')] + \
     fbutil[fbutil.index('static int fb_put('):fbutil.index('// A payload already running')]
 fo_decls = cut('#include "first_open.h"', 'static void grid_learn(')
@@ -100,11 +101,19 @@ static uint64_t handle_entry(uint64_t slot) { uint32_t h = rdw(slot); return h ?
 static int g_ust[NMODEL];
 ''' + live + pgdecl + fo_decls + r'''
 static void pages_pad(double t) { (void)t; }
-static void pages_texts(double t) { (void)t; }
+static void pages_texts(double t);
 static void pages_sync(void) {}
 static int ot_icon_coming(int k) { (void)k; return 0; }
+#define NRO 33
+#define H_PP 4
+#define RREQ (CTL + 0x1100)
+#define RMISS (CTL + 0x1108)
+#define RDST (CTL + 0x1110)
+#define RTXT (CTL + 0x1300)
+static unsigned g_hmask = 1u << H_PP; static int g_rpend, g_pgtpend, g_rblk = 1; static int rows_block(void) { return g_rblk; }
+static struct { char name[16]; } ICONS[CAP_ICONS];
 static int pages_take(const int *ord, int no);
-''' + grid + pgfile + pgfn + pgtick + r'''
+''' + grid + pgfile + pgfn + pgtick + texts + r'''
 // ---- the game: the model class, objects of it, and the notify cave serving grid allocations ----
 #define CLS 0x80000007000ull
 static uint64_t obj(int i, uint64_t cls) {   // a live object of `cls` and its handle-table entry
@@ -121,8 +130,15 @@ static void cave(void) {
     if (g_dead && !dead_e && rdw(ANAME) == joaat_cs(PG_NAMES[0])) { dead_e = e; dead_v = rq(e); dead_t = g_now; w64(e, 0); }
     w32(HSLOT3 + (sel == 3 ? 8 : 0), (++handles) << 4); w32(AREQ, 3);
 }
+static int misses, writes;
+static void rcave(void) {   // r.asm: an object that isn't of ATYPE's class is skipped and counted
+    if (rdw(RREQ) != 1) return;
+    if (rq(ATYPE) != CLS) { misses++; w32(RMISS, rdw(RMISS) + 1); } else writes++;
+    w32(RREQ, 0);
+}
 static int publishes, last_n;
 static double g_open; static int g_noclass;   // (g_noclass: the adopted model's class unused, as before the fix)   // the phone opens: the game's list is there (grid_learn's types and count)
+static int ticks;
 static void step(double t) {
     g_now = t; cave();
     if (t >= g_open && !g_gity) { g_gity = 0x80000001000ull; g_gbty = 0x80000002000ull; g_glgame = 14; g_open_t = t; }
@@ -130,7 +146,7 @@ static void step(double t) {
     model_tick(t); if (g_noclass) g_htype = 0;
     if (g_mstate == 4 && g_mreg) for (int k = 1; k < NMODEL; k++) g_ust[k] = 4;   // (ui_tick adopts the others)
     grid_tick(t);
-    pages_tick(t);
+    pages_tick(t); if ((++ticks & 3) == 0) rcave();
     for (int i = nl; i < nlog; i++) { int n; if (sscanf(logs[i], "grid: %d app", &n) == 1) { publishes++; last_n = n; } }
 }
 // a takeover: the earlier phoned's models and page models (pages.state) are in the game; ATYPE still the class
@@ -204,6 +220,15 @@ int main(void) {
     assert(!logged("no pages this game"));
     for (; t < 710; t += 0.01) step(t);
     assert(g_pgst == 9 && logged("PhoneHome allocation failed (AREQ 3): no pages this game") && last_n == 7);
+
+    // 7. 17 apps with painted icons, a new game: the page 2 names go in right after the first list, none missed
+    for (int k = 0; k < CAP_ICONS; k++) snprintf(ICONS[k].name, sizeof ICONS[k].name, "fruitbasket_%02d", k + 1);
+    takeover(17, 0, 1); remove(PG_STATE); g_open = 800; g_pgloaded = 1; g_pglayout = 4; g_dead = 0; misses = writes = 0;
+    for (int k = 0; k < 17; k++) A[k].id = ICON_BASE + k;
+    double list = 0, named = 0;
+    for (t = 800; t < 810; t += 0.01) { step(t); if (publishes && !list) list = t;
+        if (list && !named) { int n = 0; for (int i = 0; i < 15; i++) n += pg_painted(i, g_pgslot[i]); if (n == 15) { named = t; assert(g_ngo == 2); } } }
+    assert(g_pgn2 == 15 && list && named && named - list < 0.3 && !misses && g_ngo == 17 && publishes == 1);
     puts("takeover pages ok");
     return 0;
 }

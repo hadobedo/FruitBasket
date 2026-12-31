@@ -1125,6 +1125,9 @@ static int grid_before(int a, int b) {
     int c = strcasecmp(A[a].name, A[b].name); return c ? c < 0 : strcmp(A[a].slug, A[b].slug) < 0;
 }
 static struct gobj *gobj_of(uint32_t id) { for (int i = 0; i < g_ngo; i++) if (GO[i].id == id) return &GO[i]; return NULL; }
+static struct fo_hold g_nhold;            // page 2's icon names go in before the other apps' objects (grid_tick)
+static int pages_naming(void);             // names of page 2's painted icons are still to go in
+static int pages_writing(void);            // a write into our models is in the row block (r.asm checks them against ATYPE)
 static int g_gpend, g_inapp;   // GTAB changed: GGEN (an open phone's list) once no app is on screen (its icons would draw over it)
 static int g_gstate; static double g_gt; static uint64_t g_gsavety; static uint32_t g_gid; static uint64_t g_gitem;
 static int ot_icon_coming(int k);
@@ -1188,8 +1191,11 @@ static void grid_tick(double t) {          // make the objects apps still lack (
     // apps making all of them first took 4.5 s, and a phone closed before that showed none of ours.
     int first = !g_fastoff && !g_gshown, icons = 0, pages = first && pages_pending();
     int ord[CAP_TABLE], no = grid_order(ord); uint8_t p1[NAPPS] = {0};
-    int keep = first ? pages_split(no, pages).keep : no;   // (page 2 too late: these go in at once, then the rest beside them)
+    int keep = pages_split(no, pages).keep;   // (page 2 too late: these go in at once, then the rest beside them)
     for (int i = 0; i < no && i < keep; i++) p1[ord[i]] = 1;
+    // (the objects are of other types: ATYPE is theirs meanwhile, so page 2's icon names can't go in, and its first
+    // look had no icons while 16 apps' objects were made: seen 2026-12-31. The names first, FO_HOLD_MAX at most)
+    int later = first || fo_hold(&g_nhold, !g_fastoff && pages_naming(), t, FO_HOLD_MAX);
     for (int k = 0; k < NAPPS && first; k++) icons |= p1[k] && ot_icon_coming(k);
     int hold = !g_fastoff && fo_hold(&g_ghold, icons || pages, t, FO_HOLD_MAX);
     if (hold && !g_gheld) { g_gheld = 1; L("grid: the list waits for%s%s", pages ? " page 2" : "", icons ? pages ? " and icons" : " icons" : ""); }
@@ -1202,13 +1208,13 @@ static void grid_tick(double t) {          // make the objects apps still lack (
     }
     for (int k = 0; k < NAPPS; k++) {
         if (!A[k].used || !A[k].ready || gobj_of(A[k].id)) continue;
-        if (first && !p1[k]) continue;   // (after the first list)
+        if (later && !p1[k]) continue;
         if (hold && ot_icon_coming(k)) continue;   // (its icon's id gets the objects)
         if (g_ngo >= CAP_GOBJ) {   // (made objects are never freed: the open home screen may still list them)
             if (!g_gofull) { g_gofull = 1; L("grid: %d entries made this game, the most it keeps: %s gets no tile until the game restarts", CAP_GOBJ, A[k].slug); }
             if (A[k].hidden != CAP_WHY_GRID) { A[k].hidden = CAP_WHY_GRID; g_capdirty = 1; }
             continue; }
-        if (rdw(AREQ) != 9 || rdw(TREQ)) return;
+        if (rdw(AREQ) != 9 || rdw(TREQ) || pages_writing()) return;
         g_gid = A[k].id; g_gitem = 0;
         uint64_t init[4] = {8, A[k].id, 0x18, 0x100}, ty = g_gity;     // item: {id, label 0}, enabled
         g_gsavety = rq(ATYPE); g_gbusy = 1;
@@ -1219,7 +1225,7 @@ static void grid_tick(double t) {          // make the objects apps still lack (
     }
     if (!g_gdirty || hold) return;
     uint64_t tab[CAP_GRID * 2]; int n = 0, m = 0;
-    for (int i = 0; i < no; i++) if (gobj_of(A[ord[i]].id) || (first && !p1[ord[i]])) ord[m++] = ord[i];   // (no objects: no tile, or not yet)
+    for (int i = 0; i < no; i++) if (gobj_of(A[ord[i]].id) || (later && !p1[ord[i]])) ord[m++] = ord[i];   // (no objects: no tile, or not yet)
     no = m;
     no = pages_take(ord, no);   // (home screen pages: the rest go to pages 2 and 3)
     if (no > CAP_GRID) no = CAP_GRID;   // (GTAB holds CAP_GRID: past it are the card's handles)
@@ -1638,6 +1644,17 @@ static void pages_texts(double t) {
     g_pgtmiss = rdw(RMISS);
     if (dw(RDST, dst, sizeof dst) || w32(RREQ, 1)) return;
     g_pgtpend = 1;
+}
+static int pages_writing(void) { return (g_pgtpend || g_rpend) && rdw(RREQ); }
+static int pages_naming(void) {
+    if (g_pgst != 6 || !g_pgrun || !g_pgent[1] || !(g_hmask >> H_PP & 1) || g_rblk < 0) return 0;
+    if (g_pgtpend) return 1;
+    for (int i = 0; i < HP_SLOTS; i++) {
+        int k = pg_tiles()[i]; if (k < 0 || k >= CAP_ICONS || !A[k].used) continue;
+        if (ot_icon_coming(k)) return 1;
+        if (A[k].id == ICON_BASE + (uint32_t)k && (g_pgent[1] != g_pgtxent || !g_pgtxok[i] || strcmp(g_pgtx[i], ICONS[k].name))) return 1;
+    }
+    return 0;
 }
 // Are our texts still in the game? Seen 2026-12-24 (one game start of two): each text object still in its place, its text
 // record gone, so page 2's icons and most app texts were blank, and nothing sent them again (phoned only sends changes).
@@ -4761,7 +4778,7 @@ int main(void) {
             ot_recheck();
             g_mlost = 0; g_play_on = g_nclive_on = 0; g_mstate = g_mreg = g_gstate = 0; memset(g_ust, 0, sizeof g_ust);
             g_mretry = g_mcan = g_gretry = 0; memset(g_uretry, 0, sizeof g_uretry); memset(g_ucan, 0, sizeof g_ucan); g_gobj = g_goff = g_gity = g_gbty = 0;
-            g_glgame = g_gheld = g_gshown = g_gwant = 0; g_gfobj = 0; g_gfoff = 0; memset(&g_ghold, 0, sizeof g_ghold); fo_forget(&g_ffast);
+            g_glgame = g_gheld = g_gshown = g_gwant = 0; g_gfobj = 0; g_gfoff = 0; memset(&g_ghold, 0, sizeof g_ghold); memset(&g_nhold, 0, sizeof g_nhold); fo_forget(&g_ffast);
             { uint32_t q = rdw(AREQ); if (q == 1 || q == 5 || q == 8) w32(AREQ, 0); }   // a request still waiting would run on the freed class
             g_htype = 0; w64(ATYPE, 0);   // the load freed the class too: reading the old one faults the game (exit 0x8b);
                                           // the binding walker finds the new one the next time the phone is used
@@ -4792,7 +4809,7 @@ int main(void) {
                     slot->gen = 0;   // clients start again at generation 1 on PHONE_EV_GAME
                 }
                 g_mretry = g_mcan = g_gretry = 0; memset(g_uretry, 0, sizeof g_uretry); memset(g_ucan, 0, sizeof g_ucan); g_htype = g_gobj = g_goff = g_gity = g_gbty = 0;
-                g_glgame = g_gheld = g_gshown = g_gwant = 0; g_gfobj = 0; g_gfoff = 0; g_open_t = 0; memset(&g_ghold, 0, sizeof g_ghold); fo_forget(&g_ffast);
+                g_glgame = g_gheld = g_gshown = g_gwant = 0; g_gfobj = 0; g_gfoff = 0; g_open_t = 0; memset(&g_ghold, 0, sizeof g_ghold); memset(&g_nhold, 0, sizeof g_nhold); fo_forget(&g_ffast);
                 for (int k = 0; k < NAPPS; k++) A[k].hidden = 0;   // (a new game: room in its history and grid again)
                 g_gofull = 0; g_capdirty = 1;
                 g_gbusy = g_focus = 0; g_ngo = 0; g_gdirty = 1; g_tab3 = -2; g_alt = 0; g_page = 0; g_vpage = g_vtab = 0; g_armed = -1; g_active = -1; g_inapp = g_held = g_phoneseen = g_onpage = 0; memset(g_iset, 0, sizeof g_iset); memset(g_tset, 0, sizeof g_tset);

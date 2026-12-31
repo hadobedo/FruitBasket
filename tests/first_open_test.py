@@ -101,7 +101,9 @@ static int g_pgn3, g_pgslot3[HP_SLOTS];
 harness += cut("static void grid_seen(", "#define GAME_MAX")
 harness += decls + learn + cut("static int pg_count(void) {", "static const int *pg_tiles(")
 harness += r'''
-static int icon_coming[NAPPS];
+static int icon_coming[NAPPS], naming, writing;
+static int pages_naming(void) { return naming; }
+static int pages_writing(void) { return writing; }
 static int pages_take(const int *ord, int no);
 '''
 harness += grid + pages
@@ -201,6 +203,19 @@ int main(void) {
     }
     slow = 0; assert(shown < 1.6 && publishes == 1 && g_pgslot[14] == 16 && has_obj(ICON_BASE + 9) && !logged("stopped waiting"));
     for (int k = 0; k < 17; k++) assert(has_obj(A[k].id) && !A[k].hidden);
+
+    // 3c. page 2's icon names go in before the other apps' objects are made; names that never go in only hold them 3 s;
+    // nothing is asked for while a write into our models is in
+    reset(17, 4); g_glgame = 14; g_pgst = 6; naming = 1;
+    for (t = 0; t < 1; t += 0.01) step(t);
+    assert(publishes == 1 && last_n == 2 && g_ngo == 2 && g_pgn2 == 15);
+    naming = 0; writing = 1; for (; t < 2; t += 0.01) step(t);
+    assert(g_ngo == 2);
+    writing = 0; for (; t < 3; t += 0.01) step(t);
+    assert(g_ngo == 17 && publishes == 1 && g_pgn2 == 15);
+    reset(17, 4); g_glgame = 14; g_pgst = 6; naming = 1;
+    for (t = 0; t < FO_HOLD_MAX + 2; t += 0.01) step(t);
+    assert(g_ngo == 17 && publishes == 1); naming = 0;
 
     // 4. an icon that fails (owntex gives up on it): its glyph's objects then, still one list
     reset(3, 0);
@@ -306,7 +321,7 @@ with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as d:
 assert '#define FASTOFF PDIR "/no_fast_setup"' in host
 assert re.search(r'poll\(&pf, 1, .*fo_fast\(&g_ffast', host)
 assert 'fo_seen(&g_ffast, rdw(AREQ), t)' in host
-assert host.count('memset(&g_ghold, 0, sizeof g_ghold); fo_forget(&g_ffast);') == 2   # a new game, the models freed
+assert host.count('memset(&g_ghold, 0, sizeof g_ghold); memset(&g_nhold, 0, sizeof g_nhold); fo_forget(&g_ffast);') == 2   # a new game, the models freed
 assert 'g_open_t = phone_now()' in host
 own = (root / 'sdk/runtime/owntex.c').read_text()
 assert 'static int ot_icon_coming(int k)' in own

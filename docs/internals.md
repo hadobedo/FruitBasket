@@ -304,7 +304,9 @@ What phoned does instead (`first_open.h`, `tests/first_open_test.py`), host-only
   glyph's id meanwhile (they were made, then made again for the icon's id). So the first list goes in once, with
   the final split and the icons: before, it went 7 -> 7 -> 2 apps, each a visible rebuild of the list.
 - Only page 1's apps are waited for and get their objects before the first list; page 2's tiles need none. The
-  others' objects are made after it, for when an app moves to page 1 (17 apps: all of them first took 4.5 s).
+  others' objects are made after it and after page 2's icon names (`pages_naming`), for when an app moves to page 1
+  (17 apps: all of them first took 4.5 s). ATYPE is the grid objects' type while they're made, and r.asm skips a write
+  into our models then, so neither is asked for while the other is in.
 - After 3 s it lists page 1's apps, then the rest beside them if page 2 still isn't there ("grid: stopped waiting after 3 s (...)"), and a later change lists
   again. Only the game's first list (and the first after the game freed the models) waits: after that every change
   is listed at once, as before (an app that left goes at once). phoned logs "grid: the first list of this game, N s after the phone opened".
