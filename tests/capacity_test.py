@@ -81,7 +81,8 @@ static void reachable(void) {
 static void limits(void) {
     struct cap_limit l = lim(0, 1, 0, 3, 5); assert(l.limit == 8 && l.why == CAP_WHY_SETTING);   // the switch is off
     l = lim(1, 1, 0, 3, 4); assert(l.limit == 8 && l.why == CAP_WHY_AUDIO);                         // a v4 mixer
-    l = lim(1, 1, 0, 3, 0); assert(l.limit == 8 && l.why == CAP_WHY_AUDIO);                         // no mixer heard yet
+    l = lim(1, 1, 0, 2, 0); assert(l.limit == CAP_TABLE && l.why == CAP_WHY_NONE);                  // no mixer heard (yet): every app all the same
+    l = lim(1, 1, 0, 0, 0); assert(l.limit == 8 && l.why == CAP_WHY_HOME);                          // ... once there is a home screen
     l = lim(1, 0, 0, 3, 5); assert(l.limit == 8 && l.why == CAP_WHY_PAGES);                         // pages off
     l = lim(1, 1, 1, 3, 5); assert(l.limit == 8 && l.why == CAP_WHY_PAGES);                         // pages failed this game
     l = lim(1, 1, 0, 0, 5); assert(l.limit == 8 && l.why == CAP_WHY_HOME);                          // no home screen yet

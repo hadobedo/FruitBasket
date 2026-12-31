@@ -24,7 +24,7 @@ $(B)/spk_service.elf: audiod/service.c audiod/mix.h audiod/spk_proto.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -o $@ audiod/service.c -lSceAudioOut -lSceUserService
 
-$(B)/audiod.elf: audiod/audiod.c audiod/audio_out.c audiod/inject.c audiod/inject_stub.S audiod/blob.S audiod/inject.h audiod/spk_proto.h audiod/audio_out.h $(RT)/audio_proto.h $(RT)/phone.h $(RT)/proto.h $(B)/spk_service.elf
+$(B)/audiod.elf: audiod/audiod.c audiod/audio_out.c audiod/inject.c audiod/inject_stub.S audiod/blob.S audiod/inject.h $(RT)/copy_bounds.h audiod/shellui_turn.h audiod/spk_proto.h audiod/audio_out.h $(RT)/audio_proto.h $(RT)/phone.h $(RT)/proto.h $(B)/spk_service.elf
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -DSPK_ELF='"$(B)/spk_service.elf"' -o $@ $(filter %.c %.S,$^) -lkernel_sys
 
@@ -32,7 +32,7 @@ $(B)/audiod.elf: audiod/audiod.c audiod/audio_out.c audiod/inject.c audiod/injec
 # from an older running one. A test build keeps the version: one of the same version takes over by its build stamp
 # (FB_STAMP, the newest input's time), so the version shown is never a timestamp
 FB_VER := $(shell sed -n 's/^\#define FB_VERSION *"\([^"]*\)".*/\1/p' $(RT)/proto.h $(RT)/audio_proto.h)
-PHONED_SRC := $(RT)/host.c $(RT)/fbnotify.h $(RT)/fblog.h $(RT)/audio_settings.h $(RT)/audio_proto.h $(RT)/audio_host.h $(RT)/owntex.c $(RT)/edit.c $(RT)/proto.h $(RT)/fbutil.h $(RT)/sha256.h $(RT)/copy_bounds.h $(RT)/foreground_pad.h $(RT)/home_pages.h $(RT)/capacity.h $(RT)/fbgame.h $(RT)/power_state.h
+PHONED_SRC := $(RT)/host.c $(RT)/fbnotify.h $(RT)/fblog.h $(RT)/audio_settings.h $(RT)/audio_proto.h $(RT)/audio_host.h $(RT)/owntex.c $(RT)/edit.c $(RT)/proto.h $(RT)/fbutil.h $(RT)/sha256.h $(RT)/copy_bounds.h $(RT)/foreground_pad.h $(RT)/home_pages.h $(RT)/capacity.h $(RT)/look_again.h $(RT)/fbgame.h $(RT)/power_state.h
 PHONED_GEN := $(B)/files.h $(B)/caves.h $(B)/store.h $(B)/gamesyms.h
 # (the same stamp in phoned and its slim copy: neither takes over from the other)
 PHONED_STAMP = '"PHSTAMP:$(shell cat $(PHONED_SRC) $(PHONED_GEN) | sha1sum | cut -c1-16):$(shell stat -c %Y $(PHONED_SRC) $(PHONED_GEN) | sort -n | tail -1)"'

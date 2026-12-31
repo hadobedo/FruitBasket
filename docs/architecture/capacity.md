@@ -25,7 +25,7 @@ This is for developers. It covers the host side of the 0.3.0 capacity work: what
 `cap_limit()` gives more than 8 only when all of these hold. Otherwise it gives 8 and says why:
 
 1. `phoned/eight_apps` doesn't exist (an empty file there puts it back to 8; the store has no switch for it). Reason word: `setting`.
-2. audiod reads state v5, per `audio_host_version()`. With v4 or no mixer heard: `audio`.
+2. The mixer heard isn't a v4 one, per `audio_host_version()`: `audio`. No mixer heard doesn't hold apps back (audiod can connect late, or not at all): they get sound once a v5 one is.
 3. Home screen pages are on and didn't fail this game: `pages`.
 4. This game has loaded its home screen with pages: `home` if it hasn't yet. (`layout` came from 0.3.1 and older.)
 

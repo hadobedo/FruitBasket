@@ -32,6 +32,7 @@
 #include <ps5/kernel.h>
 #include <ps5/mdbg.h>
 #include "inject.h"
+#include "copy_bounds.h"
 
 #ifndef IPV6_2292PKTOPTIONS
 #define IPV6_2292PKTOPTIONS 25
@@ -60,18 +61,29 @@ static intptr_t pt_resolve(pid_t pid, const char *nid) {
 static long now_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000L + t.tv_nsec / 1000; }
 
 // ---- the target's memory, with it running (mdbg) ----
-static int put(pid_t pid, intptr_t a, const void *b, size_t n) { return mdbg_copyin(pid, b, a, n); }
+// On a 13.60 PS5 every load failed at its first mdbg write (errno 1), while mdbg's reads and ptrace's writes worked. So a
+// refused write goes through the target's page tables (the SDK's kernel_proc_copyin, in pieces within one page), which
+// needs the page to be there: what we map is touched first (inj_touch). g_bad: a write got through neither way
+static int g_bad, g_tables;
+static int put_piece(uint64_t a, void *b, size_t n, void *pid) { return kernel_proc_copyin(*(pid_t *)pid, b, (intptr_t)a, n); }
+static int put(pid_t pid, intptr_t a, const void *b, size_t n) {
+    if (!g_tables && !mdbg_copyin(pid, b, a, n)) return 0;
+    if (!g_tables) { g_tables = 1; L("spk: mdbg write refused (errno %d): writing through the page tables", errno); }
+    if (fb_copy_bounded((uint64_t)a, (void *)b, n, put_piece, &pid)) { g_bad = 1; return -1; }
+    return 0;
+}
 static int get(pid_t pid, intptr_t a, void *b, size_t n) { return mdbg_copyout(pid, a, b, n); }
 static int putint(pid_t pid, intptr_t a, int v) { return put(pid, a, &v, sizeof v); }
 static int putlong(pid_t pid, intptr_t a, long v) { return put(pid, a, &v, sizeof v); }
 static int getint(pid_t pid, intptr_t a) { int v = 0; return get(pid, a, &v, sizeof v) ? 0 : v; }
 
 // ---- one call on a borrowed thread (inj_borrow) ----
-extern const uint8_t inj_borrow[], inj_borrow_data[], inj_borrow_end[], inj_rpc[], inj_rpc_end[];
+extern const uint8_t inj_borrow[], inj_borrow_data[], inj_borrow_end[], inj_rpc[], inj_touch[], inj_rpc_end[];
 struct borrow { long fn, no, a[6], ret; int done, pad; long rip, rsp; };   // (inject_stub.S has these offsets)
 _Static_assert(sizeof(struct borrow) == 0x60, "inject_stub.S");
+struct wr { intptr_t at; const void *b; size_t n; };   // written while the target is stopped (ptrace)
 static intptr_t g_stuck;               // a borrowed thread that never said done: nothing more is tried in this process
-static int borrow_once(pid_t pid, long fn, long no, const long a[6], long *ret, int last) {   // 0 done, 1 bad moment (nothing changed), -1 failed
+static int borrow_once(pid_t pid, long fn, long no, const long a[6], long *ret, int last, const struct wr *w, int nw) {   // 0 done, 1 bad moment (nothing changed), -1 failed
     const size_t size = (size_t)(inj_borrow_end - inj_borrow), off = (size_t)(inj_borrow_data - inj_borrow);
     long t0 = now_us(), t1;
     if (sys_ptrace(PT_ATTACH, pid, 0, 0) == -1) { L("spk: attach to %d failed (%d)", (int)pid, errno); return -1; }
@@ -104,6 +116,11 @@ static int borrow_once(pid_t pid, long fn, long no, const long a[6], long *ret, 
     struct ptrace_io_desc io = { .piod_op = PIOD_WRITE_D, .piod_offs = (void *)at, .piod_addr = code, .piod_len = size };
     why = "its stack can't be written";
     if (kernel_mprotect(pid, at, size, PROT_READ | PROT_WRITE | PROT_EXEC) || sys_ptrace(PT_IO, pid, (caddr_t)&io, 0)) goto out;
+    why = "the helper can't be written";
+    for (int i = 0; i < nw; i++) {
+        struct ptrace_io_desc d = { .piod_op = PIOD_WRITE_D, .piod_offs = (void *)w[i].at, .piod_addr = (void *)w[i].b, .piod_len = w[i].n };
+        if (sys_ptrace(PT_IO, pid, (caddr_t)&d, 0) || d.piod_len != w[i].n) goto out;
+    }
     r.r_rip = at;
     why = "its registers can't be set";
     if (sys_ptrace(PT_SETREGS, tid, (caddr_t)&r, 0)) goto out;
@@ -124,8 +141,8 @@ out:
     L("spk: thread %d: call done, held %ld us", (int)tid, t1 - t0);
     return 0;
 }
-static int borrow(pid_t pid, long fn, long no, const long a[6], long *ret) {
-    for (int i = 0; i < 40; i++) { int r = borrow_once(pid, fn, no, a, ret, i == 39); if (r <= 0) return r; usleep(25000); }
+static int borrow(pid_t pid, long fn, long no, const long a[6], long *ret, const struct wr *w, int nw) {
+    for (int i = 0; i < 40; i++) { int r = borrow_once(pid, fn, no, a, ret, i == 39, w, nw); if (r <= 0) return r; usleep(25000); }
     return -1;
 }
 
@@ -144,21 +161,26 @@ static long rpc_run(pid_t pid, long fn, long no, const long a[6]) {
 }
 static long rpc_syscall(pid_t pid, int no, long a0, long a1, long a2, long a3, long a4, long a5) { long a[6] = { a0, a1, a2, a3, a4, a5 }; return rpc_run(pid, g_sys, no, a); }
 static long rpc_call(pid_t pid, intptr_t fn, long a0) { long a[6] = { a0 }; return fn ? rpc_run(pid, fn, 0, a) : -1; }
-static intptr_t rpc_mmap(pid_t pid, size_t len) { return rpc_syscall(pid, SYS_mmap, 0, (long)len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); }
+static intptr_t rpc_mmap(pid_t pid, size_t len) {   // (touched: put may need its pages)
+    intptr_t p = rpc_syscall(pid, SYS_mmap, 0, (long)len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    long a[6] = { p, (long)len };
+    return p == -1 || !p || rpc_run(pid, g_rpc + PAGE_SIZE + (inj_touch - inj_rpc), 0, a) ? -1 : p;
+}
 static int helper_start(pid_t pid) {
     intptr_t getpid_fn = pt_resolve(pid, "HoLVWNanBBc"), create = pt_resolve(pid, "OxhIB8LB-PQ");   // getpid: its syscall instruction at +0xa; pthread_create
     if (!getpid_fn || !create) { L("spk: libkernel's functions not found in the target"); return -1; }
     g_sys = getpid_fn + 0xa; g_lost = 0;
     // data in the first page, code in the next (its own mapping's protection is one for both)
     long m[6] = { 0, 2 * PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0 }, page = -1, rc = -1;
-    if (borrow(pid, g_sys, SYS_mmap, m, &page)) return -1;
+    if (borrow(pid, g_sys, SYS_mmap, m, &page, NULL, 0)) return -1;
     if (page == -1 || !page || (page & (PAGE_SIZE - 1))) { L("spk: mmap in the target failed (%lx)", page); return -1; }
     struct rpc q = { .sys = g_sys, .ts = { 0, 1000000 } };
     g_rpc = page;
-    if (kernel_mprotect(pid, page, 2 * PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC) || put(pid, page, &q, sizeof q) ||
-        put(pid, page + PAGE_SIZE, inj_rpc, (size_t)(inj_rpc_end - inj_rpc))) { L("spk: the helper can't be written"); return -1; }
+    if (kernel_mprotect(pid, page, 2 * PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC)) { L("spk: the helper's page can't be made executable"); return -1; }
+    // written by ptrace in the second stop, as the borrowed code is: that also puts both pages there
+    const struct wr w[2] = { { page, &q, sizeof q }, { page + PAGE_SIZE, inj_rpc, (size_t)(inj_rpc_end - inj_rpc) } };
     long c[6] = { page + 0x800, 0, page + PAGE_SIZE, page, 0, 0 };
-    if (borrow(pid, create, 0, c, &rc)) return -1;
+    if (borrow(pid, create, 0, c, &rc, w, 2)) return -1;
     if (rc) { L("spk: pthread_create in the target: %ld", rc); return -1; }
     return 0;
 }
@@ -188,6 +210,12 @@ static intptr_t load(pid_t pid, const uint8_t *elf) {
             if ((r[j].r_info & 0xffffffffl) == R_X86_64_RELATIVE) *(intptr_t *)(mirror + r[j].r_offset) = base + r[j].r_addend;
     }
     int err = put(pid, base, mirror, size) != 0;
+    if (!err && g_tables) {            // (read back before anything runs from it)
+        uint8_t *back = malloc(size);
+        err = !back || get(pid, base, back, size) || memcmp(back, mirror, size);
+        if (err) L("spk: what was written doesn't read back");
+        free(back);
+    }
     free(mirror);
     for (int i = 0; i < eh->e_phnum && !err; i++) {
         if (ph[i].p_type != PT_LOAD || !ph[i].p_memsz) continue;
@@ -225,10 +253,11 @@ static intptr_t payload_args(pid_t pid) {
     putint(pid, rwpipe, p0); putint(pid, rwpipe + 4, p1);
     putint(pid, rwpair, master); putint(pid, rwpair + 4, victim);
     putint(pid, out, 0);
+    if (g_bad) return 0;               // (never start it with half its arguments)
     return args;
 }
 
-pid_t inj_find(const char *comm) {
+static pid_t find(const char *comm, long *flags) {
     int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0 };
     size_t sz = 0;
     if (sysctl(mib, 4, NULL, &sz, NULL, 0)) return -1;
@@ -240,11 +269,16 @@ pid_t inj_find(const char *comm) {
             struct kinfo_proc *k = (struct kinfo_proc *)p;
             if (k->ki_structsize <= 0) break;
             p += k->ki_structsize;
-            if (k->ki_pid > 0 && !strcmp(k->ki_comm, comm)) { found = k->ki_pid; break; }
+            if (k->ki_pid > 0 && !strcmp(k->ki_comm, comm)) { found = k->ki_pid; if (flags) *flags = k->ki_flag; break; }
         }
     free(buf);
     return found;
 }
+pid_t inj_find(const char *comm) { return find(comm, NULL); }
+#ifndef P_TRACED
+#define P_TRACED 0x800                 // (sys/proc.h)
+#endif
+int inj_traced(const char *comm) { long f = 0; return find(comm, &f) > 0 && (f & P_TRACED); }
 
 void kwrap_lock(void);
 void kwrap_unlock(void);
@@ -253,7 +287,7 @@ int inj_run(pid_t pid, const uint8_t *elf, void (*log)(const char *fmt, ...)) {
     L = log;
     struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
     kwrap_lock();                       // the kernel r/w primitive is not thread-safe: hold it for the whole injection
-    int rc = -1;
+    int rc = -1; g_bad = g_tables = 0;
     if (g_stuck == pid) { L("spk: a call in this ShellUI never finished: left alone"); goto out; }
     uint64_t my_authid = kernel_get_ucred_authid(getpid());
     if (!my_authid || kernel_set_ucred_authid(getpid(), 0x4800000000010003l)) { L("spk: could not take the debugger authid"); goto out; }
