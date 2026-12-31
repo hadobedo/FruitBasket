@@ -111,11 +111,14 @@ static uint64_t obj(int i, uint64_t cls) {   // a live object of `cls` and its h
     uint64_t o = 0xf000700000ull + (uint64_t)i * 0x100, e = 0xf000800000ull + (uint64_t)i * 8;
     w64(o, cls); w64(e, (1ull << 56) | o); return e; }
 static uint32_t handles;
+static double g_dead; static uint64_t dead_e, dead_v; static double dead_t;   // the next page model's entry reads 0 for g_dead s
 static void cave(void) {
+    if (dead_e && g_now - dead_t >= g_dead) { w64(dead_e, dead_v); dead_e = 0; g_dead = 0; }
     if (rdw(AREQ) != 1) return;
     uint32_t sel = rdw(ASEL); assert(sel == 2 || sel == 3);
     uint64_t e = 0xf0e0000000ull + (uint64_t)(handles + 1) * 8;
     w64(e, (1ull << 56) | (0xf000900000ull + handles * 0x100)); w64(0xf000900000ull + handles * 0x100, rq(ATYPE));
+    if (g_dead && !dead_e && rdw(ANAME) == joaat_cs(PG_NAMES[0])) { dead_e = e; dead_v = rq(e); dead_t = g_now; w64(e, 0); }
     w32(HSLOT3 + (sel == 3 ? 8 : 0), (++handles) << 4); w32(AREQ, 3);
 }
 static int publishes, last_n;
@@ -190,6 +193,17 @@ int main(void) {
     memset(g_pgent, 0, sizeof g_pgent); g_pglayout = g_pgloaded = g_pgcheck = g_pgst = 0; nlog = 0;
     for (; t < 512; t += 0.01) step(t);
     assert(g_pglayout == 4 && g_pgst == 6 && logged("pages: adopted the page models") && !logged("registered") && g_pgent[8] && g_pgn2 == 10);
+
+    // 6. the object just made looks dead for 0.3 s (the game's collector is moving it): looked at again, page 2 as usual
+    takeover(16, 0, 1); remove(PG_STATE); g_open = 600; g_pgloaded = 1; g_pglayout = 4; g_dead = 0.3;
+    for (t = 600; t < 610; t += 0.01) step(t);
+    assert(g_pgst == 6 && logged("PhoneHome looked dead") && !logged("no pages this game") && g_pgn2 == 14 && last_n == 2);
+    // ... and one that stays dead: given up after LOOK_S, once
+    takeover(7, 0, 1); remove(PG_STATE); g_open = 700; g_pgloaded = 1; g_pglayout = 4; g_dead = 1000;
+    for (t = 700; t < 701.9; t += 0.01) step(t);
+    assert(!logged("no pages this game"));
+    for (; t < 710; t += 0.01) step(t);
+    assert(g_pgst == 9 && logged("PhoneHome allocation failed (AREQ 3): no pages this game") && last_n == 7);
     puts("takeover pages ok");
     return 0;
 }

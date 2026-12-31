@@ -41,6 +41,7 @@ harness = r'''
 #include <strings.h>
 #include "home_pages.h"
 #include "capacity.h"
+#include "look_again.h"
 #define NAPPS CAP_TABLE
 #define MRETRY 5
 #define MRETRY_S 5.0

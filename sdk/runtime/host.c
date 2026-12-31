@@ -873,6 +873,7 @@ static void edit_poll(void) {
 // app ints 0..2 = PhoneApp +8, PhoneApp +0x18, PhoneAppUI +8; int 3 (PhoneAppUI +0x18) = a custom app has grid focus
 // app texts 0..2 = PhoneApp +0x10, PhoneApp +0x20, PhoneAppUI +0x10; text 3 (PhoneAppUI +0x20) = the focused app's name
 static uint64_t g_htype;
+#include "look_again.h"
 static int g_mstate, g_mreg; static double g_mt;   // model 0: 0 idle, 1 class read, 2 alloc requested, 4 ready, 9 failed
 static int g_ust[NMODEL]; static double g_ut[NMODEL];   // models 1..6: 0 idle, 2 allocating, 4 ready, 9 failed
 // A request the cave hasn't taken yet (AREQ still 1 or 5) is not a failure: the cave runs on the script thread, which
@@ -928,10 +929,11 @@ static void model_tick(double t) {
         if (r == 1) { waiting("model: allocation", g_mt, t); return; }
         if (r != 3) { if (t - g_mt > 10) { L("model: allocation timed out (%u)", r); g_mstate = 9; } return; }   // stuck in the cave: no retry
         uint64_t hp = rq(AHEAP), base = rq(hp + 0x1620 + 8); uint32_t stride = rdw(hp + 0x1620 + 0x14), cnt = rdw(hp + 0x1620 + 0x38);
+        if ((stride != 8 || cnt > 4000000 || !base) && look_again(t)) return;
         if (stride != 8 || cnt > 4000000 || !base) { L("model: unexpected handle table"); g_mstate = 9; g_mcan = 1; g_mt = t; w32(AREQ, 9); return; }
         uint64_t e = base + (uint64_t)(rdw(AHIDX) & 0xffff) * 8;
-        if (!(rq(e) >> 56)) { L("model: handle entry not live"); g_mstate = 9; g_mcan = 1; g_mt = t; w32(AREQ, 9); return; }
-        w64(AENT, e); g_mstate = 4; return;
+        if (!(rq(e) >> 56)) { if (look_again(t)) return; L("model: handle entry not live"); g_mstate = 9; g_mcan = 1; g_mt = t; w32(AREQ, 9); return; }
+        look_done(); w64(AENT, e); g_mstate = 4; return;
     }
     if (g_mstate == 4 && !g_mreg) {
         uint32_t r = rdw(AREQ);
@@ -967,7 +969,8 @@ static void ui_tick(double t) {            // models 1..6 (one at a time), once 
         if (r == 3) {
             uint64_t hp = rq(AHEAP), base = rq(hp + 0x1620 + 8); uint32_t stride = rdw(hp + 0x1620 + 0x14);
             uint64_t e = base + (uint64_t)(rdw(AHIDX) & 0xffff) * 8;
-            if (stride == 8 && base && ent_ok(e)) { w64(ment(k), e); g_ust[k] = 4; sync_reset(); L("model: %s registered", MNAME[k]); }
+            if (stride == 8 && base && ent_ok(e)) { look_done(); w64(ment(k), e); g_ust[k] = 4; sync_reset(); L("model: %s registered", MNAME[k]); }
+            else if (look_again(t)) return;
             else { L("model: %s handle entry not live", MNAME[k]); g_ust[k] = 9; }
             w32(ASEL, 0); w32(AREQ, 9); return;
         }
@@ -1162,6 +1165,8 @@ static void grid_tick(double t) {          // make the objects apps still lack (
         if (r == 1) { waiting("grid", g_gt, t); return; }
         if (r != 3 && r != 4 && t - g_gt < 10) return;
         uint64_t e = r == 3 ? handle_entry(HSLOT3 + (box ? 8 : 0)) : 0;
+        if (r == 3 && !e && look_again(t)) return;
+        look_done();
         w64(ATYPE, g_gsavety); w32(ASEL, 0); w32(AREQ, 9); g_gbusy = 0;
         if (!e) { L("grid: %s allocation failed (AREQ %u)", box ? "box" : "item", r); g_gstate = 9; g_gfail = t; return; }
         if (!box) { g_gitem = e; g_gstate = 0; goto request_box; }
@@ -1241,6 +1246,7 @@ request_box: {
 #define RO_LIST PH_ROWS_MAX
 #define RFOCUS_NONE 63         // the list's setFocus index between moves (past the rows: nothing to take)
 #define RMISS_MAX 20           // requests in a row with skipped entries: the row objects count as gone
+#include "look_again.h"
 static int g_rows_off;                     // phoned/no_rows
 static int g_rwant;                        // an app has a list: make the row objects
 static int g_rfail;                        // the rows can't work this game: no PH_CAP_ROWS until the game changes
@@ -1321,7 +1327,8 @@ static void rows_make(double t) {          // the row objects, one at a time, on
         if (r == 1) { waiting("list rows", g_rt, t); return; }
         if (r == 3) {
             uint64_t e = handle_entry(HSLOT3);
-            if (e && ent_ok(e) && !w64(RENT + 8 * o, e)) { g_rst[o] = 4; if (o == RO_LIST) L("list rows: %d row models made", NRO); }
+            if (e && ent_ok(e) && !w64(RENT + 8 * o, e)) { look_done(); g_rst[o] = 4; if (o == RO_LIST) L("list rows: %d row models made", NRO); }
+            else if (look_again(t)) return;
             else {   // (what the check saw: no entry, a dead one, or an object of another class; for the next time it happens)
                 uint64_t cur = e ? rq(e) : 0, p = cur & ((1ull << 56) - 1);
                 L("list rows: object %d's handle entry not live: lists off this game (slot %#x, entry %#llx = %#llx, object class %#llx, want %#llx)",
@@ -1338,8 +1345,9 @@ static void rows_make(double t) {          // the row objects, one at a time, on
     }
     int o = 0; while (o < NRO && g_rst[o]) o++;
     if (o == NRO) {                        // all made: check now and then that they still are
-        static double tc; if (t - tc > 1) { tc = t; for (int i = 0; i < NRO; i++) if (g_rst[i] == 4 && !ent_ok(rq(RENT + 8 * i))) {
-            L("list rows: object %d gone: lists off this game", i); g_rst[i] = 9; g_rfail = 1; } }
+        static double tc; static int was; if (t - tc > 1) { tc = t; int i = 0; while (i < NRO && (g_rst[i] != 4 || ent_ok(rq(RENT + 8 * i)))) i++;
+            if (i == NRO) was = 0; else if (!was++) return;   // (one look may be the game's collector at work: two in a row count)
+            else { was = 0; L("list rows: object %d gone: lists off this game", i); g_rst[i] = 9; g_rfail = 1; } }
         return;
     }
     if (rdw(RID) == HOST_ID && ent_ok(rq(RENT + 8 * o))) {   // (an earlier phoned made it this game: its name is taken)
@@ -1564,11 +1572,13 @@ static void pages_alloc(double t) {   // one object at a time, through the model
         int i = g_pgst - PG_ASKED; uint32_t r = rdw(AREQ);
         if (r == 1) { waiting("pages", g_pgt, t); return; }
         if (r != 3 && r != 4 && t - g_pgt < 10) return;
-        uint64_t e = r == 3 ? handle_entry(HSLOT3) : 0;
-        w32(ASEL, 0); w32(AREQ, 9);
+        uint64_t e = r == 3 ? handle_entry(HSLOT3) : 0; int ok = e && ent_ok(e);
+        if (r == 3 && !ok && look_again(t)) return;
+        int looks = look_done(); w32(ASEL, 0); w32(AREQ, 9);
         // (no retry: a name may be registered even if the rest failed, and a name can't be registered twice)
-        if (!e || !ent_ok(e)) { L("pages: %s allocation failed (AREQ %u): no pages this game", PG_NAMES[i], r); g_pgst = 9; return; }
-        g_pgent[i] = e; g_pgst = 0; L("pages: %s registered", PG_NAMES[i]); pages_save(); return;
+        if (!ok) { L("pages: %s allocation failed (AREQ %u): no pages this game", PG_NAMES[i], r); g_pgst = 9; return; }
+        g_pgent[i] = e; g_pgst = 0; if (looks) L("pages: %s looked dead %d time%s first", PG_NAMES[i], looks, looks == 1 ? "" : "s");
+        L("pages: %s registered", PG_NAMES[i]); pages_save(); return;
     }
     int i = 0; while (i < pg_nobj() && g_pgent[i]) i++;
     if (i == pg_nobj()) { g_pgst = 6; g_pgsent = 0; g_gdirty = 1; g_pgcnt = rdw(GCNT); L("pages: ready"); return; }
